@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "tsc -p tsconfig.json --noEmit && vite build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run",
+    "test": "vitest run && node --test scripts/pwa-manifest.check.mjs",
     "preview": "vite preview",
     "clean": "rm -rf dist"
   },
