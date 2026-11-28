@@ -748,6 +748,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- The Playarr Admin web UI now ships a web app manifest, PNG icons (192, 512 and maskable 512) and an apple-touch-icon. Android installs it as a standalone app without the browser URL bar. A build test checks the manifest.
 - Helm chart `playarr-dev` 0.6.0 can render its release Namespace with labels and annotations from values (`namespace.create`, off by default).
 - Parity: a static, seeded, frozen reference server (`scripts/parity/static-server.sh`, `PLAYARR_STATIC=1`) and one shared capture config (`scripts/parity/parity.env`), so web refs and device captures stop drifting with a live library.
 - Validate the configured fixture server and Device Test profile before the Apple iOS wall builds or captures.

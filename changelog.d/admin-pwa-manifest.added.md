@@ -1,1 +1,0 @@
-- The Playarr Admin web UI now ships a web app manifest, PNG icons (192, 512 and maskable 512) and an apple-touch-icon. Android installs it as a standalone app without the browser URL bar. A build test checks the manifest.
