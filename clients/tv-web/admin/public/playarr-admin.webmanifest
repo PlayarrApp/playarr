@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "Playarr Admin",
+  "short_name": "Playarr",
+  "description": "Operator control plane for a Playarr Server.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#202020",
+  "theme_color": "#121212",
+  "icons": [
+    { "src": "/playarr-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/playarr-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/playarr-icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
