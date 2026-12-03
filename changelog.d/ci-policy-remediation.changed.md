@@ -1,0 +1,1 @@
+- Remediated GitHub Actions CI policy violations: switched `regional-image.yml` to Buildx, added explicit `timeout-minutes` to all workflow jobs, added always-running `ci-gate` jobs to path-filtered PR workflows, updated `docs.yml` PR concurrency, and removed unnecessary `fetch-depth: 0` from `release-client-compat-bot.yml`.
