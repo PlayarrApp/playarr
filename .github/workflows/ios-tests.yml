@@ -34,6 +34,7 @@ jobs:
   changes:
     name: Detect changed Apple clients
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
       macos: ${{ steps.filter.outputs.macos }}
@@ -155,3 +156,32 @@ jobs:
           path: ${{ runner.temp }}/macos-log.txt
           if-no-files-found: ignore
           retention-days: 7
+
+  ci-gate:
+    name: ci-gate
+    needs:
+      - changes
+      - ios-tests
+      - macos-tests
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify no Apple test job failed
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          fail=0
+          for job in changes ios-tests macos-tests; do
+            result=$(echo "$NEEDS_JSON" | jq -r --arg j "$job" '.[$j].result // "missing"')
+            echo "Job '$job' result: $result"
+            case "$result" in
+              success|skipped) ;;
+              *) fail=1 ;;
+            esac
+          done
+          if [ "$fail" -eq 1 ]; then
+            echo "::error::One or more Apple test jobs failed or were cancelled."
+            exit 1
+          fi

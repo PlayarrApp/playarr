@@ -1019,3 +1019,22 @@ jobs:
           fi
 
           echo "All required jobs passed or were skipped (not applicable to this change)."
+
+  ci-gate:
+    name: ci-gate
+    needs:
+      - ci-required
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Mirror ci-required status
+        env:
+          CI_REQUIRED_RESULT: ${{ needs.ci-required.result }}
+        run: |
+          set -euo pipefail
+          echo "Job 'ci-required' result: $CI_REQUIRED_RESULT"
+          if [ "$CI_REQUIRED_RESULT" != "success" ]; then
+            echo "::error::ci-required did not succeed ($CI_REQUIRED_RESULT)."
+            exit 1
+          fi

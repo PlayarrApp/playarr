@@ -20,6 +20,7 @@ jobs:
   build:
     name: Build package-ready webOS and Tizen apps
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: clients/tv-web
