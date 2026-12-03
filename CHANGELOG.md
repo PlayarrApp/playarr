@@ -983,6 +983,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Remediated GitHub Actions CI policy violations: switched `regional-image.yml` to Buildx, added explicit `timeout-minutes` to all workflow jobs, added always-running `ci-gate` jobs to path-filtered PR workflows, updated `docs.yml` PR concurrency, and removed unnecessary `fetch-depth: 0` from `release-client-compat-bot.yml`.
 - HarmonyOS phone: page background is the surface colour as on web, Preferences rows match web's metrics, the profile theme and language selects show a sun and globe in medium weight, and the first episode card's focus ring is no longer clipped.
 - Nura: the add-profile circle has the web's dashed border and a dimmer plus and label, and the calendar agenda leaves the web's gap between days and sizes its status chip as the web.
 - Nura: the light film detail art sits under the page's top cover, the light Profiles page and its dropdowns use the web's flat grey, and the month grid shades the previous month's cells, aligns the day numbers and starts chips 5 px lower.
