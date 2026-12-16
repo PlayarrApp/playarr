@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# Folds pending tasks.d/ and changelog.d/ fragments into TASKS.md and CHANGELOG.md on main and pushes
-# the result. Only the merge train folds on a normal landing; this covers pull requests merged directly
-# (`gh pr merge --squash`) and the board-sync fragments, so the board never goes stale.
+# Folds pending changelog.d/ fragments into CHANGELOG.md on main and pushes the result.
+# Covers pull requests merged directly (`gh pr merge --squash`), so the changelog never goes stale.
 #
-# Run from a checkout of main whose `origin` can push to main. Local commits ahead of origin/main
-# (board-sync's fragment commit) are kept and rebased onto the current main before each attempt.
+# Run from a checkout of main whose `origin` can push to main.
 # The fold commit carries Thomas McFarlane's identity and a `Board-Fold: yes` trailer, so check-fragments.sh exempts it.
 #
 # Env: DRY_RUN=true  fold locally, push nothing.   FOLD_BRANCH (default main).   FOLD_ATTEMPTS (default 4).
@@ -14,14 +12,14 @@ br="${FOLD_BRANCH:-main}"
 attempts="${FOLD_ATTEMPTS:-4}"
 name="Thomas McFarlane"; email="thomas@mcfarlane.email"; trailer="Board-Fold: yes"
 
-pending() { find tasks.d changelog.d -maxdepth 1 -name '*.md' ! -iname 'readme.md' 2>/dev/null | grep -q .; }
+pending() { find changelog.d -maxdepth 1 -name '*.md' ! -iname 'readme.md' 2>/dev/null | grep -q .; }
 
 for i in $(seq 1 "$attempts"); do
   git fetch -q --no-tags origin "$br"
   git rebase -q "origin/$br" || { git rebase --abort 2>/dev/null || true; echo "fold-main: cannot rebase onto origin/$br" >&2; exit 1; }
   if pending; then
     node scripts/fold-fragments.mjs
-    git add -A CHANGELOG.md TASKS.md changelog.d tasks.d
+    git add -A CHANGELOG.md changelog.d
     git -c user.name="$name" -c user.email="$email" commit -q -m "chore(board): fold fragments for direct merges" -m "$trailer"
   elif [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$br")" ]; then
     echo "fold-main: no pending fragments"; exit 0

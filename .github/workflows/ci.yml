@@ -37,9 +37,7 @@ on:
     # merge commit in the single main concurrency group, so that commit would never be tested or deployed. A push that
     # also touches any other file still runs.
     paths-ignore:
-      - 'TASKS.md'
       - 'CHANGELOG.md'
-      - 'tasks.d/**'
       - 'changelog.d/**'
   # Manual runs; a dispatch on main runs everything.
   workflow_dispatch:
@@ -94,8 +92,8 @@ jobs:
 
       # Affected-only Rust selection (changed crates plus dependents; shared
       # inputs and every non-PR event select the full workspace).
-      # CHANGELOG.md and TASKS.md are conflict hotspots: PRs add fragment files instead.
-      - name: Reject direct CHANGELOG.md / TASKS.md edits
+      # CHANGELOG.md is a conflict hotspot (use changelog.d/ fragments); TASKS.md and tasks.d/ are retired (use Momento).
+      - name: Reject direct CHANGELOG.md edits and retired TASKS.md / tasks.d/
         if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -153,7 +151,7 @@ jobs:
         run: scripts/ci/test-android-main-version.sh
 
       - name: Release notes script tests
-        run: node --test scripts/release-notes.test.mjs scripts/release/build-clients-json.test.mjs scripts/fold-fragments.test.mjs scripts/board-sync.test.mjs
+        run: node --test scripts/release-notes.test.mjs scripts/release/build-clients-json.test.mjs scripts/fold-fragments.test.mjs
 
       - name: Profile avatar presets match the web reference
         run: node clients/shared/profile-avatars/render.mjs --check

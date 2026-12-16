@@ -1,0 +1,1 @@
+- Retire root `TASKS.md`, `tasks.d/`, and legacy `board-sync` workflow after full migration to live Momento (`PlayarrApp/playarr`) as the single source of truth (`15.10912`).

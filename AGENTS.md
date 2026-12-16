@@ -98,46 +98,22 @@ once `ci-required` is green. Agents do not merge, and there is no `ready` label.
 
 ## Task tracking
 
-- `TASKS.md` stays the live board, in the canonical "epic table" format: one `## <N>. <Epic name>` heading per epic (N unique and stable: never renumbered or reused;
-  a new epic takes the highest + 1) and one table per epic with the header `| ID | Task | Status | Owner | Branch | Depends | ETA | Notes |`.
-  Status is one of `todo`, `in_progress`, `in_review`, `blocked`, `blocked_on_owner`, `parked`, `done`, `dropped` (Notes start "Dropped: <reason>.") or `superseded` (Notes start "Superseded by <epic>.<task>."). **Do not
-  edit it directly in a PR** (CI rejects that). Add or update rows with fragment files
-  `tasks.d/<row-number>.md` (a `section:` line, the bare epic name or `N. Name`, plus the complete eight-column row; an existing row
-  number replaces that row in place and keeps its epic; `section:` must name a current epic heading
-  (old names are aliased, an unknown one fails `--check`); `section-new: <name>` creates an epic on purpose, numbered highest + 1). The `Fold board` workflow folds them into `TASKS.md` after they land on `main`.
-  Use only the row number the coordinator gives you; never pick or reuse one. `--check` fails when a fragment's title
-  differs materially from the existing row with that number (a different task reusing it); `retitle: true` allows a deliberate rename.
-  See `tasks.d/README.md`. Validate fragments and the board format with
-  `node scripts/fold-fragments.mjs --check`.
-- A task's reference is `<epic>.<task>` (for example `3.9926`; the ID column keeps the bare ID). Agents name
-  tasks by reference everywhere: Depends (comma-separated, each resolving to a row), Notes, commit messages,
-  PR titles and bodies, chat and reports.
-- Every `in_progress` and `in_review` row carries an ETA (`YYYY-MM-DD HH:MM ICT`; the board zone is
-  ICT, Asia/Bangkok; for `in_review` it is the expected merge). `fold-fragments.mjs --check` fails on a
-  missing ETA and warns on a past one: revise it as soon as it slips. Work nobody is doing is `todo`
-  (Owner empty), `blocked`, `blocked_on_owner` or `parked`, never a stale `in_progress`. Each epic keeps an
-  `ETA: YYYY-MM-DD HH:MM <TZ>` line directly under its heading (roughly the latest ETA of its open rows). On open rows Task is at most
-  100 characters and Notes at most 400 (a few short facts separated by `<br>`); epic names describe the outcome, never position, status or date.
-- The `Fold board` workflow (`fold-board.yml`, `scripts/fold-main.sh`) folds any pending fragments on every
-  push to `main`, committing with a `Board-Fold: yes` trailer (exempt in `check-fragments.sh`) and the deploy key. Fragments never sit unfolded for long.
-- When a PR merges, the `Board sync` workflow (`scripts/board-sync.mjs`) folds fragments straight onto `main`
-  (Actions may not open PRs here) that flip rows naming it from `in_review` (or `in_progress` with "PR open" in Notes)
-  to `done` with "PR #n merged <date>" appended to Notes, or to `in_progress` while other listed PRs
-  are open. A fragment with status `in_review` must name its PR number in Notes (`PR open: #123`);
-  `fold-fragments.mjs --check` enforces it.
-- Work in other repositories (for example Dubarr) is not tracked on this board; remove such rows
-  with a `remove: <row-number>` fragment.
-- Add every newly discovered unit of work as a task row (fragment) immediately, using the numbered
-  MC3-style table pattern. Do not leave blockers, follow-up work, or acceptance gaps only in chat,
-  logs, or hand-off notes.
-- Update each active row's status, owner, notes, and concrete evidence as work starts, progresses,
-  becomes blocked, or completes. Keep the board current during the work rather than reconciling it
-  only at the end.
-- Every new owner requirement or bug must get a task row in the same PR that starts the work.
-  The coordinator logs requirements passed verbally (chat, calls, hand-offs) as rows straight away,
-  so nothing exists only in conversation.
-- Any agent working in this repository must read and maintain the board; when delegating work,
-  include the relevant task reference (`<epic>.<task>`) and require status/evidence to be returned for the board.
+- Live Momento (`PlayarrApp/playarr` via `ais-mcp`) is the single source of truth for task tracking.
+  Root `TASKS.md` and `tasks.d/` are retired after full migration to Momento; never recreate or restore them.
+  CI (`scripts/ci/check-fragments.sh` and `scripts/fold-fragments.mjs --check`) rejects `TASKS.md` and `tasks.d/`.
+- A task's reference is `<epic>.<task>` (for example `3.9926`, or its Momento ID `mo-...`). Agents name
+  tasks by reference in commit messages, PR titles and bodies, chat and reports.
+- Every `in_progress` and `in_review` issue in Momento carries an owner and an ETA (`YYYY-MM-DD HH:MM ICT` / UTC ISO-8601).
+  Revise the ETA as soon as it slips. Work nobody is doing stays `todo`, `blocked`, `blocked_on_owner` or `parked`, never a stale `in_progress`.
+- Record owner actions as `blocked_on_owner` in Momento with the exact decision or command needed, and clear when done.
+- Add every newly discovered unit of work, blocker, follow-up or bug to Momento immediately. Do not leave
+  work only in chat, logs or hand-off notes.
+- Update each active Momento issue's status, owner, PR URL, notes and concrete evidence as work starts,
+  progresses, becomes blocked or completes. Keep Momento current during the work rather than reconciling it only at the end.
+- Any agent working in this repository must read and maintain the live Momento board; when delegating work,
+  include the relevant task reference (`<epic>.<task>`) and require status/evidence to be returned for Momento.
+- The `Fold board` workflow (`fold-board.yml`, `scripts/fold-main.sh`) folds pending `changelog.d/` fragments into
+  `CHANGELOG.md` on every push to `main`, committing with a `Board-Fold: yes` trailer (exempt in `check-fragments.sh`).
 
 ## Safety before committing or pushing
 
