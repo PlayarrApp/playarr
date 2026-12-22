@@ -1302,6 +1302,9 @@ struct TVProfilesView: View {
             try await environment.switchToProfile(profile, pin: submittedPin)
             pinProfile = nil
             pin = ""
+        } catch TVAppEnvironment.ProfileSwitchError.needsPairing {
+            pinProfile = nil
+            onLinkTV()
         } catch {
             // No active session / switch failed → resume QR pairing for this TV.
             if await environment.hasUsableSession() {

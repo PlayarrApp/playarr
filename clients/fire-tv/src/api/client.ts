@@ -32,7 +32,13 @@
  * the joined-server fan-out `createJoinedApiClient` supports (design doc
  * §4.5: explicitly dropped from v1).
  */
-import {ApiClient, type ApiClientConfig, type PeerAddressBundle} from '@playarr-tv/api-client';
+import {
+  ApiClient,
+  CLIENT_PLATFORM_HEADER,
+  CLIENT_VERSION_HEADER,
+  type ApiClientConfig,
+  type PeerAddressBundle,
+} from '@playarr-tv/api-client';
 import {mergeKnownServerGroup, rememberGroup, rememberServerSuccess} from '@playarr-tv/domain';
 import {APP_CONFIG} from '../config/appConfig';
 
@@ -110,8 +116,8 @@ export function createApiClient(baseUrl: string, options: CreateApiClientOptions
     getAccessToken: options.getAccessToken,
     fetchImpl: withServerSuccessTracking(baseFetch, baseUrl),
     defaultHeaders: {
-      'X-Streamarr-Client-Platform': APP_CONFIG.clientPlatform,
-      'X-Streamarr-Client-Version': APP_CONFIG.clientVersion,
+      [CLIENT_PLATFORM_HEADER]: APP_CONFIG.clientPlatform,
+      [CLIENT_VERSION_HEADER]: APP_CONFIG.clientVersion,
     },
   });
 
