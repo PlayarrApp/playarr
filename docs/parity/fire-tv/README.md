@@ -1,7 +1,7 @@
 # Fire TV parity evidence
 
 The Fire TV (Vega OS) client is compared with the web TV client at 1920x1080, in light and dark, on a real Fire TV Stick 4K Select.
-Candidates come from `scripts/parity/fire-tv/capture.sh` (remote only, foreground-checked key presses); references come from
+Candidates for current runs come from `node scripts/parity/suite-run.mjs --driver scripts/parity/drivers/firetv.mjs` (which verifies screen state before capture; the earlier unverified `scripts/parity/fire-tv/capture.sh` helper is retired); references come from
 `scripts/parity/fire-tv/capture-web-live.mjs` run against the same server as the same account in the same session. The mismatch is
 `scripts/parity/diff.mjs --layout tv`, the share of pixels that differ.
 
