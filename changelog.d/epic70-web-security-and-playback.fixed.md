@@ -1,7 +1,0 @@
-- Point the Cloudflare Worker public release downloads at `PlayarrApp/playarr` (configurable via `RELEASES_REPO`), return `502` with error logging on upstream GitHub failures, and verify public download manifests after deploy (`mo-38i6uh`).
-- Add security response headers (`Content-Security-Policy` frame protection, report-only CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and `Strict-Transport-Security` on `playarr.app`) across Worker responses and static assets (`mo-9cqnjg`).
-- Bind stored auth sessions to their issuing server origin and stop `/signup` from persisting unverified `server=`/`servers=` links before account creation succeeds (`mo-jwhqyu`).
-- Restrict `/link` device authorization requests to the signed-in server and its trusted peer group, prompting explicit sign-in for unknown servers instead of sending bearer tokens (`mo-1lzid9`).
-- Preserve live web playback sessions and playback position across brief offline/online network transitions instead of restarting at the original start position (`mo-80t1ll`).
-- Cache secondary joined-server `ApiClient` instances across token rotations so joined-server playback does not restart on refresh (`mo-x677dt`).
-- Stop abandoned initial playback sessions on the server when the viewer exits the player before the first negotiation completes (`mo-0pdlql`).
