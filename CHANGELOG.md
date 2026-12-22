@@ -13,6 +13,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fix Apple TV token refresh to send the `device_id` claim from the active access token instead of the local device UUID (`mo-zj3rbu`).
+- Preserve iOS and Apple TV sessions on `403 pin_required` and transient refresh failures instead of deleting tokens or falling back to credential-less login (`mo-zksk81`).
+- Fix profile switching on iOS, Apple TV, HarmonyOS, and Tizen native so switching uses saved per-profile sessions or requires sign-in rather than sending invalid login payloads or reusing the current session (`mo-4fz3sk`).
+- Add idle PIN-lock session unlock (`/api/v1/auth/unlock`) on Roku, HarmonyOS, Sailfish, and Xbox without deleting stored tokens (`mo-zoxpuq`).
+- Send `X-Playarr-Client-Platform` and `X-Playarr-Client-Version` headers from Fire TV with the package version instead of legacy `X-Streamarr-*` headers (`mo-78a81f`).
+- Move Apple TV and macOS token storage from `UserDefaults` to Keychain with automatic migration (`mo-lpe7c3`).
+- Default `allowTransparentLogin` to `false` in `device-auth` and stop Fire TV and Xbox from falling back to credential-less login after a refused refresh (`mo-k8kxve`).
 - Fixed household PIN lockout so successful verification resets the shared target counter, stale failures decay after one hour, and cross-profile failures cannot lock a guardian's own approval check (`mo-hd221y`).
 - Fixed refresh-token reuse grace so only the immediately-preceding token is accepted without extending the grace window, and bounded the retained `used_hashes` set per device family (`mo-h9buni`).
 - Enforced `Policy::device_allow` and `Policy::max_concurrent_sessions` on login, device-flow authorization, and token refresh, and aligned `DefaultPolicyEvaluator` unknown-rating handling with household controls (`mo-hfl596`).
