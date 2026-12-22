@@ -164,10 +164,30 @@ fn ids(page: &Value) -> Vec<String> {
 async fn rating_ceiling_blocks_every_read_path_for_a_child_but_not_an_admin() {
     let (router, state) = test_state().await;
     state.clock.set(saturday_noon());
+    let artwork_mock = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/poster.jpg"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("content-type", "image/jpeg")
+                .set_body_bytes([0xff, 0xd8, 0xff, 0xd9]),
+        )
+        .mount(&artwork_mock)
+        .await;
     let instance = Uuid::new_v4();
     let family = seed_movie_with_tags(&state, "Movie Family", &["rating:PG"]).await;
     let adult = seed_movie_with_tags(&state, "Movie Adult", &["rating:R"]).await;
     let unrated = seed_movie_with_tags(&state, "Movie Unrated", &[]).await;
+    for work_id in [family, adult, unrated] {
+        let mut work = state.work_repo.get(work_id).await.unwrap();
+        work.images = vec![playarr_model::ImageAsset {
+            kind: playarr_model::ImageKind::Poster,
+            url: format!("{}/poster.jpg", artwork_mock.uri()),
+            width: None,
+            height: None,
+        }];
+        state.work_repo.upsert(&work).await.unwrap();
+    }
     let family_file = seed_playable(&state, family, instance).await;
     let adult_file = seed_playable(&state, adult, instance).await;
     let unrated_file = seed_playable(&state, unrated, instance).await;
@@ -192,11 +212,31 @@ async fn rating_ceiling_blocks_every_read_path_for_a_child_but_not_an_admin() {
         "search leaked a blocked title: {found}"
     );
 
-    // Detail 404s exactly like a title that does not exist.
+    // Detail, artwork, and availability lag allow family titles and 404 blocked ones.
     assert_eq!(
         get(&router, &token, &format!("/api/v1/catalog/{family}"))
             .await
             .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(
+            &router,
+            &token,
+            &format!("/api/v1/artwork/work/{family}/poster")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(
+            &router,
+            &token,
+            &format!("/api/v1/catalog/{family}/availability-lag")
+        )
+        .await
+        .0,
         StatusCode::OK
     );
     for blocked in [adult, unrated] {
@@ -206,12 +246,22 @@ async fn rating_ceiling_blocks_every_read_path_for_a_child_but_not_an_admin() {
                 .0,
             StatusCode::NOT_FOUND
         );
-        // Credits and artwork hang off the same visibility gate.
+        // Credits, availability lag, and artwork hang off the same visibility gate.
         assert_eq!(
             get(
                 &router,
                 &token,
                 &format!("/api/v1/catalog/{blocked}/credits")
+            )
+            .await
+            .0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(
+                &router,
+                &token,
+                &format!("/api/v1/catalog/{blocked}/availability-lag")
             )
             .await
             .0,
@@ -1493,4 +1543,428 @@ async fn admin_household_settings_validate_and_round_trip() {
         call(&router, None, Method::GET, &uri, None).await.0,
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn household_gate_blocks_episode_and_album_artwork() {
+    let (router, state) = test_state().await;
+    state.clock.set(saturday_noon());
+    let artwork_mock = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/still.jpg"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("content-type", "image/jpeg")
+                .set_body_bytes([0xff, 0xd8, 0xff, 0xd9]),
+        )
+        .mount(&artwork_mock)
+        .await;
+
+    let instance = Uuid::new_v4();
+    let still_url = format!("{}/still.jpg", artwork_mock.uri());
+
+    // Seed a family-rated series and an R-rated series, each with an episode still.
+    let mut series_ep_ids = Vec::new();
+    for (title, tags) in [
+        ("Sample Series PG", vec!["rating:PG".to_string()]),
+        ("Sample Series R", vec!["rating:R".to_string()]),
+    ] {
+        let series_id = Uuid::new_v4();
+        let season_id = Uuid::new_v4();
+        let episode_id = Uuid::new_v4();
+        state
+            .work_repo
+            .upsert(&playarr_model::Work {
+                id: series_id,
+                kind: playarr_model::WorkKind::Series,
+                external_refs: vec![],
+                title: title.to_string(),
+                sort_title: title.to_string(),
+                overview: None,
+                images: vec![],
+                genres: vec![],
+                tags,
+                added_at: Utc::now(),
+                release_date: None,
+                end_date: None,
+                monitored: true,
+                availability: playarr_model::Availability::Available,
+            })
+            .await
+            .unwrap();
+        let images_json = serde_json::to_string(&vec![playarr_model::ImageAsset {
+            kind: playarr_model::ImageKind::Thumb,
+            url: still_url.clone(),
+            width: None,
+            height: None,
+        }])
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO seasons (id, series_work_id, season_number, title, monitored, availability) \
+             VALUES (?, ?, 1, 'Season 1', 1, 'available')",
+        )
+        .bind(season_id.to_string())
+        .bind(series_id.to_string())
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO episodes (id, season_id, episode_number, title, monitored, availability, images) \
+             VALUES (?, ?, 1, 'Episode 1', 1, 'available', ?)",
+        )
+        .bind(episode_id.to_string())
+        .bind(season_id.to_string())
+        .bind(images_json)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        let file = MediaFile {
+            id: Uuid::new_v4(),
+            work_id: series_id,
+            leaf_ref: LeafRef::Episode(episode_id),
+            path: std::path::PathBuf::from("/media/series-ep.mkv"),
+            container: "mkv".to_string(),
+            codec: "h264".to_string(),
+            bitrate: None,
+            duration_ms: None,
+            size_bytes: 100,
+            source_instance_id: instance,
+            source_file_id: None,
+        };
+        state.media_file_repo.create(&file).await.unwrap();
+        series_ep_ids.push((series_id, episode_id));
+    }
+
+    // Seed a family-rated artist and an R-rated artist, each with an album poster.
+    let mut artist_album_ids = Vec::new();
+    for (title, tags) in [
+        ("Sample Artist PG", vec!["rating:PG".to_string()]),
+        ("Sample Artist R", vec!["rating:R".to_string()]),
+    ] {
+        let artist_id = Uuid::new_v4();
+        let album_id = Uuid::new_v4();
+        let track_id = Uuid::new_v4();
+        state
+            .work_repo
+            .upsert(&playarr_model::Work {
+                id: artist_id,
+                kind: playarr_model::WorkKind::Artist,
+                external_refs: vec![],
+                title: title.to_string(),
+                sort_title: title.to_string(),
+                overview: None,
+                images: vec![],
+                genres: vec![],
+                tags,
+                added_at: Utc::now(),
+                release_date: None,
+                end_date: None,
+                monitored: true,
+                availability: playarr_model::Availability::Available,
+            })
+            .await
+            .unwrap();
+        let images_json = serde_json::to_string(&vec![playarr_model::ImageAsset {
+            kind: playarr_model::ImageKind::Poster,
+            url: still_url.clone(),
+            width: None,
+            height: None,
+        }])
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO albums (id, artist_work_id, title, album_type, monitored, availability, images) \
+             VALUES (?, ?, 'Album 1', 'studio', 1, 'available', ?)",
+        )
+        .bind(album_id.to_string())
+        .bind(artist_id.to_string())
+        .bind(images_json)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO tracks (id, album_id, disc_number, track_number, title, availability) \
+             VALUES (?, ?, 1, 1, 'Track 1', 'available')",
+        )
+        .bind(track_id.to_string())
+        .bind(album_id.to_string())
+        .execute(&state.pool)
+        .await
+        .unwrap();
+        let file = MediaFile {
+            id: Uuid::new_v4(),
+            work_id: artist_id,
+            leaf_ref: LeafRef::Track(track_id),
+            path: std::path::PathBuf::from("/media/track.flac"),
+            container: "flac".to_string(),
+            codec: "flac".to_string(),
+            bitrate: None,
+            duration_ms: None,
+            size_bytes: 100,
+            source_instance_id: instance,
+            source_file_id: None,
+        };
+        state.media_file_repo.create(&file).await.unwrap();
+        artist_album_ids.push((artist_id, album_id));
+    }
+
+    let child = Uuid::new_v4();
+    seed_policy_user(&state, child, |p| {
+        p.library_allow = vec![instance];
+        p.max_rating = Some("PG".into());
+    })
+    .await;
+    let token = mint_access_token(&state, child);
+
+    let (pg_series, pg_ep) = series_ep_ids[0];
+    let (r_series, r_ep) = series_ep_ids[1];
+    assert_eq!(
+        get(
+            &router,
+            &token,
+            &format!("/api/v1/artwork/episode/{pg_series}/{pg_ep}/thumb")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(
+            &router,
+            &token,
+            &format!("/api/v1/artwork/episode/{r_series}/{r_ep}/thumb")
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (pg_artist, pg_album) = artist_album_ids[0];
+    let (r_artist, r_album) = artist_album_ids[1];
+    assert_eq!(
+        get(
+            &router,
+            &token,
+            &format!("/api/v1/artwork/album/{pg_artist}/{pg_album}/poster")
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(
+            &router,
+            &token,
+            &format!("/api/v1/artwork/album/{r_artist}/{r_album}/poster")
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn household_gate_filters_calendar_json_and_ics_feed() {
+    let (router, state) = test_state().await;
+    let today = Utc::now().date_naive();
+    let air_date = today.format("%Y-%m-%d").to_string();
+    let air_date_utc = format!("{air_date}T20:00:00Z");
+
+    let sonarr_mock = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/api/v3/calendar"))
+        .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!([
+            {
+                "id": 101, "seriesId": 1, "seasonNumber": 1, "episodeNumber": 1, "title": "Ep PG",
+                "airDate": air_date, "airDateUtc": air_date_utc,
+                "hasFile": false, "monitored": true,
+                "series": {"id": 1, "title": "Sample Show PG", "tvdbId": 7001, "images": []}
+            },
+            {
+                "id": 102, "seriesId": 2, "seasonNumber": 1, "episodeNumber": 1, "title": "Ep R",
+                "airDate": air_date, "airDateUtc": air_date_utc,
+                "hasFile": false, "monitored": true,
+                "series": {"id": 2, "title": "Sample Show R", "tvdbId": 7002, "images": []}
+            },
+            {
+                "id": 103, "seriesId": 3, "seasonNumber": 1, "episodeNumber": 1, "title": "Ep Unrated",
+                "airDate": air_date, "airDateUtc": air_date_utc,
+                "hasFile": false, "monitored": true,
+                "series": {"id": 3, "title": "Sample Show Unrated", "tvdbId": 7003, "images": []}
+            },
+            {
+                "id": 104, "seriesId": 4, "seasonNumber": 1, "episodeNumber": 1, "title": "Ep Unknown",
+                "airDate": air_date, "airDateUtc": air_date_utc,
+                "hasFile": false, "monitored": true,
+                "series": {"id": 4, "title": "Sample Show Unknown", "tvdbId": 7004, "images": []}
+            }
+        ])))
+        .mount(&sonarr_mock)
+        .await;
+
+    let instance_id = Uuid::new_v4();
+    let source = playarr_model::SourceInstance {
+        id: instance_id,
+        kind: playarr_model::SourceKind::Sonarr,
+        name: "Test TV".to_string(),
+        base_url: sonarr_mock.uri(),
+        api_key_encrypted: playarr_model::Sensitive::new("k".to_string()),
+        priority: 0,
+        default_root_folder_id: None,
+        folder_mappings: Default::default(),
+        default_quality_profile_id: None,
+        best_effort: false,
+        group_library_id: None,
+    };
+    state.source_instances.upsert(source.clone());
+    state
+        .app
+        .calendar_cache
+        .refresh_instance(&source, today)
+        .await;
+
+    // Seed local works matching 7001 (PG), 7002 (R), 7003 (unrated). Leave 7004 unmatched.
+    let mut work_ids = Vec::new();
+    for (title, tvdb_id, tags) in [
+        ("Sample Show PG", "7001", vec!["rating:PG".to_string()]),
+        ("Sample Show R", "7002", vec!["rating:R".to_string()]),
+        ("Sample Show Unrated", "7003", vec![]),
+    ] {
+        let id = Uuid::new_v4();
+        state
+            .work_repo
+            .upsert(&playarr_model::Work {
+                id,
+                kind: playarr_model::WorkKind::Series,
+                external_refs: vec![playarr_model::ExternalRef {
+                    provider: playarr_model::ExternalProvider::Tvdb,
+                    external_id: tvdb_id.to_string(),
+                }],
+                title: title.to_string(),
+                sort_title: title.to_string(),
+                overview: None,
+                images: vec![],
+                genres: vec![],
+                tags,
+                added_at: Utc::now(),
+                release_date: None,
+                end_date: None,
+                monitored: true,
+                availability: playarr_model::Availability::Available,
+            })
+            .await
+            .unwrap();
+        work_ids.push(id);
+    }
+    let adult_work_id = work_ids[1];
+
+    let admin = Uuid::new_v4();
+    seed_admin_user(&state, admin).await;
+    update_policy(&state, admin, |p| p.can_stream = true).await;
+    let admin_token = mint_access_token(&state, admin);
+
+    let child = Uuid::new_v4();
+    seed_policy_user(&state, child, |p| {
+        p.library_allow = vec![instance_id];
+        p.max_rating = Some("PG".into());
+        p.household.guardian_user_ids = vec![admin];
+    })
+    .await;
+    let child_token = mint_access_token(&state, child);
+
+    let calendar_uri = format!("/api/v1/calendar?start={air_date}&end={air_date}");
+
+    // Admin sees all 4 entries.
+    let (status, admin_cal) = get(&router, &admin_token, &calendar_uri).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(admin_cal["entries"].as_array().unwrap().len(), 4);
+
+    // Child only sees Sample Show PG (not R, not unrated, not unmatched).
+    let (status, child_cal) = get(&router, &child_token, &calendar_uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let titles: Vec<&str> = child_cal["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        titles,
+        vec!["Sample Show PG"],
+        "calendar leaked blocked titles: {child_cal}"
+    );
+    assert_eq!(child_cal["sources"][0]["entry_count"], 1);
+
+    // Child's ICS subscription feed also enforces the household content gate.
+    let (status, created) = post(&router, &child_token, "/api/v1/calendar/feed", json!({})).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let feed_token = created["token"].as_str().unwrap();
+    let ics_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/calendar/feed/{feed_token}.ics"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ics_resp.status(), StatusCode::OK);
+    let ics_body = String::from_utf8(
+        axum::body::to_bytes(ics_resp.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        ics_body.contains("Sample Show PG"),
+        "expected PG show in ICS: {ics_body}"
+    );
+    assert!(
+        !ics_body.contains("Sample Show R"),
+        "ICS leaked R-rated show: {ics_body}"
+    );
+    assert!(
+        !ics_body.contains("Sample Show Unrated"),
+        "ICS leaked unrated show: {ics_body}"
+    );
+    assert!(
+        !ics_body.contains("Sample Show Unknown"),
+        "ICS leaked unmatched show: {ics_body}"
+    );
+
+    // Granting guardian content approval for the R-rated show immediately
+    // invalidates the calendar response cache key so the approved show appears.
+    set_pin(&state, admin, "2468").await;
+    let (status, req) = post(
+        &router,
+        &child_token,
+        "/api/v1/household/approvals",
+        json!({
+            "kind": "content",
+            "subject": adult_work_id.to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "approval request: {req}");
+    let approval_id = req["id"].as_str().unwrap();
+    let (status, decision_body) = post(
+        &router,
+        &admin_token,
+        &format!("/api/v1/household/approvals/{approval_id}/decision"),
+        json!({"approve": true, "pin": "2468", "duration_minutes": 60}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "approval decision: {decision_body}");
+
+    let (status, after_grant) = get(&router, &child_token, &calendar_uri).await;
+    assert_eq!(status, StatusCode::OK);
+    let mut granted_titles: Vec<&str> = after_grant["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["title"].as_str().unwrap())
+        .collect();
+    granted_titles.sort();
+    assert_eq!(granted_titles, vec!["Sample Show PG", "Sample Show R"]);
 }

@@ -419,6 +419,7 @@ pub(crate) fn resolve_window(
 pub(crate) struct CalendarOptions<'a> {
     pub group_series_day: bool,
     pub viewer: Option<&'a CatalogViewer>,
+    pub gate: Option<&'a crate::household::HouseholdGate>,
 }
 
 /// Builds the calendar for `allowed` libraries (`None` = unrestricted).
@@ -517,6 +518,38 @@ pub(crate) async fn build_calendar_checked(
             None
         }
     };
+    if let Some(gate) = options.gate {
+        use playarr_catalog::WorkGate as _;
+        match works.as_ref() {
+            Some(works) => {
+                merged.retain(|candidate| {
+                    let Some((provider, external_id)) = candidate.work_ref.as_ref() else {
+                        return false;
+                    };
+                    let work_ref = ExternalRef {
+                        provider: provider.clone(),
+                        external_id: external_id.clone(),
+                    };
+                    works.get(&work_ref).is_some_and(|work| gate.permits(work))
+                });
+            }
+            None => {
+                // Fail closed when work metadata cannot be loaded under a household content gate.
+                merged.clear();
+            }
+        }
+        for status in &mut statuses {
+            status.entry_count = merged
+                .iter()
+                .filter(|c| {
+                    c.entry
+                        .sources
+                        .iter()
+                        .any(|s| s.source_instance_id == status.source_instance_id)
+                })
+                .count() as u32;
+        }
+    }
     let lookup_us = phase.elapsed().as_micros();
     let phase = std::time::Instant::now();
     let lag_keys: Vec<(String, String)> = {
@@ -641,15 +674,22 @@ pub async fn calendar_handler(
     let kinds = parse_kinds(params.kind.as_deref())?;
     let group_series_day = parse_group(params.group.as_deref())?;
     let allowed = viewer.allowed_libraries();
-    // Per-viewer: the key carries the user and the libraries they may see. A
-    // hit is served without touching the database; live events for this user
-    // or the library, and any source refresh, make it stale.
+    let gate = state
+        .household
+        .gate_for(&viewer.policy, viewer.user_id)
+        .await;
+    let gate_key = gate.as_deref().map(playarr_catalog::WorkGate::cache_key);
+    // Per-viewer: the key carries the user, the libraries they may see, and
+    // their active household content gate. A hit is served without touching
+    // the database; live events for this user or the library, source
+    // refreshes, and policy/approval changes make it stale.
     let mut kind_names: Vec<String> = kinds.iter().flatten().map(|k| format!("{k:?}")).collect();
     kind_names.sort();
     let key = format!(
-        "{}|{:?}|{start}|{end}|{kind_names:?}|{group_series_day}|{:?}|{:x}",
+        "{}|{:?}|{:?}|{start}|{end}|{kind_names:?}|{group_series_day}|{:?}|{:x}",
         viewer.user_id,
         allowed,
+        gate_key,
         params.source_instance_id,
         instances_fingerprint(&state)
     );
@@ -674,7 +714,7 @@ pub async fn calendar_handler(
     }
     let (response, shared) = cache
         .build_once(&key, |source_generation, tick| {
-            let (state, viewer, key) = (&state, &viewer, key.clone());
+            let (state, viewer, gate, key) = (&state, &viewer, gate.clone(), key.clone());
             async move {
                 let (response, complete) = build_calendar_checked(
                     state,
@@ -686,6 +726,7 @@ pub async fn calendar_handler(
                     CalendarOptions {
                         group_series_day,
                         viewer: Some(viewer),
+                        gate: gate.as_deref(),
                     },
                 )
                 .await;
@@ -788,7 +829,17 @@ pub async fn availability_lag_handler(
     Path(id): Path<Uuid>,
 ) -> Result<Json<playarr_model::AvailabilityLag>, ApiError> {
     let allowed = viewer.allowed_libraries();
-    let detail = state.catalog.get_by_id(id, allowed.as_deref()).await?;
+    let gate = state
+        .household
+        .gate_for(&viewer.policy, viewer.user_id)
+        .await;
+    let detail = state
+        .catalog
+        .get_by_id_with(
+            id,
+            crate::household::access(allowed.as_deref(), gate.as_deref()),
+        )
+        .await?;
     let refs: Vec<(String, String)> = detail
         .work
         .external_refs
@@ -1055,10 +1106,11 @@ pub async fn calendar_feed_ics_handler(
         .await
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(not_found)?;
-    // The owner's *current* grants apply, so access changes take effect at once.
-    let (_policy, allowed) = crate::auth_extractor::resolve_catalog_access(&state, user_id)
+    // The owner's *current* grants and household rules apply, so access changes take effect at once.
+    let (policy, allowed) = crate::auth_extractor::resolve_catalog_access(&state, user_id)
         .await
         .map_err(|_| not_found())?;
+    let gate = state.household.gate_for(&policy, user_id).await;
     let today = now.date_naive();
     let response = build_calendar(
         &state,
@@ -1067,7 +1119,10 @@ pub async fn calendar_feed_ics_handler(
         today + ChronoDuration::days(FEED_DAYS_FORWARD),
         None,
         None,
-        CalendarOptions::default(),
+        CalendarOptions {
+            gate: gate.as_deref(),
+            ..CalendarOptions::default()
+        },
     )
     .await;
     let body =
