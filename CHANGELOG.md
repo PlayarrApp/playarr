@@ -3478,6 +3478,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- Revoke active refresh sessions when an account is disabled or its password changes, and reject disabled accounts across bearer, refresh, unlock, SSE, calendar-feed, and capability-token paths (`mo-ayfelv`).
+- Bind peer account-sync privileges and password updates to the authenticated sender peer's own origin, strip privileges on relayed policy inserts, and quarantine relayed user inserts or future-skewed rows for admin review (`mo-4mulke`).
+- Meter elapsed playback time continuously during direct-play streams and stop streams immediately when a child profile's watch budget or schedule is exhausted (`mo-xytv8a`).
+- Enforce the household content gate on artwork, calendar, availability-lag, and calendar ICS feed endpoints, and seed real poster artwork in the household regression suite (`mo-hahrzt`).
+- Fail closed at startup when `PLAYARR_TRUSTED_NETWORK_CIDR` or `PLAYARR_TRUSTED_PROXY_CIDRS` contains invalid CIDRs, support comma-separated CIDR lists, and reject forwarding headers from untrusted peers under `AuthMode::TrustedNetwork` (`mo-b6z6p5`).
+- Add durable per-account and per-IP exponential backoff (`429` with `Retry-After`) to password login, offload Argon2id verification to a bounded `spawn_blocking` pool, and equalize timing and error responses across unknown, disabled, and wrong-password attempts (`mo-f2fway`).
 - Update `rustls-webpki`, `webpki-roots`, `webpki-root-certs` and `tokio` to patched releases (RUSTSEC-2026-0381, -0382, -0383, -0386).
 - Require iOS parity runs to verify the authenticated profile against the approved Device Test account before routing, capture, or playback.
 - Abort iOS parity captures when resetting test-account playback progress fails, and fail the Apple wall job when its primary suite fails.
