@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Updated backend lockfile dependencies (`zip`, `url`, `serde_json`, `serde`, `pin-project-lite`, `rustix`, `cookie`, `chacha20`, `quinn-proto`, `quinn-udp`) and documented non-upgradeable advisories in `backend/deny.toml` (`RUSTSEC-2026-0459`, `RUSTSEC-2026-0543`, `RUSTSEC-2026-0555`, `RUSTSEC-2026-0620`) to restore `cargo deny check` (`mo-yiwca0`, `22.10913`).
 - TV web: pressing Left on the right-hand action panel (Filters, Create) of an empty page, such as Playlists with no playlists, now moves focus to the nav rail instead of trapping it.
 - Android phone: agenda entry lines sit at the web's pitch, and the agenda panel reaches the top of the screen.
 - Android phone calendar agenda: a movie or album entry with no episode line is a 76.5 dp card, as on the web phone, so the following day headings sit where the web puts them.
@@ -983,6 +984,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Retire root `TASKS.md`, `tasks.d/`, and legacy `board-sync` workflow after full migration to live Momento (`PlayarrApp/playarr`) as the single source of truth (`15.10912`).
 - Remediated GitHub Actions CI policy violations: switched `regional-image.yml` to Buildx, added explicit `timeout-minutes` to all workflow jobs, added always-running `ci-gate` jobs to path-filtered PR workflows, updated `docs.yml` PR concurrency, and removed unnecessary `fetch-depth: 0` from `release-client-compat-bot.yml`.
 - HarmonyOS phone: page background is the surface colour as on web, Preferences rows match web's metrics, the profile theme and language selects show a sun and globe in medium weight, and the first episode card's focus ring is no longer clipped.
 - Nura: the add-profile circle has the web's dashed border and a dimmer plus and label, and the calendar agenda leaves the web's gap between days and sizes its status chip as the web.
