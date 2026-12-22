@@ -31,15 +31,17 @@ function fakeFetch(body: string = VERSION_ENVELOPE_BODY, status = 200) {
 }
 
 describe('createApiClient', () => {
-  it('attaches X-Streamarr-Client-Platform and X-Streamarr-Client-Version to every request', async () => {
+  it('attaches X-Playarr-Client-Platform and X-Playarr-Client-Version to every request', async () => {
     const {fetchImpl, requests} = fakeFetch();
     const client = createApiClient('http://192.168.1.20:8484', {fetchImpl});
 
     await client.getVersion();
 
     expect(requests).toHaveLength(1);
-    expect(requests[0]?.headers.get('X-Streamarr-Client-Platform')).toBe(APP_CONFIG.clientPlatform);
-    expect(requests[0]?.headers.get('X-Streamarr-Client-Version')).toBe(APP_CONFIG.clientVersion);
+    expect(requests[0]?.headers.get('X-Playarr-Client-Platform')).toBe(APP_CONFIG.clientPlatform);
+    expect(requests[0]?.headers.get('X-Playarr-Client-Version')).toBe(APP_CONFIG.clientVersion);
+    expect(requests[0]?.headers.has('X-Streamarr-Client-Platform')).toBe(false);
+    expect(requests[0]?.headers.has('X-Streamarr-Client-Version')).toBe(false);
   });
 
   it('sends the real ClientPlatform wire value ("tv-fire"), not a compatibility stand-in', async () => {
@@ -48,7 +50,7 @@ describe('createApiClient', () => {
 
     await client.getVersion();
 
-    expect(requests[0]?.headers.get('X-Streamarr-Client-Platform')).toBe('tv-fire');
+    expect(requests[0]?.headers.get('X-Playarr-Client-Platform')).toBe('tv-fire');
   });
 
   it('requests every URL against the supplied baseUrl', async () => {

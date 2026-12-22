@@ -17,6 +17,7 @@ import {
   deviceCodeUrl,
   tokenUrl,
   refreshUrl,
+  unlockUrl,
   loginUrl,
   profilesUrl,
   verifyPinUrl,
@@ -74,6 +75,10 @@ describe('Endpoints - 4.3 device authorisation (RFC 8628)', () => {
 describe('Endpoints - 4.5 token refresh', () => {
   it('refreshUrl', () => {
     assert.equal(refreshUrl(), '/api/v1/auth/refresh');
+  });
+
+  it('unlockUrl', () => {
+    assert.equal(unlockUrl(), '/api/v1/auth/unlock');
   });
 });
 
@@ -278,6 +283,7 @@ describe('Endpoints - the literal "/api/" substring never appears twice unexpect
       deviceCodeUrl(),
       tokenUrl(),
       refreshUrl(),
+      unlockUrl(),
       loginUrl(),
       profilesUrl(),
       verifyPinUrl(PROFILE_ID),

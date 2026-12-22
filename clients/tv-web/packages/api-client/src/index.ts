@@ -34,6 +34,10 @@ export { QueryCache, tagsForMutation, type QueryInvalidation, type QueryTag } fr
 
 export type { paths, components } from "./generated/schema";
 
+/** Canonical client identification headers read by `playarr-api` (`version_gate.rs` and `playback.rs`). */
+export const CLIENT_PLATFORM_HEADER = "X-Playarr-Client-Platform";
+export const CLIENT_VERSION_HEADER = "X-Playarr-Client-Version";
+
 // ---------------------------------------------------------------------------
 // Wire types, aliased straight off the generated schema so there is exactly
 // one source of truth for the shapes the real backend actually sends/expects.

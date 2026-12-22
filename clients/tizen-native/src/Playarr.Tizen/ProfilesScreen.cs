@@ -55,8 +55,10 @@ internal sealed class ProfilesScreen : IPage
         {
             var p = profiles[i]; var x = left + i * Pitch;
             var cur = p.IsCurrent; if (cur) currentIndex = _focus.Items.Count;
-            AddAvatar(x, p.DisplayName, cur ? "Watching now" : p.PinLocked ? "PIN protected" : "Switch profile", (cur ? _env.CurrentAvatar : null) ?? AvatarPresets.Default(p.Id.ToString()),
-                label: cur ? $"{p.DisplayName}, current profile" : p.DisplayName, () => { if (!cur) Dbg.Log("switch profile not implemented"); });
+            AddAvatar(x, p.DisplayName, cur ? "Watching now" : "Sign in to switch", (cur ? _env.CurrentAvatar : null) ?? AvatarPresets.Default(p.Id.ToString()),
+                label: cur ? $"{p.DisplayName}, current profile" : p.DisplayName,
+                selectable: cur,
+                select: () => { if (cur) _env.Navigate("/home"); });
             if (cur)
             {
                 _focus.Overrides[(currentIndex, RemoteKey.Down)] = _focus.Items.Count; // Down from the avatar reaches the settings pill first, as it did when the pills were centred under it
@@ -83,7 +85,7 @@ internal sealed class ProfilesScreen : IPage
         _focus.Items.Add(new Focusable { Rect = () => new Box(x, 49.7f, w, 48), Label = label, Select = select, Style = f => ring.Show(f) });
     }
 
-    private void AddAvatar(float x, string name, string sub, string preset, string label, Action select)
+    private void AddAvatar(float x, string name, string sub, string preset, string label, bool selectable, Action select)
     {
         var holder = new View { PositionX = x, PositionY = CircleY, Size = new Size(Circle, Circle + 120) };
         var art = new ImageView(Ui.ResPath($"avatars/{preset}.png")) { Size = new Size(Circle, Circle), CornerRadius = Circle / 2 };
@@ -94,7 +96,9 @@ internal sealed class ProfilesScreen : IPage
         var disc = new View { Size = new Size(Circle, Circle) };
         disc.Add(art); disc.Add(ring);
         holder.Add(disc); holder.Add(nameL); holder.Add(subL);
+        if (!selectable) holder.Opacity = 0.55f;
         _body.Add(holder);
+        if (!selectable) return;
         _focus.Items.Add(new Focusable
         {
             Rect = () => new Box(x, CircleY, Circle, Circle), Label = label.ToLowerInvariant(), Select = select,

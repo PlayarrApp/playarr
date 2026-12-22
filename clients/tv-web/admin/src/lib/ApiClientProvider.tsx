@@ -81,7 +81,9 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
     const instance: ApiClient = new ApiClient({
       baseUrl: apiBaseUrl,
       getAccessToken: async () => {
-        const token = await ensureAccessToken(instance, tokenStore, ADMIN_LOGIN_IDENTITY);
+        const token = await ensureAccessToken(instance, tokenStore, ADMIN_LOGIN_IDENTITY, {
+          allowTransparentLogin: tokenStore.get() === undefined,
+        });
         setCurrentUserId(decodeAccessTokenUserId(token));
         return token;
       },
@@ -91,7 +93,10 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
 
   const ensureSignedIn = useCallback(async () => {
     try {
-      await ensureAccessToken(client, tokenStoreRef.current as TokenStore, ADMIN_LOGIN_IDENTITY);
+      const store = tokenStoreRef.current as TokenStore;
+      await ensureAccessToken(client, store, ADMIN_LOGIN_IDENTITY, {
+        allowTransparentLogin: store.get() === undefined,
+      });
       return true;
     } catch {
       return false;

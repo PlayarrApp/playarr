@@ -83,6 +83,7 @@ signals:
     void linkChanged();
     void linkFinished();
     void assetBaseChanged();
+    void pinRequired(const QVariantMap &profile);
 
 private:
     struct Profile {

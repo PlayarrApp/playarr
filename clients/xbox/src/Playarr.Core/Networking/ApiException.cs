@@ -82,6 +82,9 @@ namespace Playarr.Core.Networking
         /// </summary>
         public bool IsRetryable => Kind != ApiErrorKind.UnprocessableEntity;
 
+        /// <summary>True when the server answered <c>403 pin_required</c> for a PIN-locked profile.</summary>
+        public bool IsPinRequired => StatusCode == HttpStatusCode.Forbidden && Body?.Error == "pin_required";
+
         /// <summary>Returns a diagnostic safe for parity traces, without server messages or request details.</summary>
         public string SafeDiagnosticCode() => StatusCode is { } status
             ? $"http-{(int)status}"

@@ -302,13 +302,10 @@ export function ensureFireTvAccessToken(
   const serverGroup: KnownServerGroupLike | undefined = readKnownServers();
 
   return ensureAccessToken(client, store, identity, {
+    allowTransparentLogin: false,
     forceRefresh: options.forceRefresh,
     rejectedAccessToken: options.rejectedAccessToken,
     serverGroup,
-    // Retry candidates never need a bearer token of their own -- both
-    // `.refresh()` and the credential-less `.login()` fallback
-    // `ensureAccessToken` may call against them are themselves how a
-    // token gets obtained, not endpoints that require one.
     clientForUrl: (url) => createApiClient(url),
   });
 }

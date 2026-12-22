@@ -5,6 +5,7 @@ import "../components"
 // PIN prompt for a PIN-locked profile (POST /api/v1/auth/unlock); a wrong PIN and a rate limit read differently.
 PlayarrPage {
     id: page
+    objectName: "pin"
     property var profile            // { userId, name, avatar }
     property string pin: ""
     property string message: ""
