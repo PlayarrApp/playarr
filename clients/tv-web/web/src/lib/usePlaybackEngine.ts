@@ -61,9 +61,15 @@ import {
 /** Selector id for the synthetic "Downloaded" quality option a completed local copy adds to `qualityOptions` -- never a real server rendition profile. */
 export { DOWNLOADED_QUALITY_ID } from "./qualityIds";
 
+export interface SharedInitialNegotiation {
+  promise: Promise<PlaybackInfo>;
+  subscribers: number;
+  abandonedHandled: boolean;
+}
+
 const initialNegotiations = new WeakMap<
   ApiClient,
-  Map<string, Promise<PlaybackInfo>>
+  Map<string, SharedInitialNegotiation>
 >();
 
 type ManagedPlaybackEngine = PlaybackEngine & {
@@ -74,15 +80,20 @@ type ManagedPlaybackEngine = PlaybackEngine & {
 
 /**
  * React StrictMode deliberately replays effects in development. Playback
- * negotiation creates a server-side session, so issuing it twice is not an
+ * negotiation creates a server-side session, so issuing it twice is not a
  * harmless duplicate GET: it can also start two transcodes. Share the first
- * in-flight request across the replay and discard it as soon as it settles.
+ * in-flight request across the replay, count active subscribers so a real
+ * early exit (zero subscribers when it settles) still closes the server
+ * session, and discard the map entry as soon as it settles.
  */
-function getInitialPlaybackInfo(
+export function acquireInitialPlaybackInfo(
   client: ApiClient,
   mediaFileId: string,
   params: PlaybackInfoParams
-): Promise<PlaybackInfo> {
+): {
+  entry: SharedInitialNegotiation;
+  release: () => void;
+} {
   let clientNegotiations = initialNegotiations.get(client);
   if (!clientNegotiations) {
     clientNegotiations = new Map();
@@ -90,18 +101,31 @@ function getInitialPlaybackInfo(
   }
 
   const requestKey = `${mediaFileId}:${JSON.stringify(params)}`;
-  const existing = clientNegotiations.get(requestKey);
-  if (existing) return existing;
+  let entry = clientNegotiations.get(requestKey);
+  if (!entry) {
+    const promise = getPlaybackInfoReady(client, mediaFileId, params);
+    entry = { promise, subscribers: 0, abandonedHandled: false };
+    clientNegotiations.set(requestKey, entry);
+    const createdEntry = entry;
+    const clearRequest = () => {
+      if (clientNegotiations?.get(requestKey) === createdEntry) {
+        clientNegotiations.delete(requestKey);
+      }
+    };
+    void promise.then(clearRequest, clearRequest);
+  }
 
-  const request = getPlaybackInfoReady(client, mediaFileId, params);
-  clientNegotiations.set(requestKey, request);
-  const clearRequest = () => {
-    if (clientNegotiations?.get(requestKey) === request) {
-      clientNegotiations.delete(requestKey);
-    }
+  entry.subscribers += 1;
+  let released = false;
+  const activeEntry = entry;
+  return {
+    entry: activeEntry,
+    release: () => {
+      if (released) return;
+      released = true;
+      activeEntry.subscribers = Math.max(0, activeEntry.subscribers - 1);
+    },
   };
-  void request.then(clearRequest, clearRequest);
-  return request;
 }
 
 function isExpiredHlsSessionError(
@@ -153,6 +177,41 @@ function sourceSubtitleTracksFromInfo(info: PlaybackInfo): PlaybackSubtitleTrack
  * a 403 (no Playarr streaming access) can be distinguished from every other
  * failure, per this page's own error-state requirements.
  */
+/**
+ * True when an initial negotiation's last subscriber unmounted before the
+ * server answered, so the unused session must be closed immediately (once).
+ */
+export function claimAbandonedInitialStop(
+  entry: SharedInitialNegotiation | undefined,
+  sessionId: string,
+  activeSessionId: string | null
+): boolean {
+  if (
+    !entry ||
+    entry.subscribers !== 0 ||
+    entry.abandonedHandled ||
+    sessionId === activeSessionId
+  ) {
+    return false;
+  }
+  entry.abandonedHandled = true;
+  return true;
+}
+
+/**
+ * Only short-circuit negotiation with the offline error/local path before a
+ * live playback session exists. Once a session is running, brief offline/online
+ * flips must be handled by Shaka and the reconnect path instead of tearing down
+ * playback and restarting at the original start position.
+ */
+export function shouldShortCircuitOfflineNegotiation(
+  online: boolean,
+  activeSessionId: string | null,
+  loadedUrl: string | null
+): boolean {
+  return !online && !activeSessionId && !loadedUrl;
+}
+
 export type NegotiationState =
   | { kind: "loading" }
   | { kind: "error"; forbidden: boolean; message: string }
@@ -256,6 +315,9 @@ export function usePlaybackEngine(
   getAccessTokenRef.current = getAccessToken;
   const downloads = useDownloads();
   const online = useOnlineStatus();
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const offlineBlockedRef = useRef(false);
   const [localSource, setLocalSource] = useState<LocalPlaybackSource | null>(null);
   const playerDefaults = useMemo(() => readPlayerDefaults(), [mediaFileId]);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -348,8 +410,11 @@ export function usePlaybackEngine(
   const [localLookupDone, setLocalLookupDone] = useState(false);
   const localLookupDoneRef = useRef(false);
   localLookupDoneRef.current = localLookupDone;
-  // Changes only while offline, so the lookup answering re-runs the offline branch but never restarts a live online session.
-  const offlineLookupDone = !online && localLookupDone;
+  // Changes only while offline before a live session exists, so the lookup
+  // answering re-runs the offline branch on an offline start but an
+  // online/offline flip never disturbs an already-ready session.
+  const offlineLookupDone =
+    !online && localLookupDone && negotiation.kind !== "ready";
   useEffect(() => {
     let cancelled = false;
     localSourceRef.current = null;
@@ -643,6 +708,7 @@ export function usePlaybackEngine(
       reconnectTimerRef.current = null;
     }
     initialNegotiationRef.current = true;
+    offlineBlockedRef.current = false;
     negotiationAutoRetryRef.current = 0;
     userSelectedQualityRef.current = false;
     onDemandTranscodeRef.current = false;
@@ -683,6 +749,17 @@ export function usePlaybackEngine(
     [clearSourceSubtitleBlobs]
   );
 
+  // If the player opened while already offline with no local copy, retry
+  // automatically once the browser reports online again. An active session
+  // never enters `offlineBlockedRef`, so brief online/offline flips do not
+  // disturb live playback.
+  useEffect(() => {
+    if (online && offlineBlockedRef.current) {
+      offlineBlockedRef.current = false;
+      setRetryCount((count) => count + 1);
+    }
+  }, [online]);
+
   // Negotiate playback. Re-runs whenever `mediaFileId` changes or
   // `retryNegotiation` is called.
   //
@@ -694,14 +771,21 @@ export function usePlaybackEngine(
   // with a clear message instead of waiting out a network timeout.
   useEffect(() => {
     if (!mediaFileId) return;
-    if (!online) {
-      // Offline: play the local copy first, once the lookup has answered (never race it).
+    if (
+      shouldShortCircuitOfflineNegotiation(
+        onlineRef.current,
+        activeSessionIdRef.current,
+        loadedForUrl.current
+      )
+    ) {
+      // Offline with no live session: play the local copy first, once the lookup has answered (never race it).
       if (!localLookupDoneRef.current) {
         setNegotiation({ kind: "loading" });
         return;
       }
       const source = localSourceRef.current;
       if (source) {
+        offlineBlockedRef.current = false;
         setQualityOptions([
           {
             id: DOWNLOADED_QUALITY_ID,
@@ -721,6 +805,7 @@ export function usePlaybackEngine(
           sourceOffsetSeconds: 0,
         });
       } else {
+        offlineBlockedRef.current = true;
         setNegotiation({
           kind: "error",
           forbidden: false,
@@ -729,13 +814,16 @@ export function usePlaybackEngine(
       }
       return;
     }
+    offlineBlockedRef.current = false;
     let cancelled = false;
+    let releaseInitialNegotiation: (() => void) | undefined;
+    let sharedInitialEntry: SharedInitialNegotiation | undefined;
     setNegotiation({ kind: "loading" });
 
     const isInitialNegotiation = initialNegotiationRef.current;
     initialNegotiationRef.current = false;
 
-    const request = (async () => {
+    const request = (async (): Promise<PlaybackInfo | undefined> => {
       let requestParams = negotiationRequestRef.current;
       if (isInitialNegotiation) {
         const explicitStart =
@@ -745,6 +833,7 @@ export function usePlaybackEngine(
             ? startPositionSeconds
             : undefined;
         const progress = explicitStart === undefined ? await progressPromiseRef.current : undefined;
+        if (cancelled) return undefined;
         const resumePositionSeconds =
           explicitStart ??
           (progress?.state === "part_watched" && progress.position_ms > 0
@@ -756,22 +845,51 @@ export function usePlaybackEngine(
           startPositionMs: Math.max(0, Math.round(resumePositionSeconds * 1000)),
         };
         negotiationRequestRef.current = requestParams;
-        return getInitialPlaybackInfo(client, mediaFileId, requestParams);
+        const acquired = acquireInitialPlaybackInfo(client, mediaFileId, requestParams);
+        sharedInitialEntry = acquired.entry;
+        releaseInitialNegotiation = acquired.release;
+        return acquired.entry.promise;
+      }
+      if (latestPlaybackRef.current.positionMs > 0 && !pendingQualitySwitchRef.current) {
+        const resumePositionMs = Math.max(0, Math.round(latestPlaybackRef.current.positionMs));
+        latestUserSeekRef.current = resumePositionMs / 1000;
+        requestParams = {
+          ...requestParams,
+          startPositionMs: resumePositionMs,
+        };
+        negotiationRequestRef.current = requestParams;
       }
       return getPlaybackInfoReady(client, mediaFileId, requestParams);
     })();
 
     void request
       .then((info) => {
-        // The initial request is deliberately shared across React
-        // StrictMode's effect replay. Its first subscriber is cancelled
-        // while the second consumes the same session, so cancellation
-        // must not close the shared server session here.
+        if (!info) return;
+        // The initial request is shared across React StrictMode's effect
+        // replay. When every subscriber has been cancelled before the answer
+        // arrives (e.g. an early exit in production or after StrictMode's
+        // replay), close the unused server session immediately.
         if (cancelled) {
-          // Every later request is this effect's own, so a real cancel (a quick Next, an episode change, an unmount
-          // before the response) leaves a session nobody will use. Close it rather than leave it for the timeout.
-          if (!isInitialNegotiation && info.session_id !== activeSessionIdRef.current) {
-            void recordTerminalEvent(info.session_id, { kind: "stop", reason: "user_stopped", position_ms: 0 });
+          if (isInitialNegotiation) {
+            if (
+              claimAbandonedInitialStop(
+                sharedInitialEntry,
+                info.session_id,
+                activeSessionIdRef.current
+              )
+            ) {
+              void recordTerminalEvent(info.session_id, {
+                kind: "stop",
+                reason: "user_stopped",
+                position_ms: 0,
+              });
+            }
+          } else if (info.session_id !== activeSessionIdRef.current) {
+            void recordTerminalEvent(info.session_id, {
+              kind: "stop",
+              reason: "user_stopped",
+              position_ms: 0,
+            });
           }
           return;
         }
@@ -855,6 +973,7 @@ export function usePlaybackEngine(
 
     return () => {
       cancelled = true;
+      releaseInitialNegotiation?.();
     };
   }, [
     applySourceTracks,
@@ -862,7 +981,6 @@ export function usePlaybackEngine(
     closeSession,
     recordTerminalEvent,
     mediaFileId,
-    online,
     offlineLookupDone,
     retryCount,
     startPositionSeconds,
