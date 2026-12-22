@@ -194,9 +194,28 @@ impl RefreshTokenService {
     }
 
     /// Revokes every token family of `user_id` (every device's session) at once and returns how many
-    /// live families it ended. Called when an administrator deletes the account.
+    /// live families it ended. Called when an administrator deletes, disables, or resets the password
+    /// of an account.
     pub async fn revoke_all_for_user(&self, user_id: Uuid) -> Result<u64, DbError> {
         self.store.revoke_all_for_user(user_id).await
+    }
+
+    /// Returns `true` when `device_id` has a persisted refresh-token family that has been revoked,
+    /// belongs to a different user, or has been superseded by a newer `session_id`.
+    /// Returns `false` when no family exists for `device_id` (for example, short-lived synthetic
+    /// tokens minted without a device login).
+    pub async fn is_session_revoked(
+        &self,
+        user_id: Uuid,
+        device_id: Uuid,
+        session_id: Uuid,
+    ) -> Result<bool, DbError> {
+        match self.store.get(device_id).await? {
+            Some(record) => {
+                Ok(record.revoked || record.user_id != user_id || record.session_id != session_id)
+            }
+            None => Ok(false),
+        }
     }
 
     /// Returns the user a still-valid refresh token for `device_id` belongs

@@ -1728,6 +1728,7 @@ pub async fn update_user_handler(
     if let Some(email) = body.email {
         user.email = Some(email);
     }
+    let should_revoke_sessions = body.password.is_some() || body.disabled == Some(true);
     if let Some(password) = body.password {
         user.password_hash = Sensitive::new(playarr_auth::login::hash_password(&password));
     }
@@ -1821,6 +1822,27 @@ pub async fn update_user_handler(
         .upsert(&user)
         .await
         .map_err(|err| ApiError::internal(format!("failed to persist updated user {id}: {err}")))?;
+
+    if should_revoke_sessions {
+        let revoked = state
+            .sessions
+            .revoke_all_for_user(id)
+            .await
+            .map_err(|err| {
+                ApiError::internal(format!("failed to revoke sessions of user {id}: {err}"))
+            })?;
+        for session in state.session_registry.list_all() {
+            if session.user_id == id {
+                state.session_registry.remove(session.id);
+            }
+        }
+        tracing::info!(
+            user_id = %id,
+            revoked_families = revoked,
+            disabled = user.disabled,
+            "revoked sessions after disabling user or changing password"
+        );
+    }
 
     tracing::info!(user_id = %user.id, "updated user account");
     crate::events::publish_to_users(
@@ -1967,6 +1989,11 @@ pub async fn delete_user_handler(
         .map_err(|err| {
             ApiError::internal(format!("failed to revoke sessions of user {id}: {err}"))
         })?;
+    for session in state.session_registry.list_all() {
+        if session.user_id == id {
+            state.session_registry.remove(session.id);
+        }
+    }
     tracing::info!(user_id = %id, revoked_families = revoked, "revoked sessions of deleted user");
 
     if let Some(policy_id) = policy_id {

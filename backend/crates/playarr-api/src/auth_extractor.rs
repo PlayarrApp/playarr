@@ -92,6 +92,28 @@ impl FromRequestParts<AppState> for AuthUser {
             .verify_access_token(token)
             .await
             .map_err(|_| unauthorized("invalid or expired access token"))?;
+        match state
+            .sessions
+            .is_session_revoked(claims.sub, claims.device_id, claims.session_id)
+            .await
+        {
+            Ok(false) => {}
+            Ok(true) => return Err(unauthorized("session has been revoked")),
+            Err(err) => {
+                tracing::warn!(
+                    user_id = %claims.sub,
+                    device_id = %claims.device_id,
+                    error = %err,
+                    "session revocation lookup failed; denying"
+                );
+                return Err(unauthorized("invalid or expired access token"));
+            }
+        }
+        if let Ok(Some(record)) = state.user_repo.find_by_id(claims.sub).await {
+            if record.disabled {
+                return Err(unauthorized("this account is disabled"));
+            }
+        }
         Ok(AuthUser {
             user_id: claims.sub,
             claims,
@@ -256,6 +278,10 @@ pub(crate) async fn resolve_policy(
         // token (which also fails) and then ask the person to sign in again,
         // instead of treating the account as merely restricted (403).
         .ok_or_else(|| unauthorized("this account no longer exists"))?;
+
+    if record.disabled {
+        return Err(unauthorized("this account is disabled"));
+    }
 
     state
         .policy_repo

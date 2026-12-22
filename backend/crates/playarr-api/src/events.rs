@@ -242,6 +242,8 @@ pub async fn events_stream_handler(
     Query(query): Query<EventsQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, Infallible>>>, ApiError> {
     let user_id = user.user_id;
+    let device_id = user.claims.device_id;
+    let session_id = user.claims.session_id;
     let audience = Audience::resolve(&state, user_id).await?;
     let last_event_id = headers
         .get("last-event-id")
@@ -269,6 +271,8 @@ pub async fn events_stream_handler(
     struct Loop {
         state: AppState,
         audience: Audience,
+        device_id: Uuid,
+        session_id: Uuid,
         cursor: i64,
         wake: tokio::sync::watch::Receiver<u64>,
         queued: VecDeque<Event>,
@@ -285,6 +289,8 @@ pub async fn events_stream_handler(
         wake: subscribe_live_events(),
         state,
         audience,
+        device_id,
+        session_id,
         cursor,
         queued: VecDeque::new(),
         stage: 0,
@@ -337,6 +343,15 @@ pub async fn events_stream_handler(
                 return None;
             }
             if l.refreshed.elapsed() >= POLICY_REFRESH {
+                match l
+                    .state
+                    .sessions
+                    .is_session_revoked(l.audience.user_id, l.device_id, l.session_id)
+                    .await
+                {
+                    Ok(false) => {}
+                    _ => return None,
+                }
                 match Audience::resolve(&l.state, l.audience.user_id).await {
                     Ok(a) => l.audience = a,
                     // Disabled, deleted or no longer allowed: end the stream so

@@ -91,11 +91,16 @@ pub async fn refresh_handler(
     State(state): State<AppState>,
     Json(body): Json<RefreshRequest>,
 ) -> Result<Json<RefreshResponse>, ApiError> {
+    let user_id = state
+        .sessions
+        .peek_user(body.device_id, &body.refresh_token)
+        .await?;
+    ensure_account_active(&state, user_id).await?;
     let (session, token_response) = state
         .sessions
         .rotate(body.device_id, &body.refresh_token)
         .await?;
-    ensure_account_exists(&state, session.user_id).await?;
+    ensure_account_active(&state, session.user_id).await?;
 
     let peer_addresses = peer_addresses_for_response(&state).await?;
 
@@ -109,13 +114,13 @@ pub async fn refresh_handler(
     }))
 }
 
-/// A refresh token outlives the account it was issued to (nothing revokes it when an administrator
-/// deletes the user), so redeeming one for a deleted account answers 401 like any dead session
-/// rather than minting an access token that every request then refuses.
-async fn ensure_account_exists(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
+/// A refresh token may outlive an account that was deleted or disabled on
+/// another peer, so redeeming one for a missing or disabled account answers 401
+/// before rotating rather than minting a fresh token pair.
+async fn ensure_account_active(state: &AppState, user_id: Uuid) -> Result<(), ApiError> {
     match state.user_repo.find_by_id(user_id).await {
-        Ok(Some(_)) => Ok(()),
-        Ok(None) => Err(ApiError::new(
+        Ok(Some(user)) if !user.disabled => Ok(()),
+        Ok(Some(_)) | Ok(None) => Err(ApiError::new(
             axum::http::StatusCode::UNAUTHORIZED,
             "unauthorized",
             "refresh token is invalid or expired",
@@ -163,6 +168,7 @@ pub async fn unlock_handler(
         .sessions
         .peek_user(body.device_id, &body.refresh_token)
         .await?;
+    ensure_account_active(&state, user_id).await?;
     state
         .household
         .ensure_pin_not_locked(user_id, user_id)
@@ -190,7 +196,7 @@ pub async fn unlock_handler(
         .sessions
         .unlock(body.device_id, &body.refresh_token)
         .await?;
-    ensure_account_exists(&state, session.user_id).await?;
+    ensure_account_active(&state, session.user_id).await?;
     let peer_addresses = peer_addresses_for_response(&state).await?;
     Ok(Json(RefreshResponse {
         access_token: token_response.access_token,
@@ -755,5 +761,456 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    async fn issue_pair_for(
+        state: &crate::test_support::TestState,
+        user_id: Uuid,
+    ) -> (Uuid, String, String) {
+        let device_id = Uuid::new_v4();
+        let device = playarr_model::Device {
+            id: device_id,
+            user_id,
+            name: "test device".to_string(),
+            platform: playarr_model::ClientPlatform::Web,
+            client_version: "1.0.0".to_string(),
+            last_seen_at: None,
+            trusted: false,
+        };
+        let (_session, issued) = state
+            .app
+            .sessions
+            .issue(device, state.app.refresh_ttl)
+            .await
+            .expect("issue session");
+        (device_id, issued.access_token, issued.refresh_token)
+    }
+
+    /// Regression for mo-ayfelv (70.10914): disabling a user revokes all existing
+    /// sessions and immediately rejects access tokens, refresh/unlock, SSE,
+    /// playback capability URLs, and calendar feed tokens.
+    #[tokio::test]
+    async fn disabling_a_user_invalidates_access_refresh_unlock_sse_capability_and_calendar_feed() {
+        let (router, state) = test_state().await;
+        let admin_id = Uuid::new_v4();
+        crate::test_support::seed_admin_user(&state, admin_id).await;
+        let admin_token = crate::test_support::mint_access_token(&state, admin_id);
+
+        let instance_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        crate::test_support::seed_policy_user(&state, user_id, |policy| {
+            policy.library_allow = vec![instance_id];
+        })
+        .await;
+        state
+            .app
+            .profile_pin_repo
+            .upsert_hash(user_id, &playarr_auth::login::hash_password("4821"))
+            .await
+            .unwrap();
+
+        let (device_id, access_token, refresh_token) = issue_pair_for(&state, user_id).await;
+
+        // Seed a playable file and playback capability session.
+        let work_id = crate::test_support::seed_movie_with_tags(&state, "Test Movie A", &[]).await;
+        let temp_path =
+            std::env::temp_dir().join(format!("playarr-disable-test-{}.mp4", Uuid::new_v4()));
+        std::fs::write(&temp_path, b"0123456789").unwrap();
+        let media_file = playarr_model::MediaFile {
+            id: Uuid::new_v4(),
+            work_id,
+            leaf_ref: playarr_model::media::LeafRef::Work,
+            path: temp_path.clone(),
+            container: "mp4".to_string(),
+            codec: "h264".to_string(),
+            bitrate: Some(4_000_000),
+            duration_ms: Some(60_000),
+            size_bytes: 10,
+            source_instance_id: instance_id,
+            source_file_id: Some(Uuid::new_v4().to_string()),
+        };
+        state.media_file_repo.create(&media_file).await.unwrap();
+        state.media_files.insert(media_file.clone());
+        let playback_session_id = Uuid::new_v4();
+        state
+            .app
+            .session_registry
+            .insert(playarr_model::PlaybackSession {
+                id: playback_session_id,
+                user_id,
+                device_id,
+                media_file_id: media_file.id,
+                rendition_id: None,
+                started_at: chrono::Utc::now(),
+                ended_at: None,
+                play_method: playarr_model::PlayMethod::DirectPlay,
+                transcode_reason: None,
+                source_codec: "h264".to_string(),
+                source_container: "mp4".to_string(),
+                source_bitrate: Some(4_000_000),
+                target_codec: "h264".to_string(),
+                target_container: "mp4".to_string(),
+                target_bitrate: Some(4_000_000),
+                client_platform: playarr_model::ClientPlatform::Web,
+                client_version: "1.0.0".to_string(),
+                ip_address: None,
+                bytes_streamed: 0,
+                buffering_events: 0,
+                buffering_ms_total: 0,
+                stop_reason: None,
+            });
+
+        // Create a calendar subscription feed token while enabled.
+        let (feed_status, feed_json) = post_json(
+            &router,
+            "/api/v1/calendar/feed",
+            Some(&access_token),
+            serde_json::json!({}),
+        )
+        .await;
+        assert_eq!(feed_status, StatusCode::CREATED, "{feed_json}");
+        let feed_token = feed_json["token"].as_str().unwrap().to_string();
+
+        // Sanity check: catalog, SSE, capability URL, and calendar feed work before disable.
+        let before_catalog = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/catalog")
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&access_token),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(before_catalog.status(), StatusCode::OK);
+
+        let before_feed = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/calendar/feed/{feed_token}.ics"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(before_feed.status(), StatusCode::OK);
+
+        // Disable the user via admin API.
+        let disable_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/api/v1/admin/users/{user_id}"))
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&admin_token),
+                    )
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "disabled": true }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(disable_resp.status(), StatusCode::OK);
+
+        // Existing access token is rejected on catalog and SSE.
+        let after_catalog = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/catalog")
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&access_token),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_catalog.status(), StatusCode::UNAUTHORIZED);
+
+        let after_sse = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/events")
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&access_token),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_sse.status(), StatusCode::UNAUTHORIZED);
+
+        // Refresh and unlock are rejected with 401.
+        let (refresh_status, _) = post_json(
+            &router,
+            "/api/v1/auth/refresh",
+            None,
+            serde_json::json!({ "device_id": device_id, "refresh_token": refresh_token }),
+        )
+        .await;
+        assert_eq!(refresh_status, StatusCode::UNAUTHORIZED);
+
+        let (unlock_status, _) = post_json(
+            &router,
+            "/api/v1/auth/unlock",
+            None,
+            serde_json::json!({ "device_id": device_id, "refresh_token": refresh_token, "pin": "4821" }),
+        )
+        .await;
+        assert_eq!(unlock_status, StatusCode::UNAUTHORIZED);
+
+        // Playback capability URL and calendar feed token are rejected.
+        let after_stream = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/media/{}/stream?playback_session_id={playback_session_id}",
+                        media_file.id
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_stream.status(), StatusCode::UNAUTHORIZED);
+
+        let after_feed = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/calendar/feed/{feed_token}.ics"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(after_feed.status(), StatusCode::NOT_FOUND);
+
+        // Even if disabled directly in DB (e.g. via peer sync without revoking families),
+        // refresh and unlock must reject before rotating, and re-enabling leaves the token intact.
+        let user2_id = Uuid::new_v4();
+        seed_streaming_user(&state, user2_id).await;
+        state
+            .app
+            .profile_pin_repo
+            .upsert_hash(user2_id, &playarr_auth::login::hash_password("4821"))
+            .await
+            .unwrap();
+        let (device2_id, access2, refresh2) = issue_pair_for(&state, user2_id).await;
+        let mut user2 = state.user_repo.find_by_id(user2_id).await.unwrap().unwrap();
+        user2.disabled = true;
+        state.user_repo.upsert(&user2).await.unwrap();
+
+        let (r2_status, _) = post_json(
+            &router,
+            "/api/v1/auth/refresh",
+            None,
+            serde_json::json!({ "device_id": device2_id, "refresh_token": refresh2 }),
+        )
+        .await;
+        assert_eq!(r2_status, StatusCode::UNAUTHORIZED);
+
+        let (u2_status, _) = post_json(
+            &router,
+            "/api/v1/auth/unlock",
+            None,
+            serde_json::json!({ "device_id": device2_id, "refresh_token": refresh2, "pin": "4821" }),
+        )
+        .await;
+        assert_eq!(u2_status, StatusCode::UNAUTHORIZED);
+
+        let cat2 = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/catalog")
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&access2),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cat2.status(), StatusCode::UNAUTHORIZED);
+
+        // Verify refresh2 was NOT rotated while disabled: once re-enabled, it still works.
+        user2.disabled = false;
+        state.user_repo.upsert(&user2).await.unwrap();
+        let (r2_after_reenable, _) = post_json(
+            &router,
+            "/api/v1/auth/refresh",
+            None,
+            serde_json::json!({ "device_id": device2_id, "refresh_token": refresh2 }),
+        )
+        .await;
+        assert_eq!(r2_after_reenable, StatusCode::OK);
+
+        let _ = std::fs::remove_file(&temp_path);
+    }
+
+    /// Regression for mo-ayfelv (70.10914): changing a user's password revokes
+    /// every existing session so prior access tokens, refresh tokens, SSE, and
+    /// playback capability URLs stop working immediately.
+    #[tokio::test]
+    async fn changing_a_users_password_revokes_existing_sessions_and_tokens() {
+        let (router, state) = test_state().await;
+        let admin_id = Uuid::new_v4();
+        crate::test_support::seed_admin_user(&state, admin_id).await;
+        let admin_token = crate::test_support::mint_access_token(&state, admin_id);
+
+        let instance_id = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        crate::test_support::seed_policy_user(&state, user_id, |policy| {
+            policy.library_allow = vec![instance_id];
+        })
+        .await;
+        let (device_id, access_token, refresh_token) = issue_pair_for(&state, user_id).await;
+
+        let work_id = crate::test_support::seed_movie_with_tags(&state, "Test Movie B", &[]).await;
+        let temp_path =
+            std::env::temp_dir().join(format!("playarr-pw-test-{}.mp4", Uuid::new_v4()));
+        std::fs::write(&temp_path, b"0123456789").unwrap();
+        let media_file = playarr_model::MediaFile {
+            id: Uuid::new_v4(),
+            work_id,
+            leaf_ref: playarr_model::media::LeafRef::Work,
+            path: temp_path.clone(),
+            container: "mp4".to_string(),
+            codec: "h264".to_string(),
+            bitrate: Some(4_000_000),
+            duration_ms: Some(60_000),
+            size_bytes: 10,
+            source_instance_id: instance_id,
+            source_file_id: Some(Uuid::new_v4().to_string()),
+        };
+        state.media_file_repo.create(&media_file).await.unwrap();
+        state.media_files.insert(media_file.clone());
+        let playback_session_id = Uuid::new_v4();
+        state
+            .app
+            .session_registry
+            .insert(playarr_model::PlaybackSession {
+                id: playback_session_id,
+                user_id,
+                device_id,
+                media_file_id: media_file.id,
+                rendition_id: None,
+                started_at: chrono::Utc::now(),
+                ended_at: None,
+                play_method: playarr_model::PlayMethod::DirectPlay,
+                transcode_reason: None,
+                source_codec: "h264".to_string(),
+                source_container: "mp4".to_string(),
+                source_bitrate: Some(4_000_000),
+                target_codec: "h264".to_string(),
+                target_container: "mp4".to_string(),
+                target_bitrate: Some(4_000_000),
+                client_platform: playarr_model::ClientPlatform::Web,
+                client_version: "1.0.0".to_string(),
+                ip_address: None,
+                bytes_streamed: 0,
+                buffering_events: 0,
+                buffering_ms_total: 0,
+                stop_reason: None,
+            });
+
+        // Change password via admin API.
+        let resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri(format!("/api/v1/admin/users/{user_id}"))
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&admin_token),
+                    )
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::json!({ "password": "new-password-after-reset" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Old access token is rejected on catalog and SSE.
+        let cat = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/catalog")
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&access_token),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(cat.status(), StatusCode::UNAUTHORIZED);
+
+        let sse = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/events")
+                    .header(
+                        "Authorization",
+                        crate::test_support::bearer_header(&access_token),
+                    )
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(sse.status(), StatusCode::UNAUTHORIZED);
+
+        // Old refresh token is rejected.
+        let (refresh_status, _) = post_json(
+            &router,
+            "/api/v1/auth/refresh",
+            None,
+            serde_json::json!({ "device_id": device_id, "refresh_token": refresh_token }),
+        )
+        .await;
+        assert_eq!(refresh_status, StatusCode::UNAUTHORIZED);
+
+        // Existing playback capability URL is rejected.
+        let stream = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!(
+                        "/api/v1/media/{}/stream?playback_session_id={playback_session_id}",
+                        media_file.id
+                    ))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stream.status(), StatusCode::UNAUTHORIZED);
+
+        let _ = std::fs::remove_file(&temp_path);
     }
 }
