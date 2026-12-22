@@ -168,6 +168,30 @@ async fn rating_ceiling_blocks_every_read_path_for_a_child_but_not_an_admin() {
     let family = seed_movie_with_tags(&state, "Movie Family", &["rating:PG"]).await;
     let adult = seed_movie_with_tags(&state, "Movie Adult", &["rating:R"]).await;
     let unrated = seed_movie_with_tags(&state, "Movie Unrated", &[]).await;
+
+    // Seed real poster images on all three works so artwork 404s prove the
+    // household gate blocked the work rather than a missing image.
+    let artwork_mock = wiremock::MockServer::start().await;
+    wiremock::Mock::given(wiremock::matchers::method("GET"))
+        .and(wiremock::matchers::path("/poster.jpg"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .insert_header("content-type", "image/jpeg")
+                .set_body_bytes([0xff, 0xd8, 0xff, 0xd9]),
+        )
+        .mount(&artwork_mock)
+        .await;
+    for work_id in [family, adult, unrated] {
+        let mut work = state.work_repo.get(work_id).await.unwrap();
+        work.images = vec![playarr_model::ImageAsset {
+            kind: playarr_model::ImageKind::Poster,
+            url: format!("{}/poster.jpg", artwork_mock.uri()),
+            width: None,
+            height: None,
+        }];
+        state.work_repo.upsert(&work).await.unwrap();
+    }
+
     let family_file = seed_playable(&state, family, instance).await;
     let adult_file = seed_playable(&state, adult, instance).await;
     let unrated_file = seed_playable(&state, unrated, instance).await;
@@ -192,11 +216,22 @@ async fn rating_ceiling_blocks_every_read_path_for_a_child_but_not_an_admin() {
         "search leaked a blocked title: {found}"
     );
 
-    // Detail 404s exactly like a title that does not exist.
+    // Detail 404s exactly like a title that does not exist, and artwork returns
+    // 200 for the allowed work and 404 for the blocked works.
     assert_eq!(
         get(&router, &token, &format!("/api/v1/catalog/{family}"))
             .await
             .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(
+            &router,
+            &token,
+            &format!("/api/v1/artwork/work/{family}/poster")
+        )
+        .await
+        .0,
         StatusCode::OK
     );
     for blocked in [adult, unrated] {
@@ -1443,4 +1478,153 @@ async fn direct_play_single_stream_charges_budget_and_terminates_when_exhausted(
     assert_eq!(status_json["state"], "budget_exhausted");
 
     let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn calendar_and_ics_feed_filter_blocked_works_under_household_gate() {
+    use playarr_model::{ExternalProvider, ExternalRef, Sensitive, SourceInstance, SourceKind};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let (router, state) = test_state().await;
+    let today = Utc::now().date_naive();
+    let release_date = today.format("%Y-%m-%d").to_string();
+
+    // Mock Sonarr returning two series episodes: one family-rated, one adult-rated.
+    let sonarr_mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v3/calendar"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {
+                "id": 101,
+                "seriesId": 1,
+                "seasonNumber": 1,
+                "episodeNumber": 1,
+                "title": "Family Episode",
+                "airDate": release_date,
+                "airDateUtc": format!("{release_date}T18:00:00Z"),
+                "hasFile": false,
+                "monitored": true,
+                "series": {"id": 1, "title": "Sample Family Series", "tvdbId": 7001, "images": []}
+            },
+            {
+                "id": 102,
+                "seriesId": 2,
+                "seasonNumber": 1,
+                "episodeNumber": 1,
+                "title": "Adult Episode",
+                "airDate": release_date,
+                "airDateUtc": format!("{release_date}T20:00:00Z"),
+                "hasFile": false,
+                "monitored": true,
+                "series": {"id": 2, "title": "Sample Adult Series", "tvdbId": 7002, "images": []}
+            }
+        ])))
+        .mount(&sonarr_mock)
+        .await;
+
+    let instance_id = Uuid::new_v4();
+    let source = SourceInstance {
+        id: instance_id,
+        kind: SourceKind::Sonarr,
+        name: "TV Source".to_string(),
+        base_url: sonarr_mock.uri(),
+        api_key_encrypted: Sensitive::new("test-key".to_string()),
+        priority: 0,
+        default_root_folder_id: None,
+        folder_mappings: Default::default(),
+        default_quality_profile_id: None,
+        best_effort: false,
+        group_library_id: None,
+    };
+    state.source_instances.upsert(source.clone());
+
+    let family_work_id =
+        seed_movie_with_tags(&state, "Sample Family Series", &["rating:PG"]).await;
+    let mut family_work = state.work_repo.get(family_work_id).await.unwrap();
+    family_work.external_refs.push(ExternalRef {
+        provider: ExternalProvider::Tvdb,
+        external_id: "7001".to_string(),
+    });
+    state.work_repo.upsert(&family_work).await.unwrap();
+
+    let adult_work_id = seed_movie_with_tags(&state, "Sample Adult Series", &["rating:R"]).await;
+    let mut adult_work = state.work_repo.get(adult_work_id).await.unwrap();
+    adult_work.external_refs.push(ExternalRef {
+        provider: ExternalProvider::Tvdb,
+        external_id: "7002".to_string(),
+    });
+    state.work_repo.upsert(&adult_work).await.unwrap();
+
+    state
+        .app
+        .calendar_cache
+        .refresh_instance(&source, today)
+        .await;
+
+    let child = Uuid::new_v4();
+    seed_policy_user(&state, child, |p| {
+        p.library_allow = vec![instance_id];
+        p.max_rating = Some("PG".into());
+    })
+    .await;
+    let child_token = mint_access_token(&state, child);
+
+    let adult_user = Uuid::new_v4();
+    seed_policy_user(&state, adult_user, |p| {
+        p.library_allow = vec![instance_id];
+    })
+    .await;
+    let adult_token = mint_access_token(&state, adult_user);
+
+    // 1. JSON calendar as child sees only the family entry.
+    let calendar_url = format!("/api/v1/calendar?start={release_date}&end={release_date}");
+    let (status, child_cal) = get(&router, &child_token, &calendar_url).await;
+    assert_eq!(status, StatusCode::OK);
+    let child_entries = child_cal["entries"].as_array().unwrap();
+    assert_eq!(child_entries.len(), 1, "child calendar leaked blocked entry: {child_cal}");
+    assert_eq!(child_entries[0]["work_id"], family_work_id.to_string());
+
+    // 2. JSON calendar as unrestricted user sees both entries.
+    let (status, adult_cal) = get(&router, &adult_token, &calendar_url).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(adult_cal["entries"].as_array().unwrap().len(), 2);
+
+    // 3. ICS subscription feed for child omits the blocked adult entry.
+    let (status, feed_resp) = post(
+        &router,
+        &child_token,
+        "/api/v1/calendar/feed",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{feed_resp}");
+    let feed_token = feed_resp["token"]
+        .as_str()
+        .expect("feed token in response");
+    let feed_path = format!("/api/v1/calendar/feed/{feed_token}.ics");
+    let ics_resp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(feed_path)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ics_resp.status(), StatusCode::OK);
+    let ics_bytes = axum::body::to_bytes(ics_resp.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let ics_text = String::from_utf8(ics_bytes.to_vec()).unwrap();
+    assert!(
+        ics_text.contains("Sample Family Series"),
+        "expected allowed entry in ICS feed: {ics_text}"
+    );
+    assert!(
+        !ics_text.contains("Sample Adult Series"),
+        "ICS feed leaked blocked adult entry: {ics_text}"
+    );
 }
