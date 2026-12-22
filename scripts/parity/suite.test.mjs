@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { assertCanonicalHomeProgress, expandKeys, focusForCheck, pinnedCatalogFiles, resetProgress, routeMatches, routeStateLabel, validateSuite } from "./suite-lib.mjs";
+import { assertCanonicalHomeProgress, expandKeys, focusForCheck, pinnedCatalogFiles, resetProgress, routeMatches, routeStateLabel, sameDpadItem, validateExpected, validateSuite } from "./suite-lib.mjs";
+import { MOVIES as STATIC_MOVIES, SERIES as STATIC_SERIES } from "./static/catalogue.mjs";
 import { resolveCaptureEnvironment } from "./capture-state.mjs";
 import { appendCalendarFocusTransition, appendSafeRouteTransition, applyParityLine, calendarCellLeftEdgeAction, calendarFocusTransitionError, calendarReadinessSnapshot, createParityState, hasFreshBrowseFocus, hasFreshCalendarContent, hasFreshCalendarDialogClosure, hasFreshCalendarFocus, hasFreshCalendarView, hasFreshHomeContentFocus, hasFreshProfilesScreen, hasFreshScreenFocus, isActivePlayerResponse, isLaunchErrorBody, parseCalendarContent, parseCalendarDialog, parseCalendarFocus, requestEcp, routeForState as rokuRouteForState, safeRouteSnapshot, sampleBackgroundPixel, spawnSyncBinary, splitDebugFrames, themePixelMatches, validateRunArgs as validateRokuRunArgs } from "./drivers/roku.mjs";
 import { artReadiness } from "./roku/art-readiness.mjs";
@@ -764,7 +765,9 @@ test("player toggle reference records exact web state and rejects an unchanged p
     assert.equal(roleResult.results.find((x) => x.id === "player-ok-toggle").pass, false);
 
     const marker = join(out, "driver-started");
-    const stale = run("no", [], marker);
+    const staleExpectedPath = join(out, "stale-expected.json");
+    writeFileSync(staleExpectedPath, JSON.stringify({ suite: 1, dpad: { "player-ok-toggle": "play-pause" }, performance: {} }));
+    const stale = run("no", ["--expected", staleExpectedPath], marker);
     assert.notEqual(stale.status, 0);
     assert.match(stale.stderr, /web reference has no exact Play\/Pause state/);
     assert.equal(existsSync(marker), false);
@@ -813,7 +816,7 @@ test("reference fail-fast takes one D-pad observation and aborts without replaci
     for (const [mode, expectedTrace, scoring] of [
       ["wrong-start", ["focus", "stop"], false],
       ["key-error", ["focus", "key", "stop"], false],
-      ["normal", ["focus", "key", "focus", "stop"], true],
+      ["normal", ["focus", "key", "key", "key", "focus", "stop"], true],
     ]) {
       writeFileSync(trace, "");
       const contents = scoring ? mismatchedExpected : expectedContents;
@@ -890,13 +893,17 @@ test("non-stable suite capture skips stable-only driver methods and writes scree
   writeFileSync(driver, `import { writeFileSync } from "node:fs";
 export async function createDriver() {
   let route = "/";
+  let pos = { rail: 0, index: 0 };
   return {
-    async home() { route = "/"; },
+    async home() { route = "/"; pos = { rail: 0, index: 0 }; },
     async route(path) { route = path.replace(":id", "fixture"); },
     async location() { return route; },
     async setTheme() {},
-    async key() {},
-    async focused() { return { label: "fixture", position: { rail: 0, index: 0 } }; },
+    async key(k) {
+      if (k === "down") pos = { rail: pos.rail + 1, index: 0 };
+      if (k === "right") pos = { rail: pos.rail, index: pos.index + 1 };
+    },
+    async focused() { return { label: "fixture", position: pos }; },
     async screenshot(file) { writeFileSync(file, Buffer.from("fixture image")); },
     async waitReady() { throw new Error("unexpected waitReady"); },
     async setDeterministicCapture() { throw new Error("unexpected stable setup"); },
@@ -1065,10 +1072,52 @@ export async function createDriver() { let finishPlay; const keepAlive = setInte
   } finally { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }
 });
 
-test("committed web expected.json covers every D-pad check, never null", () => {
-  const exp = JSON.parse(readFileSync(new URL("./expected.web.json", import.meta.url), "utf8"));
-  for (const d of suite.dpad) assert.ok(exp.dpad[d.id], `${d.id} has an expected value`);
-  for (const d of suite.dpad.filter((x) => x.compare === "position")) assert.ok(exp.dpad[d.id].position, `${d.id} has a position`);
+test("committed web and static expected files pass runner guards, no-op checks, and static catalogue validation", () => {
+  const allowedTitles = new Set([...STATIC_MOVIES, ...STATIC_SERIES].map((item) => item.title.toLowerCase()));
+  for (const file of ["./expected.web.json", "./expected.static.json"]) {
+    const exp = JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8"));
+    assert.deepEqual(validateExpected(suite, exp, { allowedTitles }), [], `${file} must be valid`);
+  }
+  // Reject a no-op expected position when edge is not set.
+  const noOp = structuredClone(JSON.parse(readFileSync(new URL("./expected.static.json", import.meta.url), "utf8")));
+  noOp.dpad["home-right"].position = { rail: 0, index: 0 };
+  assert.ok(validateExpected(suite, noOp).some((msg) => /home-right: expected position equals start/.test(msg)));
+});
+
+test("sameDpadItem rejects partial label matches and wrong Back routes", () => {
+  assert.equal(sameDpadItem("movies", "movies/:id", { id: "player-back-back", observe: "state" }), false);
+  assert.equal(sameDpadItem("movies/:id", "movies/:id", { id: "player-back-back", observe: "state" }), true);
+  assert.equal(sameDpadItem("add to playlist", "play", { id: "long-press-actions" }), false);
+  assert.equal(sameDpadItem("play", "▶play", { id: "long-press-actions" }), true);
+  assert.equal(sameDpadItem("amber thicket 3", "open amber thicket 3", { id: "movies-grid-right" }), true);
+  assert.equal(sameDpadItem("silent meridian 1", "silent meridian 1movie · 1998", { id: "home-down" }), true);
+});
+
+test("suite-run rejects a driver that omits start position on a positioned D-pad check", () => {
+  const baseDir = process.env.PLAYARR_PARITY_TEST_OUT || tmpdir();
+  const work = mkdtempSync(join(baseDir, "playarr-missing-start-pos-"));
+  const driverPath = join(work, "no-pos-driver.mjs");
+  writeFileSync(driverPath, `export async function createDriver() {
+    return {
+      async setTheme() {},
+      async home() {},
+      async location() { return "/"; },
+      async key() {},
+      async focused() { return "amber thicket 3"; },
+      async stop() {},
+    };
+  }\n`);
+  const runner = new URL("./suite-run.mjs", import.meta.url).pathname;
+  const expected = new URL("./expected.static.json", import.meta.url).pathname;
+  try {
+    const res = spawnSync(process.execPath, [
+      runner, "--driver", driverPath, "--out", join(work, "out"), "--only", "dpad", "--checks", "home-right", "--expected", expected,
+    ], { encoding: "utf8", env: { ...process.env, PARITY_STABLE: "0", PARITY_CLIENT: "" } });
+    assert.equal(res.status, 1);
+    assert.match(res.stdout, /driver reported no start position/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test("stable capture is the default and PARITY_STABLE=0 is the only opt-out", () => {

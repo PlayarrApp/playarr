@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, renameSync } from "
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { assertCanonicalHomeProgress, pinCapture, readinessMode, expandKeys, focusForCheck, pinnedCatalogFiles, resetProgress, routeMatches, routeStateLabel, validateSuite } from "./suite-lib.mjs";
+import { assertCanonicalHomeProgress, pinCapture, readinessMode, expandKeys, focusForCheck, pinnedCatalogFiles, resetProgress, routeMatches, routeStateLabel, sameDpadItem, validateSuite } from "./suite-lib.mjs";
 import { dpadAttempts, routeAttempts } from "./run-policy.mjs";
 import { FIXTURE_CLOCK } from "../fixtures/catalog.mjs";
 import { mergeSelectedResults } from "./selective-results.mjs";
@@ -135,7 +135,6 @@ const assertNotInterrupted = () => { if (signalReceived) throw new Error(`suite 
 // focused() answers a label string or { label, position: { rail, index } }. Position is the stable check: Home rails reorder
 // when other devices play on the shared account, so a `compare: "position"` check ignores the label (kept as info).
 const samePosition = (a, b) => !!a && !!b && String(a.rail) === String(b.rail) && Number(a.index) === Number(b.index);
-const sameItem = (a, b) => { const t = (s) => s.replace(/^open /, ""); return !!a && !!b && (a === b || t(a).includes(t(b)) || t(b).includes(t(a))); };
 
 async function press(keys) {
   for (const { key, long } of expandKeys(keys)) { assertNotInterrupted(); await driver.key(key, { long }); assertNotInterrupted(); }
@@ -324,8 +323,8 @@ if (only.includes("dpad")) {
         if (d.start) {
           const focus = await driver.focused(); assertNotInterrupted();
           const at = focusForCheck(focus, d.id).position;
-          const startOk = !at || samePosition(at, d.start); // a driver without position cannot assert the start
-          if (!startOk) throw new Error(`wrong start ${at.rail}:${at.index}, expected ${d.start.rail}:${d.start.index}`);
+          if (!at) throw new Error(`wrong start: driver reported no start position, expected ${d.start.rail}:${d.start.index}`);
+          if (!samePosition(at, d.start)) throw new Error(`wrong start ${at.rail}:${at.index}, expected ${d.start.rail}:${d.start.index}`);
         }
         await press(d.keys);
         await waitReady(d.id, "focus");
@@ -334,7 +333,7 @@ if (only.includes("dpad")) {
         // observe "state": where the app is (route shape, ids dropped), for Back out of the player: the focus label there varies with timing.
         // observe "panel": whether the audio/subtitle panel is open (driver.panelOpen), else the focused label.
         if (d.observe === "panel" && driver.panelOpen) { const panel = await driver.panelOpen(); assertNotInterrupted(); actual = { ...actual, label: `panel:${panel ? "open" : "closed"}` }; }
-        if (d.observe === "state") { const location = await driver.location(); assertNotInterrupted(); actual = { ...actual, label: `${location.split("?")[0].split("/").filter(Boolean).map((s, i) => (i ? ":id" : s)).join("/")}` }; }
+        if (d.observe === "state") { const location = await driver.location(); assertNotInterrupted(); actual = { ...actual, label: routeStateLabel(location) }; }
       } catch (e) { if (signalReceived) throw e; assertNotInterrupted(); why = e.message.split("\n")[0]; console.log(`ERR dpad ${d.id}: ${why}`); }
       assertNotInterrupted();
       if (!actual?.label) { why ||= "the driver reported no focused item"; }
@@ -344,9 +343,7 @@ if (only.includes("dpad")) {
     if (reference) expected.dpad[d.id] = actual && (d.compare === "position" ? actual : actual.label);
     const w = focusForCheck(expected.dpad[d.id], d.id);
     const byPosition = d.compare === "position" && w.position && actual?.position; // a driver without position falls back to the label
-    const pass = !why && (byPosition ? samePosition(actual.position, w.position) : d.id === "player-ok-toggle"
-      ? !!actual?.label && actual.label === w.label
-      : !!actual?.label && sameItem(actual.label, w.label));
+    const pass = !why && (byPosition ? samePosition(actual.position, w.position) : !!actual?.label && sameDpadItem(actual.label, w.label, d));
     if (pass === false) { summary.dpadFailed.push(d.id); checksFailed = true; }
     if (!pass && failFast) throw new Error(`${d.id}: ${why || `focus ${actual?.label}, expected ${w.label}`}`);
     results.push({ id: d.id, pass, compared: byPosition ? "position" : "label", expected: expected.dpad[d.id] ?? null, actual: actual && (actual.position ? actual : actual.label),

@@ -93,6 +93,65 @@ export function focusForCheck(f, checkId) {
   return { label, position: f && typeof f === "object" ? f.position ?? null : null };
 }
 
+function normalizeDpadLabel(value) {
+  return String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+
+function canonicalRoleOrTitle(value) {
+  return normalizeDpadLabel(value)
+    .replace(/^(?:open |▶\s*)/, "")
+    .replace(/(?:movie|series|episode)?\s*·\s*\d{4}.*$/, "")
+    .trim();
+}
+
+export function sameDpadItem(actual, expected, check = {}) {
+  const a = normalizeDpadLabel(actual);
+  const b = normalizeDpadLabel(expected);
+  if (!a || !b) return false;
+  if (check.observe === "state" || check.observe === "panel" || check.id === "player-ok-toggle") {
+    return a === b;
+  }
+  return a === b || canonicalRoleOrTitle(a) === canonicalRoleOrTitle(b);
+}
+
+export function validateExpected(suite, expected, { allowedTitles = null } = {}) {
+  const bad = [];
+  if (!expected || typeof expected !== "object") return ["expected object missing"];
+  const dpad = expected.dpad ?? {};
+  for (const check of suite.dpad ?? []) {
+    const entry = dpad[check.id];
+    if (!entry) {
+      bad.push(`${check.id}: missing expected value`);
+      continue;
+    }
+    const focus = focusForCheck(entry, check.id);
+    if (!focus.label) bad.push(`${check.id}: empty expected label`);
+    if (check.compare === "position") {
+      if (!focus.position || focus.position.rail === undefined || focus.position.index === undefined) {
+        bad.push(`${check.id}: expected position is required`);
+      } else if (check.start && !check.edge
+        && String(focus.position.rail) === String(check.start.rail)
+        && Number(focus.position.index) === Number(check.start.index)) {
+        bad.push(`${check.id}: expected position equals start ${check.start.rail}:${check.start.index} without edge: true`);
+      }
+    }
+    if (check.id === "player-ok-toggle" && !["play", "pause"].includes(focus.label)) {
+      bad.push(`player-ok-toggle: expected exact play or pause, got ${JSON.stringify(focus.label)}`);
+    }
+    if (allowedTitles && /^(?:home-(?:right|down|down-right)|(?:movies|series)-grid-|detail-back)/.test(check.id)) {
+      const title = canonicalRoleOrTitle(focus.label);
+      if (!allowedTitles.has(title)) {
+        bad.push(`${check.id}: label ${JSON.stringify(focus.label)} is not in the allowed placeholder catalogue`);
+      }
+    }
+  }
+  const perf = expected.performance ?? {};
+  for (const p of suite.performance ?? []) {
+    if (!perf[p.id]?.state) bad.push(`performance.${p.id}: missing expected state`);
+  }
+  return bad;
+}
+
 // Returns a list of problems (empty when valid).
 export function validateSuite(s, legendScreens) {
   const bad = [];
