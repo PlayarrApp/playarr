@@ -28,7 +28,7 @@ x-playarr-image: &playarr-image
   build:
     context: ../..
     dockerfile: infra/docker/backend.Dockerfile
-  image: ${PLAYARR_IMAGE:-ghcr.io/playarr/playarr}:${PLAYARR_IMAGE_TAG:-0.1.0}
+  image: ${PLAYARR_IMAGE:-ghcr.io/playarrapp/playarr}:${PLAYARR_IMAGE_TAG:-0.1.0}
   pull_policy: build
 
 services:

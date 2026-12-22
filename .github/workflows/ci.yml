@@ -463,9 +463,8 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------
-  # iOS and tvOS validation runs on macos-latest through the manual
-  # simulator-tests.yml workflow, and signed TestFlight releases through
-  # ios-release.yml. They are manual/tag gates, not automatic PR/main checks.
+  # iOS and tvOS validation runs on macos-latest through ios-tests.yml,
+  # and signed TestFlight releases through ios-release.yml.
   # ---------------------------------------------------------------------
   # ---------------------------------------------------------------------
   # Xbox (clients/xbox -- .NET solution). Only src/Playarr.Core (the

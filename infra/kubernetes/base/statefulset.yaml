@@ -27,7 +27,7 @@ spec:
         fsGroup: 10001
       containers:
         - name: playarr
-          image: ghcr.io/playarr/playarr:0.1.0
+          image: ghcr.io/playarrapp/playarr:0.1.0
           env:
             - name: PLAYARR_ROLE
               value: all

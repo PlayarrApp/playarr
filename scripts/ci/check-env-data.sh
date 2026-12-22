@@ -40,7 +40,7 @@ report() { # <title> ; stdin: path:line[:...]
 }
 
 # 1a. IPv4 literals.
-{ git grep -nIoE '(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)' -- "${spec[@]}" || true; } |
+{ git grep -nIoP '(?<![0-9.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![0-9.])' -- "${spec[@]}" || true; } |
   awk -v allow="$allow" '
     BEGIN { while ((getline l < allow) > 0) if (l ~ /^ip: /) ok[substr(l, 5)] = 1 }
     {

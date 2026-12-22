@@ -7,7 +7,7 @@
 # ../flux-image-automation.example.yaml) is the sanctioned way to bump this
 # value via a PR, not a floating tag resolved at pull time.
 image:
-  repository: ghcr.io/playarr/playarr
+  repository: ghcr.io/playarrapp/playarr
   tag: "0.1.0"
   pullPolicy: IfNotPresent
 

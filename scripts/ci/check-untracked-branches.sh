@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Lists remote branches that carry work nobody is tracking: no open pull request, no
-# task-board reference (branch name or PR number in TASKS.md or tasks.d/) and commits
-# that are not on main. Exits 1 when any exist, so the scheduled workflow fails and its
-# summary names them. Untracked work once sat on a branch for months with no PR and no row.
+# Momento issue reference (`mo-xxxxxx`) in commits ahead of main, and commits
+# that are not on main. Exits 1 when any exist.
 #
 # Cost: one `git fetch` and one `gh pr list` call (GraphQL, up to 1000 PRs), whatever the
 # number of branches.
@@ -14,7 +13,7 @@
 #   - it has an open PR;
 #   - its newest PR was merged and the branch has no commit after that PR's head;
 #   - main contains its head;
-#   - TASKS.md or tasks.d/ mention the whole branch name (not as part of a longer name), or `#<n>`/`/pull/<n>` of one of its PRs.
+#   - commits ahead of main reference a Momento issue (`mo-xxxxxx`).
 set -euo pipefail
 
 remote="${REMOTE:-origin}"
@@ -31,8 +30,6 @@ else
   prs=$(gh pr list --repo "$repo" --state all --limit 1000 --json number,headRefName,headRefOid,state)
 fi
 
-board=$( { cat TASKS.md 2>/dev/null; cat tasks.d/*.md 2>/dev/null; } || true)
-
 untracked=()
 while IFS= read -r ref; do
   br="${ref#"$remote/"}"
@@ -47,16 +44,8 @@ while IFS= read -r ref; do
     if [ "$st" = MERGED ] && { [ "$head" = "$oid" ] || git merge-base --is-ancestor "$head" "$oid" 2>/dev/null; }; then continue; fi
   fi
   git merge-base --is-ancestor "$head" "$main_ref" && continue
-  # Whole-name match: `feat/x` must not count as mentioned because the board says `feat/x-y`
-  # or `my-feat/x` (a plain substring test hid untracked branches behind longer names).
-  esc=$(printf '%s' "$br" | sed 's/[][\.^$*+?(){}|\/]/\\&/g')
-  grep -qE -- "(^|[^A-Za-z0-9._/-])${esc}([^A-Za-z0-9_/-]|\$)" <<<"$board" && continue
-  ref_hit=false
-  while read -r n _; do
-    [ -n "$n" ] || continue
-    if grep -qE "(#|/pull/)$n([^0-9]|\$)" <<<"$board"; then ref_hit=true; break; fi
-  done <<<"$mine"
-  [ "$ref_hit" = true ] && continue
+  # Tracked in Momento when any commit ahead of main references a Momento issue ID.
+  if git log --format='%B' "$main_ref..$head" | grep -qE '\bmo-[a-z0-9]{6}\b'; then continue; fi
   ahead=$(git rev-list --count "$main_ref..$head")
   last=$(git log -1 --format='%cs %s' "$head" | cut -c1-100)
   prinfo=$(head -n1 <<<"$mine" | awk 'NF { print "PR #" $1 " " tolower($2) }')
@@ -65,13 +54,13 @@ done < <(git for-each-ref --format='%(refname:lstrip=2)' "refs/remotes/$remote")
 
 report() {
   if [ "${#untracked[@]}" -eq 0 ]; then
-    echo "Every remote branch is tracked (open PR, merged, on main, or on the task board)."
+    echo "Every remote branch is tracked (open PR, merged, on main, or Momento issue ID in commits)."
     return
   fi
   echo "## Untracked branches (${#untracked[@]})"
   echo
-  echo "Each branch below has commits that are not on main, no open pull request and no task-board"
-  echo "reference. Open a PR, add a row (tasks.d/ fragment naming the branch), or delete the branch."
+  echo "Each branch below has commits that are not on main, no open pull request and no Momento"
+  echo "issue ID (mo-xxxxxx) in its commits. Open a PR, reference a Momento issue, or delete the branch."
   echo
   echo "| Branch | Commits not on main | Last PR | Last commit |"
   echo "|---|---|---|---|"

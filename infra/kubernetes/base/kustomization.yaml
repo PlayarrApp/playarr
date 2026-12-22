@@ -11,5 +11,5 @@ resources:
   - configmap.yaml
 
 images:
-  - name: ghcr.io/playarr/playarr
+  - name: ghcr.io/playarrapp/playarr
     newTag: "0.1.0"
