@@ -19,25 +19,20 @@
 //! [`PeerSignedRequest::body`] rather than let a second extractor try to
 //! read the body again (Axum request bodies are single-consume).
 //!
-//! **Replay protection, stated honestly:** the signed string includes a
-//! `nonce`, matching the design doc's exact wire format, and a request is
-//! rejected if its `X-Playarr-Timestamp` is outside
-//! [`TIMESTAMP_TOLERANCE_SECS`] of this node's own clock. Neither this
-//! module nor any Phase 1 migration persists a table of already-seen
-//! nonces (`docs/architecture/peer-groups.md`'s §2.1 schema has none), so
-//! within that tolerance window a captured, validly-signed request could
-//! technically be replayed. Closing that gap needs a real nonce-dedup
-//! store, which is out of scope for Phase 1 -- worth calling out plainly
-//! rather than silently relying on the unchecked `nonce` field to look
-//! like more protection than it currently is. No route is wired to this
-//! extractor yet in Phase 1 (see `crate::peer`'s doc comment for why), so
-//! nothing today is exposed to this gap in practice.
+//! **Replay protection:** the signed string includes a per-request `nonce`
+//! and `X-Playarr-Timestamp`. Requests outside [`TIMESTAMP_TOLERANCE_SECS`]
+//! of this node's clock are rejected, and every verified `(peer_id, nonce)`
+//! pair is recorded in a bounded, TTL-evicted [`PeerReplayCache`] covering
+//! the full tolerance window so replayed requests are rejected with `401`.
+//! Peer playback, media, and sync routes are wired to this extractor in
+//! production.
 
 use axum::body::{to_bytes, Bytes};
 use axum::extract::{FromRequest, Request};
 use axum::http::{HeaderMap, StatusCode};
 use base64::Engine;
 use chrono::Utc;
+use dashmap::DashMap;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use playarr_model::{PeerNode, PeerNodeStatus};
 use sha2::{Digest, Sha256};
@@ -52,16 +47,109 @@ pub const TIMESTAMP_HEADER: &str = "x-playarr-timestamp";
 pub const NONCE_HEADER: &str = "x-playarr-nonce";
 
 /// Signed timestamps must be within this many seconds of the receiver's
-/// own clock -- bounds how long a captured, validly-signed request stays
-/// replayable (see the module doc comment's "Replay protection" note).
+/// own clock; [`PeerReplayCache`] retains seen nonces for the same window.
 const TIMESTAMP_TOLERANCE_SECS: i64 = 300;
 
 /// Initial peer convergence can carry a complete availability page containing
-/// thousands of media rows. Axum's `Bytes` extractor inherits its 2 MiB
-/// default body limit, which is too small for that signed aggregate payload.
-/// Keep a finite, peer-specific ceiling so a known peer still cannot force an
-/// unbounded allocation while allowing realistic first-sync requests.
+/// thousands of media rows. Keep a finite, peer-specific ceiling rather than
+/// inheriting Axum's 2 MiB default limit.
 const MAX_SIGNED_PEER_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Maximum number of `(peer_id, nonce)` entries retained in [`PeerReplayCache`].
+const DEFAULT_MAX_REPLAY_ENTRIES: usize = 65_536;
+
+/// Bounded, TTL-evicted in-memory replay cache keyed by `(peer_id, nonce)`.
+pub struct PeerReplayCache {
+    seen: DashMap<(Uuid, String), i64>,
+    max_entries: usize,
+}
+
+impl Default for PeerReplayCache {
+    fn default() -> Self {
+        Self::with_max_entries(DEFAULT_MAX_REPLAY_ENTRIES)
+    }
+}
+
+impl PeerReplayCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_max_entries(max_entries: usize) -> Self {
+        Self {
+            seen: DashMap::new(),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    /// Fast-path read check before reading the request body: returns `true`
+    /// if `(peer_id, nonce)` is already recorded and unexpired.
+    pub fn is_seen(&self, peer_id: Uuid, nonce: &str, now_unix: i64) -> bool {
+        self.seen
+            .get(&(peer_id, nonce.to_string()))
+            .is_some_and(|expires_at| *expires_at > now_unix)
+    }
+
+    /// Atomically records `(peer_id, nonce)` if not already active. Returns
+    /// `true` if newly recorded, or `false` if this is a replay.
+    pub fn record_once(&self, peer_id: Uuid, nonce: String, now_unix: i64, ttl_secs: i64) -> bool {
+        if self.seen.len() >= self.max_entries {
+            self.evict_expired(now_unix);
+        }
+        if self.seen.len() >= self.max_entries {
+            // Still at capacity with unexpired entries: evict the earliest-expiring ones.
+            let mut entries: Vec<(i64, (Uuid, String))> = self
+                .seen
+                .iter()
+                .map(|entry| (*entry.value(), entry.key().clone()))
+                .collect();
+            entries.sort_by_key(|(expires_at, _)| *expires_at);
+            let to_evict = self.seen.len() - self.max_entries + 1;
+            for (_, key) in entries.into_iter().take(to_evict) {
+                self.seen.remove(&key);
+            }
+        }
+        let expires_at = now_unix + ttl_secs;
+        match self.seen.entry((peer_id, nonce)) {
+            dashmap::mapref::entry::Entry::Occupied(mut occupied) => {
+                if *occupied.get() > now_unix {
+                    false
+                } else {
+                    occupied.insert(expires_at);
+                    true
+                }
+            }
+            dashmap::mapref::entry::Entry::Vacant(vacant) => {
+                vacant.insert(expires_at);
+                true
+            }
+        }
+    }
+
+    pub fn evict_expired(&self, now_unix: i64) -> usize {
+        let expired: Vec<(Uuid, String)> = self
+            .seen
+            .iter()
+            .filter(|entry| *entry.value() <= now_unix)
+            .map(|entry| entry.key().clone())
+            .collect();
+        let count = expired.len();
+        for key in expired {
+            self.seen.remove(&key);
+        }
+        count
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.seen.len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.seen.is_empty()
+    }
+}
 
 fn unauthorized(message: impl Into<String>) -> ApiError {
     ApiError::new(StatusCode::UNAUTHORIZED, "unauthorized", message)
@@ -132,13 +220,20 @@ impl FromRequest<AppState> for PeerSignedRequest {
 
         let peer_id = Uuid::parse_str(&peer_id_raw)
             .map_err(|_| unauthorized("X-Playarr-Peer-Id header is not a valid UUID"))?;
+        if nonce.trim().is_empty() {
+            return Err(unauthorized("X-Playarr-Nonce header must not be empty"));
+        }
         let timestamp: i64 = timestamp_raw.parse().map_err(|_| {
             unauthorized("X-Playarr-Timestamp header is not a valid unix timestamp")
         })?;
-        if (Utc::now().timestamp() - timestamp).abs() > TIMESTAMP_TOLERANCE_SECS {
+        let now_unix = Utc::now().timestamp();
+        if (now_unix - timestamp).abs() > TIMESTAMP_TOLERANCE_SECS {
             return Err(unauthorized(
                 "X-Playarr-Timestamp is outside the accepted window",
             ));
+        }
+        if state.peer_replay_cache.is_seen(peer_id, &nonce, now_unix) {
+            return Err(unauthorized("replayed peer request nonce"));
         }
 
         // Fails closed the same way `auth_extractor::resolve_policy` does:
@@ -191,6 +286,15 @@ impl FromRequest<AppState> for PeerSignedRequest {
         verifying_key
             .verify(signed.as_bytes(), &signature)
             .map_err(|_| unauthorized("signature verification failed"))?;
+
+        // Only record the nonce after signature verification succeeds so an
+        // unauthenticated caller cannot pollute the cache with bogus nonces.
+        if !state
+            .peer_replay_cache
+            .record_once(peer_id, nonce, now_unix, TIMESTAMP_TOLERANCE_SECS)
+        {
+            return Err(unauthorized("replayed peer request nonce"));
+        }
 
         Ok(PeerSignedRequest { peer, body })
     }
@@ -496,5 +600,49 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn rejects_replayed_peer_request_nonce_within_window() {
+        let (_router, state) = test_state().await;
+        let peer_id = Uuid::new_v4();
+        let key = signing_key();
+        seed_peer(&state, peer_id, &key).await;
+
+        let app = test_router(state.app.clone());
+        let ts = Utc::now().timestamp();
+
+        let first = app
+            .clone()
+            .oneshot(signed_request("POST", "/probe", b"{}", peer_id, &key, ts))
+            .await
+            .unwrap();
+        assert_eq!(first.status(), StatusCode::OK);
+
+        // Exact same signed request (same peer_id + nonce) must be rejected as a replay.
+        let replay = app
+            .oneshot(signed_request("POST", "/probe", b"{}", peer_id, &key, ts))
+            .await
+            .unwrap();
+        assert_eq!(replay.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn replay_cache_evicts_expired_and_stays_bounded() {
+        let cache = PeerReplayCache::with_max_entries(2);
+        let peer = Uuid::new_v4();
+        assert!(cache.record_once(peer, "n1".to_string(), 100, 300));
+        assert!(!cache.record_once(peer, "n1".to_string(), 150, 300));
+        assert!(cache.record_once(peer, "n2".to_string(), 100, 300));
+        assert_eq!(cache.len(), 2);
+
+        // Third entry within capacity forces eviction so len stays <= 2.
+        assert!(cache.record_once(peer, "n3".to_string(), 101, 300));
+        assert!(cache.len() <= 2);
+
+        // After TTL expires, old nonce is evicted and accepted again.
+        assert_eq!(cache.evict_expired(500), cache.len().max(2));
+        assert_eq!(cache.len(), 0);
+        assert!(cache.record_once(peer, "n1".to_string(), 500, 300));
     }
 }

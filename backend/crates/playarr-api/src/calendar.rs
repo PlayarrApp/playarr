@@ -2285,6 +2285,10 @@ mod tests {
                     .method("POST")
                     .uri(format!("/webhooks/{}", sonarr.id))
                     .header("content-type", "application/json")
+                    .header(
+                        "authorization",
+                        format!("Bearer {}", crate::test_support::TEST_WEBHOOK_SECRET),
+                    )
                     .body(Body::from(payload.to_string()))
                     .unwrap(),
             )

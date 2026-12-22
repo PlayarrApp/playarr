@@ -387,6 +387,12 @@ pub struct UpdateProfilePinRequest {
     /// Exactly four ASCII decimal digits. `null` removes the profile lock.
     #[schema(required = true, nullable = true)]
     pub pin: Option<String>,
+    /// Current four-digit profile PIN. Required when a PIN is already set
+    /// unless `password` is provided instead.
+    pub current_pin: Option<String>,
+    /// Account password, accepted as an alternative to `current_pin` when
+    /// replacing or removing an existing profile PIN.
+    pub password: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for UpdateProfilePinRequest {
@@ -397,6 +403,10 @@ impl<'de> Deserialize<'de> for UpdateProfilePinRequest {
         #[derive(Deserialize)]
         struct RequiredPinField {
             pin: serde_json::Value,
+            #[serde(default)]
+            current_pin: Option<String>,
+            #[serde(default)]
+            password: Option<String>,
         }
 
         let body = RequiredPinField::deserialize(deserializer)?;
@@ -409,7 +419,11 @@ impl<'de> Deserialize<'de> for UpdateProfilePinRequest {
                 ))
             }
         };
-        Ok(Self { pin })
+        Ok(Self {
+            pin,
+            current_pin: body.current_pin,
+            password: body.password,
+        })
     }
 }
 
@@ -1407,8 +1421,10 @@ pub async fn get_profile_pin_setting_handler(
             "pin_locked": true
         })),
         (status = 400, description = "PIN is not exactly four decimal digits"),
-        (status = 401, description = "Missing or invalid access token"),
-        (status = 404, description = "The signed-in user no longer exists")
+        (status = 401, description = "Missing or invalid access token, or wrong current PIN / password"),
+        (status = 403, description = "Current PIN or account password required to replace or remove an existing profile PIN"),
+        (status = 404, description = "The signed-in user no longer exists"),
+        (status = 429, description = "Too many failed PIN attempts")
     )
 )]
 pub async fn update_profile_pin_setting_handler(
@@ -1416,7 +1432,7 @@ pub async fn update_profile_pin_setting_handler(
     auth: AuthUser,
     Json(body): Json<UpdateProfilePinRequest>,
 ) -> Result<Json<ProfilePinSettingResponse>, ApiError> {
-    let user_exists = state
+    let user = state
         .user_repo
         .find_by_id(auth.user_id)
         .await
@@ -1426,9 +1442,66 @@ pub async fn update_profile_pin_setting_handler(
                 auth.user_id
             ))
         })?
-        .is_some();
-    if !user_exists {
-        return Err(ApiError::not_found("signed-in user no longer exists"));
+        .ok_or_else(|| ApiError::not_found("signed-in user no longer exists"))?;
+
+    if let Some(existing_pin_hash) = state
+        .profile_pin_repo
+        .find_hash(auth.user_id)
+        .await
+        .map_err(|error| {
+            ApiError::internal(format!(
+                "failed to load existing profile PIN for user {}: {error}",
+                auth.user_id
+            ))
+        })?
+    {
+        state
+            .household
+            .ensure_pin_not_locked(auth.user_id, auth.user_id)
+            .await?;
+
+        let supplied_current_pin = body.current_pin.as_deref().filter(|s| !s.is_empty());
+        let supplied_password = body.password.as_deref().filter(|s| !s.is_empty());
+        if supplied_current_pin.is_none() && supplied_password.is_none() {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "current_pin_required",
+                "current PIN or account password is required to change or remove an existing profile PIN",
+            ));
+        }
+
+        let mut verified = false;
+        if let Some(current_pin) = supplied_current_pin {
+            if playarr_auth::verify_password_async(current_pin, &existing_pin_hash).await {
+                verified = true;
+            }
+        }
+        if !verified {
+            if let Some(password) = supplied_password {
+                let stored_hash = user.password_hash.expose_secret();
+                if !stored_hash.is_empty()
+                    && playarr_auth::verify_password_async(password, stored_hash).await
+                {
+                    verified = true;
+                }
+            }
+        }
+
+        if !verified {
+            state
+                .household
+                .record_pin_failure(auth.user_id, auth.user_id)
+                .await;
+            return Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "invalid_pin",
+                "invalid current PIN or password",
+            ));
+        }
+        state
+            .household
+            .reset_pin_failures(auth.user_id, auth.user_id)
+            .await;
     }
 
     if let Some(pin) = body.pin.as_deref() {
@@ -3347,7 +3420,9 @@ apiVersion = "1"
             "a malformed patch must not silently remove the existing PIN"
         );
 
+        // Removing or replacing an existing PIN without `current_pin` must be rejected (mo-6541hu).
         let response = router
+            .clone()
             .oneshot(
                 Request::builder()
                     .method("PATCH")
@@ -3355,6 +3430,41 @@ apiVersion = "1"
                     .header("content-type", "application/json")
                     .header("Authorization", bearer_header(&token))
                     .body(Body::from(serde_json::json!({ "pin": null }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+        // Wrong `current_pin` must be rejected with 401.
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri("/api/v1/users/me/profile-pin")
+                    .header("content-type", "application/json")
+                    .header("Authorization", bearer_header(&token))
+                    .body(Body::from(
+                        serde_json::json!({ "pin": "9999", "current_pin": "0000" }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // Supplying the correct `current_pin` allows removing the PIN.
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method("PATCH")
+                    .uri("/api/v1/users/me/profile-pin")
+                    .header("content-type", "application/json")
+                    .header("Authorization", bearer_header(&token))
+                    .body(Body::from(
+                        serde_json::json!({ "pin": null, "current_pin": "1234" }).to_string(),
+                    ))
                     .unwrap(),
             )
             .await

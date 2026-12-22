@@ -135,6 +135,23 @@ pub trait DeviceFlowHandler: Send + Sync {
     ) -> Result<(), DeviceFlowError>;
 
     async fn deny_user_code(&self, user_code: &str) -> Result<(), DeviceFlowError>;
+
+    /// Returns `true` when the backing store has reached its pending-code
+    /// capacity after evicting expired entries.
+    async fn is_at_capacity(&self) -> bool {
+        false
+    }
+
+    /// Looks up the pending `(device_id, client_platform)` for `user_code`
+    /// without mutating state, so the authorize handler can enforce
+    /// `Policy::device_allow` and `Policy::max_concurrent_sessions` before
+    /// approving the pairing.
+    async fn pending_device_for_user_code(
+        &self,
+        _user_code: &str,
+    ) -> Option<(Uuid, ClientPlatform)> {
+        None
+    }
 }
 
 /// Storage boundary for pending/resolved [`DeviceAuthorization`] records,
@@ -152,32 +169,101 @@ pub trait DeviceAuthorizationStore: Send + Sync {
     /// transitions, `last_polled_at`/`interval_seconds` updates).
     async fn update(&self, authorization: DeviceAuthorization);
     async fn remove(&self, device_code: &str);
+    /// Removes all entries whose `expires_at <= now` and returns how many were
+    /// evicted.
+    async fn evict_expired(&self, _now: DateTime<Utc>) -> usize {
+        0
+    }
+    /// Current number of stored entries.
+    async fn len(&self) -> usize {
+        0
+    }
+    /// Returns true when the store contains no entries.
+    async fn is_empty(&self) -> bool {
+        self.len().await == 0
+    }
+    /// Maximum capacity of the store, if bounded.
+    fn max_entries(&self) -> Option<usize> {
+        None
+    }
 }
 
-/// The default [`DeviceAuthorizationStore`]: two in-process `DashMap`s (one
-/// keyed by `device_code`, one a `user_code -> device_code` index).
-///
-/// TODO(cleanup): expired-but-never-polled-again records are only ever
-/// removed when a poll or approval touches them; a real deployment should
-/// pair this with a periodic sweep of `expires_at < now` entries so an
-/// abandoned device-code request doesn't sit in memory forever. Left as a
-/// follow-up since it's an eviction/ops concern orthogonal to the flow's
-/// correctness.
-#[derive(Default)]
+/// Default cap on pending device-authorization records held in memory.
+pub const DEFAULT_MAX_PENDING_CODES: usize = 1024;
+
+/// The default [`DeviceAuthorizationStore`]: two bounded in-process `DashMap`s
+/// (one keyed by `device_code`, one a `user_code -> device_code` index).
+/// Expired records are evicted on insert and on capacity checks so abandoned
+/// or flooded device-code requests cannot grow server memory without limit.
 pub struct InMemoryDeviceAuthorizationStore {
     by_device_code: DashMap<String, DeviceAuthorization>,
     by_user_code: DashMap<String, String>,
+    max_entries: usize,
+}
+
+impl Default for InMemoryDeviceAuthorizationStore {
+    fn default() -> Self {
+        Self::with_max_entries(DEFAULT_MAX_PENDING_CODES)
+    }
 }
 
 impl InMemoryDeviceAuthorizationStore {
     pub fn new() -> Self {
         Self::default()
     }
+
+    pub fn with_max_entries(max_entries: usize) -> Self {
+        Self {
+            by_device_code: DashMap::new(),
+            by_user_code: DashMap::new(),
+            max_entries: max_entries.max(1),
+        }
+    }
+
+    fn evict_expired_sync(&self, now: DateTime<Utc>) -> usize {
+        let expired: Vec<(String, String)> = self
+            .by_device_code
+            .iter()
+            .filter(|entry| entry.value().expires_at <= now)
+            .map(|entry| (entry.key().clone(), entry.value().user_code.clone()))
+            .collect();
+        let count = expired.len();
+        for (device_code, user_code) in expired {
+            self.by_device_code.remove(&device_code);
+            self.by_user_code.remove(&user_code);
+        }
+        count
+    }
 }
 
 #[async_trait]
 impl DeviceAuthorizationStore for InMemoryDeviceAuthorizationStore {
     async fn insert(&self, authorization: DeviceAuthorization) {
+        let now = Utc::now();
+        if self.by_device_code.len() >= self.max_entries {
+            self.evict_expired_sync(now);
+        }
+        if self.by_device_code.len() >= self.max_entries {
+            // Still at capacity with unexpired entries: evict the oldest ones
+            // so memory stays strictly bounded even for direct store callers.
+            let mut entries: Vec<(DateTime<Utc>, String, String)> = self
+                .by_device_code
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.value().created_at,
+                        entry.key().clone(),
+                        entry.value().user_code.clone(),
+                    )
+                })
+                .collect();
+            entries.sort_by_key(|(created_at, _, _)| *created_at);
+            let to_evict = self.by_device_code.len() - self.max_entries + 1;
+            for (_, device_code, user_code) in entries.into_iter().take(to_evict) {
+                self.by_device_code.remove(&device_code);
+                self.by_user_code.remove(&user_code);
+            }
+        }
         self.by_user_code.insert(
             authorization.user_code.clone(),
             authorization.device_code.clone(),
@@ -208,6 +294,18 @@ impl DeviceAuthorizationStore for InMemoryDeviceAuthorizationStore {
         if let Some((_, authorization)) = self.by_device_code.remove(device_code) {
             self.by_user_code.remove(&authorization.user_code);
         }
+    }
+
+    async fn evict_expired(&self, now: DateTime<Utc>) -> usize {
+        self.evict_expired_sync(now)
+    }
+
+    async fn len(&self) -> usize {
+        self.by_device_code.len()
+    }
+
+    fn max_entries(&self) -> Option<usize> {
+        Some(self.max_entries)
     }
 }
 
@@ -420,6 +518,28 @@ impl DeviceFlowHandler for DashMapDeviceFlowHandler {
             DeviceAuthorizationStatus::Approved { .. } => Err(DeviceFlowError::NotFound),
         }
     }
+
+    async fn is_at_capacity(&self) -> bool {
+        let Some(max) = self.store.max_entries() else {
+            return false;
+        };
+        if self.store.len().await < max {
+            return false;
+        }
+        self.store.evict_expired(Utc::now()).await;
+        self.store.len().await >= max
+    }
+
+    async fn pending_device_for_user_code(
+        &self,
+        user_code: &str,
+    ) -> Option<(Uuid, ClientPlatform)> {
+        let auth = self.store.get_by_user_code(user_code).await?;
+        if Utc::now() > auth.expires_at {
+            return None;
+        }
+        Some((auth.device_id, auth.client_platform))
+    }
 }
 
 #[cfg(test)]
@@ -576,5 +696,39 @@ mod tests {
             handler.deny_user_code(&code.user_code).await,
             Err(DeviceFlowError::NotFound)
         ));
+    }
+
+    #[tokio::test]
+    async fn in_memory_store_evicts_expired_and_bounds_capacity() {
+        let store = InMemoryDeviceAuthorizationStore::with_max_entries(2);
+        let now = Utc::now();
+        let make = |code: &str, user_code: &str, expires_at| DeviceAuthorization {
+            device_code: code.to_string(),
+            user_code: user_code.to_string(),
+            client_platform: ClientPlatform::AndroidTv,
+            status: DeviceAuthorizationStatus::Pending,
+            created_at: now,
+            expires_at,
+            last_polled_at: None,
+            interval_seconds: 5,
+            device_id: Uuid::new_v4(),
+        };
+
+        store
+            .insert(make("d1", "AAAA-1111", now - Duration::seconds(10)))
+            .await;
+        store
+            .insert(make("d2", "BBBB-2222", now + Duration::seconds(300)))
+            .await;
+        assert_eq!(store.len().await, 2);
+
+        // Inserting d3 evicts expired d1 first and stays within capacity 2.
+        store
+            .insert(make("d3", "CCCC-3333", now + Duration::seconds(300)))
+            .await;
+        assert_eq!(store.len().await, 2);
+        assert!(store.get_by_device_code("d1").await.is_none());
+        assert!(store.get_by_device_code("d2").await.is_some());
+        assert!(store.get_by_device_code("d3").await.is_some());
     }
 }
