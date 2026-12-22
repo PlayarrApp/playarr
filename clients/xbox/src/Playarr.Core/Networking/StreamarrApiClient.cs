@@ -118,6 +118,9 @@ namespace Playarr.Core.Networking
 
         Task<IList<AvailableProfile>> ListProfilesAsync(CancellationToken cancellationToken = default);
 
+        /// <summary><c>POST /api/v1/auth/unlock</c>: redeems a PIN-locked profile's refresh token with its PIN.</summary>
+        Task<RefreshResponse> UnlockAsync(UnlockRequest request, CancellationToken cancellationToken = default);
+
         Task<ProfileAvatarSettingResponse> GetProfileAvatarAsync(CancellationToken cancellationToken = default);
 
         Task<DownloadOptionsResponse> GetDownloadOptionsAsync(Guid mediaFileId, CancellationToken cancellationToken = default);
@@ -530,6 +533,16 @@ namespace Playarr.Core.Networking
         public Task<IList<AvailableProfile>> ListProfilesAsync(CancellationToken cancellationToken = default) =>
             GetAsync<IList<AvailableProfile>>(
                 "/api/v1/users/profiles", null, authenticated: true, cancellationToken);
+
+        public Task<RefreshResponse> UnlockAsync(UnlockRequest request, CancellationToken cancellationToken = default) =>
+            SendOnceAsync<RefreshResponse>(
+                HttpMethod.Post,
+                "/api/v1/auth/unlock",
+                null,
+                JsonCoding.Serialize(request),
+                authenticated: false,
+                forceRefresh: false,
+                cancellationToken);
 
         public Task<IList<WatchProgress>> ListWatchProgressAsync(CancellationToken cancellationToken = default) =>
             GetAsync<IList<WatchProgress>>(

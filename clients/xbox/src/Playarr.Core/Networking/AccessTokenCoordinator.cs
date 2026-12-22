@@ -79,7 +79,7 @@ namespace Playarr.Core.Networking
             }
 
             Exception? transientError = null;
-            var definitive = false;
+            Exception? definitiveError = null;
             if (existing != null)
             {
                 var (candidates, sameNode) = await RefreshCandidatesAsync(existing, cancellationToken).ConfigureAwait(false);
@@ -99,7 +99,7 @@ namespace Playarr.Core.Networking
                     {
                         throw;
                     }
-                    catch (ApiException error) when (error.StatusCode == HttpStatusCode.Forbidden && error.Body?.Error == "pin_required")
+                    catch (ApiException error) when (error.IsPinRequired)
                     {
                         // The profile needs its PIN: the session is fine, so keep it and let the caller ask for the unlock.
                         throw;
@@ -115,16 +115,19 @@ namespace Playarr.Core.Networking
                         // issuing node is gone for good the device stays signed in but failing, which is safer than a silent
                         // switch to another user through the credential-less login.
                         var fromIssuer = sameNode is null || sameNode.Contains(baseUrl.ToString().TrimEnd('/'));
-                        if (IsDefinitiveRejection(error) && fromIssuer) definitive = true; else transientError = error;
+                        if (IsDefinitiveRejection(error) && fromIssuer) definitiveError = error; else transientError = error;
                     }
                 }
 
-                // a definitive rejection from any address wins over a transient error elsewhere
-                if (definitive)
+                // A definitive rejection from the issuing node clears the dead session and surfaces the failure
+                // without falling through to a credential-less login (which on a trusted-network server would
+                // silently sign a revoked child/PIN profile into the administrator account).
+                if (definitiveError != null)
                 {
                     await _tokenStore.ClearSessionAsync(cancellationToken).ConfigureAwait(false);
+                    throw definitiveError;
                 }
-                else if (transientError != null)
+                if (transientError != null)
                 {
                     // Only a transient failure, no rejection: the session stays as it is and the credential-less login is NOT
                     // tried, because it can sign the device into the household user and bypass a child or PIN profile. A token
@@ -137,6 +140,10 @@ namespace Playarr.Core.Networking
 
                     throw transientError;
                 }
+
+                throw new ApiException(
+                    ApiErrorKind.Unauthorized,
+                    "session refresh failed with no candidate response");
             }
 
             Exception lastLoginError = new ApiException(
