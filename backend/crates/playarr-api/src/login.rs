@@ -30,12 +30,16 @@
 //! (e.g. the bootstrap admin, which never has `can_stream`) must still be
 //! able to sign in to Playarr Server's own admin UI.
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, State};
+use axum::http::HeaderMap;
 use axum::Json;
 use chrono::Utc;
-use playarr_auth::{evaluate_login, Argon2PasswordVerifier, Credentials, LoginContext, PinAttempt};
+use playarr_auth::{
+    evaluate_login, Argon2PasswordVerifier, AuthMode, Credentials, IpNet, LoginContext, LoginError,
+    PinAttempt,
+};
 use playarr_model::{ClientPlatform, Device};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -81,6 +85,145 @@ pub struct LoginResponse {
     pub peer_addresses: Option<PeerAddressBundle>,
 }
 
+/// Resolves the effective client IP for login.
+///
+/// Under `AuthMode::TrustedNetwork`, forwarding headers (`X-Forwarded-For`,
+/// `Forwarded`, `X-Real-IP`) are a strong signal that a reverse proxy sits in
+/// front of Playarr (so the TCP peer IP is the proxy's loopback/container IP,
+/// not the real client). If `remote_ip` is not listed in `trusted_proxies`,
+/// any forwarding header fails closed with `LoginError::UntrustedNetwork`
+/// instead of trusting the proxy's local address. When `remote_ip` IS in
+/// `trusted_proxies`, the client IP is taken from the right-most hop outside
+/// `trusted_proxies` (failing closed if malformed or missing).
+fn resolve_login_source_ip(
+    auth_mode: &AuthMode,
+    remote_ip: IpAddr,
+    headers: &HeaderMap,
+    trusted_proxies: &[IpNet],
+) -> Result<IpAddr, LoginError> {
+    let has_xff = headers.contains_key("x-forwarded-for");
+    let has_forwarded = headers.contains_key("forwarded");
+    let has_x_real_ip = headers.contains_key("x-real-ip");
+    let has_forwarding_headers = has_xff || has_forwarded || has_x_real_ip;
+
+    if !has_forwarding_headers {
+        return Ok(remote_ip);
+    }
+
+    let from_trusted_proxy = trusted_proxies.iter().any(|net| net.contains(&remote_ip));
+    if !from_trusted_proxy {
+        if matches!(auth_mode, AuthMode::TrustedNetwork { .. }) {
+            tracing::warn!(
+                remote_ip = %remote_ip,
+                "trusted-network login rejected: forwarding headers present from untrusted peer; \
+                 configure PLAYARR_TRUSTED_PROXY_CIDRS or switch to PLAYARR_AUTH_MODE=full-account"
+            );
+            return Err(LoginError::UntrustedNetwork);
+        }
+        // In credential-based modes, ignore untrusted forwarding headers so
+        // callers cannot spoof source IPs for rate limiting.
+        return Ok(remote_ip);
+    }
+
+    let fail_closed = || {
+        if matches!(auth_mode, AuthMode::TrustedNetwork { .. }) {
+            Err(LoginError::UntrustedNetwork)
+        } else {
+            Ok(remote_ip)
+        }
+    };
+
+    if has_xff {
+        let mut hops: Vec<IpAddr> = Vec::new();
+        for value in headers.get_all("x-forwarded-for") {
+            let Ok(text) = value.to_str() else {
+                return fail_closed();
+            };
+            for part in text.split(',') {
+                let trimmed = part.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(ip) = trimmed.parse::<IpAddr>() else {
+                    return fail_closed();
+                };
+                hops.push(ip);
+            }
+        }
+        if hops.is_empty() {
+            return fail_closed();
+        }
+        return Ok(hops
+            .iter()
+            .rev()
+            .copied()
+            .find(|ip| !trusted_proxies.iter().any(|net| net.contains(ip)))
+            .unwrap_or(hops[0]));
+    }
+
+    if has_x_real_ip {
+        let Some(ip) = headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<IpAddr>().ok())
+        else {
+            return fail_closed();
+        };
+        return Ok(ip);
+    }
+
+    // RFC 7239 `Forwarded: for=...`
+    let mut hops: Vec<IpAddr> = Vec::new();
+    for value in headers.get_all("forwarded") {
+        let Ok(text) = value.to_str() else {
+            return fail_closed();
+        };
+        for element in text.split(',') {
+            for param in element.split(';') {
+                let mut kv = param.splitn(2, '=');
+                let Some(key) = kv.next() else {
+                    continue;
+                };
+                if !key.trim().eq_ignore_ascii_case("for") {
+                    continue;
+                }
+                let Some(raw_val) = kv.next() else {
+                    return fail_closed();
+                };
+                let stripped = raw_val.trim().trim_matches('"');
+                let ip_str = if let Some(rest) = stripped.strip_prefix('[') {
+                    let Some((addr, _)) = rest.split_once(']') else {
+                        return fail_closed();
+                    };
+                    addr
+                } else if let Some((addr, _port)) = stripped.rsplit_once(':') {
+                    // Distinguish IPv4:port from bare IPv6 (which has >= 2 colons).
+                    if addr.contains(':') {
+                        stripped
+                    } else {
+                        addr
+                    }
+                } else {
+                    stripped
+                };
+                let Ok(ip) = ip_str.parse::<IpAddr>() else {
+                    return fail_closed();
+                };
+                hops.push(ip);
+            }
+        }
+    }
+    if hops.is_empty() {
+        return fail_closed();
+    }
+    Ok(hops
+        .iter()
+        .rev()
+        .copied()
+        .find(|ip| !trusted_proxies.iter().any(|net| net.contains(ip)))
+        .unwrap_or(hops[0]))
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/auth/login",
@@ -106,14 +249,22 @@ pub struct LoginResponse {
         })),
         (status = 400, description = "credentials_required | pin_required"),
         (status = 401, description = "untrusted_network | invalid_credentials | invalid_pin | account_disabled"),
-        (status = 403, description = "authenticated, but this account has no Playarr streaming access")
+        (status = 403, description = "authenticated, but this account has no Playarr streaming access"),
+        (status = 429, description = "Too many failed login attempts (with Retry-After)")
     )
 )]
 pub async fn login_handler(
     State(state): State<AppState>,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
+    let source_ip = resolve_login_source_ip(
+        &state.auth_mode,
+        remote_addr.ip(),
+        &headers,
+        &state.trusted_proxies,
+    )?;
     let client_platform = body.client_platform;
     let device = Device {
         id: body.device_id,
@@ -137,8 +288,18 @@ pub async fn login_handler(
         _ => None,
     };
 
+    let full_account_username = matches!(*state.auth_mode, AuthMode::FullAccount)
+        .then_some(body.username.as_deref())
+        .flatten();
+    if let Some(username) = full_account_username {
+        state
+            .household
+            .ensure_login_not_locked(source_ip, username)
+            .await?;
+    }
+
     let ctx = LoginContext {
-        source_ip: remote_addr.ip(),
+        source_ip,
         credentials,
         pin,
         device,
@@ -146,7 +307,7 @@ pub async fn login_handler(
     };
 
     let verifier = Argon2PasswordVerifier;
-    let outcome = evaluate_login(
+    let outcome = match evaluate_login(
         &state.auth_mode,
         ctx,
         state.user_directory.as_ref(),
@@ -154,7 +315,28 @@ pub async fn login_handler(
         &state.sessions,
         state.refresh_ttl,
     )
-    .await?;
+    .await
+    {
+        Ok(outcome) => {
+            if let Some(username) = full_account_username {
+                state
+                    .household
+                    .reset_login_failures(source_ip, username)
+                    .await;
+            }
+            outcome
+        }
+        Err(err) => {
+            if let (Some(username), LoginError::InvalidCredentials) = (full_account_username, &err)
+            {
+                state
+                    .household
+                    .record_login_failure(source_ip, username)
+                    .await;
+            }
+            return Err(err.into());
+        }
+    };
 
     // See the module doc comment's "Streaming-access gate" section. Runs
     // after `evaluate_login` (which already minted a real session/refresh
@@ -462,5 +644,276 @@ apiVersion = "1"
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn trusted_network_rejects_forwarding_headers_without_trusted_proxy() {
+        let (_router, state) = test_state().await;
+        let user_id = Uuid::new_v4();
+        seed_streaming_user(&state, user_id).await;
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::TrustedNetwork {
+            allowlist: vec![playarr_auth::TrustedNetwork {
+                network: "127.0.0.1/32".parse().unwrap(),
+                auto_login_user_id: user_id,
+            }],
+        });
+        app.trusted_proxies = std::sync::Arc::new(Vec::new());
+        let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        for (header_name, header_val) in [
+            ("x-forwarded-for", "203.0.113.5"),
+            ("x-real-ip", "203.0.113.5"),
+            ("forwarded", "for=203.0.113.5"),
+        ] {
+            let body = serde_json::json!({
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            });
+            let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), body);
+            req.headers_mut().insert(
+                axum::http::header::HeaderName::from_static(header_name),
+                axum::http::HeaderValue::from_static(header_val),
+            );
+            let response = custom_router.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "expected 401 when {header_name} is present without PLAYARR_TRUSTED_PROXY_CIDRS"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn trusted_network_uses_rightmost_untrusted_hop_from_trusted_proxy() {
+        let (_router, state) = test_state().await;
+        let user_id = Uuid::new_v4();
+        seed_streaming_user(&state, user_id).await;
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::TrustedNetwork {
+            allowlist: vec![playarr_auth::TrustedNetwork {
+                network: "192.168.1.0/24".parse().unwrap(),
+                auto_login_user_id: user_id,
+            }],
+        });
+        app.trusted_proxies = std::sync::Arc::new(vec!["127.0.0.1/32".parse().unwrap()]);
+        let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let mk_body = || {
+            serde_json::json!({
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            })
+        };
+
+        // Public client behind trusted proxy -> rejected.
+        let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), mk_body());
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_static("203.0.113.5"),
+        );
+        let resp = custom_router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Spoofed LAN hop + real public hop appended by trusted proxy -> rejected.
+        let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), mk_body());
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_static("192.168.1.50, 203.0.113.9"),
+        );
+        let resp = custom_router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // Real LAN client behind trusted proxy -> allowed.
+        let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), mk_body());
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_static("192.168.1.50"),
+        );
+        let resp = custom_router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn full_account_login_throttles_repeated_failures_with_429_and_retry_after() {
+        let (_router, state) = test_state().await;
+        let user_id = Uuid::new_v4();
+        let policy_id = Uuid::new_v4();
+        let policy = playarr_model::Policy {
+            id: policy_id,
+            name: "stream".to_string(),
+            library_allow: vec![],
+            group_library_allow: vec![],
+            blocked_folders: vec![],
+            max_rating: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
+            can_stream: true,
+            can_request: false,
+            can_transcode: true,
+            can_download: false,
+            can_delete: false,
+            can_share_public: false,
+            device_allow: vec![],
+            max_concurrent_sessions: None,
+            access_schedule: None,
+            household: Default::default(),
+            is_admin: false,
+        };
+        state.app.policy_repo.upsert(&policy).await.unwrap();
+        let user = playarr_model::User {
+            id: user_id,
+            username: "throttled-user".to_string(),
+            display_name: "Throttled User".to_string(),
+            email: None,
+            password_hash: playarr_model::Sensitive::new(playarr_auth::login::hash_password(
+                "correct-password",
+            )),
+            policy_id,
+            created_at: Utc::now(),
+            disabled: false,
+            preferred_audio_language: playarr_model::DEFAULT_PREFERRED_AUDIO_LANGUAGE.to_string(),
+        };
+        state.app.user_repo.upsert(&user).await.unwrap();
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::FullAccount);
+        let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let peer = SocketAddr::from(([198, 51, 100, 42], 51234));
+        for attempt in 1..=5 {
+            let body = serde_json::json!({
+                "username": "throttled-user",
+                "password": "wrong-password",
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            });
+            let resp = custom_router
+                .clone()
+                .oneshot(request_from(peer, body))
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED,
+                "attempt {attempt} should return 401 before threshold lockout triggers"
+            );
+        }
+
+        // 6th attempt is throttled with 429 + Retry-After header.
+        let body = serde_json::json!({
+            "username": "throttled-user",
+            "password": "correct-password",
+            "device_id": Uuid::new_v4(),
+            "device_name": "test browser",
+            "client_platform": "web",
+            "client_version": "1.0.0",
+        });
+        let resp = custom_router
+            .clone()
+            .oneshot(request_from(peer, body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(
+            resp.headers()
+                .get(axum::http::header::RETRY_AFTER)
+                .is_some(),
+            "429 login throttle response must include Retry-After header"
+        );
+    }
+
+    #[tokio::test]
+    async fn full_account_login_returns_identical_generic_error_for_unknown_wrong_password_and_disabled(
+    ) {
+        let (_router, state) = test_state().await;
+        let policy_id = Uuid::new_v4();
+        let policy = playarr_model::Policy {
+            id: policy_id,
+            name: "stream".to_string(),
+            library_allow: vec![],
+            group_library_allow: vec![],
+            blocked_folders: vec![],
+            max_rating: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
+            can_stream: true,
+            can_request: false,
+            can_transcode: true,
+            can_download: false,
+            can_delete: false,
+            can_share_public: false,
+            device_allow: vec![],
+            max_concurrent_sessions: None,
+            access_schedule: None,
+            household: Default::default(),
+            is_admin: false,
+        };
+        state.app.policy_repo.upsert(&policy).await.unwrap();
+        for (username, disabled) in [("active-user", false), ("disabled-user", true)] {
+            let user = playarr_model::User {
+                id: Uuid::new_v4(),
+                username: username.to_string(),
+                display_name: username.to_string(),
+                email: None,
+                password_hash: playarr_model::Sensitive::new(playarr_auth::login::hash_password(
+                    "shared-secret",
+                )),
+                policy_id,
+                created_at: Utc::now(),
+                disabled,
+                preferred_audio_language: playarr_model::DEFAULT_PREFERRED_AUDIO_LANGUAGE
+                    .to_string(),
+            };
+            state.app.user_repo.upsert(&user).await.unwrap();
+        }
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::FullAccount);
+        let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let mut bodies = Vec::new();
+        for (idx, (username, password)) in [
+            ("unknown-user", "anything"),
+            ("active-user", "wrong-secret"),
+            ("disabled-user", "shared-secret"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let body = serde_json::json!({
+                "username": username,
+                "password": password,
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            });
+            let resp = custom_router
+                .clone()
+                .oneshot(request_from(
+                    SocketAddr::from(([198, 51, 100, 10 + idx as u8], 51234)),
+                    body,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            bodies.push(json);
+        }
+
+        assert_eq!(bodies[0], bodies[1]);
+        assert_eq!(bodies[1], bodies[2]);
     }
 }

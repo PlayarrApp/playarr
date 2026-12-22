@@ -761,6 +761,11 @@ pub struct AppState {
     /// how this pass resolves it (and the security implications of its
     /// default) from `PLAYARR_AUTH_MODE`.
     pub auth_mode: Arc<playarr_auth::AuthMode>,
+    /// CIDRs of reverse proxies explicitly trusted to supply forwarding
+    /// headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) for login
+    /// client-IP resolution. Empty by default; under `AuthMode::TrustedNetwork`,
+    /// any forwarding header from a peer outside this list fails closed.
+    pub trusted_proxies: Arc<Vec<playarr_auth::IpNet>>,
     /// Resolves the `User`s participating in login. Real in production --
     /// `playarr-bin`'s `boot_api` wires in
     /// [`user_directory::RepoBackedUserDirectory`], backed by `user_repo`
