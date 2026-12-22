@@ -42,9 +42,9 @@ metadata:
   name: playarr
   namespace: flux-system
 spec:
-  image: ghcr.io/playarr/playarr
+  image: ghcr.io/playarrapp/playarr
   interval: 5m
-  # If ghcr.io/playarr/playarr is private, reference a pull secret:
+  # If ghcr.io/playarrapp/playarr is private, reference a pull secret:
   # secretRef:
   #   name: ghcr-playarr-pull
 
@@ -110,14 +110,14 @@ spec:
 # helm/playarr/values.yaml's `image.tag` field:
 #
 #   image:
-#     repository: ghcr.io/playarr/playarr
+#     repository: ghcr.io/playarrapp/playarr
 #     tag: "0.1.0" # {"$imagepolicy": "flux-system:playarr:tag"}
 #
 # For the kustomize skeleton, base/kustomization.yaml's `images.newTag`
 # field would carry the same marker:
 #
 #   images:
-#     - name: ghcr.io/playarr/playarr
+#     - name: ghcr.io/playarrapp/playarr
 #       newTag: "0.1.0" # {"$imagepolicy": "flux-system:playarr:tag"}
 #
 # Marker comments are NOT added to the real values.yaml/kustomization.yaml

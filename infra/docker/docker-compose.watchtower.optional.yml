@@ -49,7 +49,7 @@
 # ==============================================================================
 
 x-watchtower-pin: &watchtower-pin
-  image: ${PLAYARR_IMAGE:-ghcr.io/playarr/playarr}:${PLAYARR_MINOR_TAG:-0.1}
+  image: ${PLAYARR_IMAGE:-ghcr.io/playarrapp/playarr}:${PLAYARR_MINOR_TAG:-0.1}
   labels:
     com.centurylinklabs.watchtower.enable: "true"
 
