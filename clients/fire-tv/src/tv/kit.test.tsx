@@ -18,21 +18,21 @@ const lines = (title: string, per: number, space = 10): string[] | null => {
 
 describe('titleTokens', () => {
   it('breaks after spaces and hyphens', () => {
-    expect(titleTokens('2 Fast 2 Furious')).toEqual(['2 ', 'Fast ', '2 ', 'Furious']);
-    expect(titleTokens('Spider-Man')).toEqual(['Spider-', 'Man']);
+    expect(titleTokens('2 Cold 2 Stormy')).toEqual(['2 ', 'Cold ', '2 ', 'Stormy']);
+    expect(titleTokens('North-Star')).toEqual(['North-', 'Star']);
     expect(titleTokens('A - B')).toEqual(['A ', '- ', 'B']);
   });
 });
 
 describe('balanceLines', () => {
   it('leaves a title that fits on one line alone', () => {
-    expect(lines('Heat', 20)).toBeNull();
+    expect(lines('Tide', 20)).toBeNull();
   });
-  it('avoids a one-word last line: "2 Fast / 2 Furious"', () => {
-    expect(lines('2 Fast 2 Furious', 28)).toEqual(['2 Fast', '2 Furious']);
+  it('avoids a one-word last line: "2 Cold / 2 Stormy"', () => {
+    expect(lines('2 Cold 2 Stormy', 28)).toEqual(['2 Cold', '2 Stormy']);
   });
   it('balances the lines, keeping the greedy line count', () => {
-    expect(lines('The Lord of the Rings', 20)).toEqual(['The Lord of', 'the Rings']);
+    expect(lines('The Path of the Stars', 20)).toEqual(['The Path of', 'the Stars']);
   });
 });
 
@@ -43,14 +43,14 @@ test('BalancedT measures each word, then draws the balanced lines', () => {
     renderer = create(
       <ThemeProvider>
         <BalancedT width={BOX} size={69} color="#fff">
-          2 Fast 2 Furious
+          2 Cold 2 Stormy
         </BalancedT>
       </ThemeProvider>,
     );
   });
   const probes = renderer.root.findAllByType(Text).filter((node) => typeof node.props.onTextLayout === 'function');
-  const widths: Record<string, number> = {'2': 28, Fast: 112, Furious: 196, 'a a': 50, aa: 40};
+  const widths: Record<string, number> = {'2': 28, Cold: 112, Stormy: 196, 'a a': 50, aa: 40};
   act(() => probes.forEach((node) => node.props.onTextLayout({nativeEvent: {lines: [{text: '', width: (widths[node.props.children as string] ?? 0) * unit}]}})));
   const drawn = renderer.root.findAllByType(Text).map((node) => node.props.children);
-  expect(drawn).toEqual(['2 Fast', '2 Furious']);
+  expect(drawn).toEqual(['2 Cold', '2 Stormy']);
 });

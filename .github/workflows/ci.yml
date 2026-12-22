@@ -234,6 +234,11 @@ jobs:
             # Parity tool tests read the parity workflows and screens.json beside the tools themselves.
             parity-tools:
               - 'scripts/parity/**'
+              - 'scripts/fixtures/**'
+              - 'scripts/harmony-wall/**'
+              - 'scripts/apple-wall/**'
+              - 'scripts/sim-vnc/**'
+              - 'scripts/vidaa/**'
               - '.github/workflows/parity-*.yml'
               - '.github/workflows/ci.yml'
 
@@ -975,15 +980,35 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg  # the Roku pixel-sampling test shells out to ffmpeg
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil  # Roku pixel-sampling needs ffmpeg; Harmony wall tests need Pillow
           npm ci --no-audit --no-fund
 
-      - name: Test (test:suite plus driver and Sailfish tests)
+      - name: Test (test:suite plus driver, Sailfish, and tablet guard tests)
         run: |
           export PLAYARR_PARITY_TEST_OUT="$RUNNER_TEMP/parity-test-out"
           mkdir -p "$PLAYARR_PARITY_TEST_OUT"
           npm run test:suite
-          node --test drivers/*.test.mjs sailfish/*.test.mjs
+          node --test drivers/*.test.mjs sailfish/*.test.mjs android-mobile/tablet/session-guard.test.mjs
+
+      - name: Test Python harness suites
+        working-directory: .
+        run: |
+          python3 scripts/apple-wall/test-suite-args.py
+          python3 -m unittest discover -s scripts/harmony-wall -p 'test_*.py'
+          python3 -m unittest discover -s scripts/parity/vidaa -p 'test_*.py'
+          python3 -m unittest discover -s scripts/vidaa -p 'test_*.py'
+          python3 -m unittest discover -s scripts/sim-vnc -p 'test_*.py'
+          python3 -m unittest discover -s scripts/apple-wall -p 'test_*.py'
+
+      - name: Test shell harness suites
+        working-directory: .
+        run: |
+          export PLAYARR_TEST_TMPDIR="$RUNNER_TEMP/parity-sh-tmp"
+          mkdir -p "$PLAYARR_TEST_TMPDIR"
+          bash scripts/parity/nura/cap.test.sh
+          bash scripts/parity/nura/nogreen.test.sh
+          bash scripts/parity/nura/pmcap3.test.sh
+          bash scripts/parity/static/port-free.test.sh
 
   # ---------------------------------------------------------------------
   # Terminal aggregator -- see the file header comment for why this is the

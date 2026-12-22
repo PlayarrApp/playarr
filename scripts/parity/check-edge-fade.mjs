@@ -45,7 +45,7 @@ const edgeStrength = outer.reduce((p, v) => p + v, 0) / outer.length;
 const ratio = peak > 0 ? edgeStrength / peak : 1;
 const interiorStrength = peak;
 // Optional --interior x0,y0,x1,y1: the content area next to the band (the cards from the start line inwards). Cards that are
-// cut dead at the start line leave the gutter empty, so the band must still carry at least --min-gutter (default 0.10) of the
+// cut dead at the start line leave the gutter empty, so the band must still carry at least --min-gutter (default 0.15) of the
 // interior's mean strength: scrolled-past cards are visible, fading, in the gutter.
 let gutterOk = true;
 let gutterNote = "";

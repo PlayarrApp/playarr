@@ -105,8 +105,7 @@
         "right",
         "select"
       ],
-      "open": "/movies/ca309574-c0f4-4564-bb54-4512eab7e531",
-      "title": "2 Fast 2 Furious"
+      "open": "/movies/ca309574-c0f4-4564-bb54-4512eab7e531"
     },
     {
       "id": "series-detail",
@@ -119,8 +118,7 @@
         "right",
         "select"
       ],
-      "open": "/series/7ab4ce97-d59e-43d6-8e03-31d4d29a5c90",
-      "title": "2 Broke Girls"
+      "open": "/series/7ab4ce97-d59e-43d6-8e03-31d4d29a5c90"
     },
     {
       "id": "settings",
@@ -202,6 +200,8 @@
       "id": "home-right",
       "from": "home",
       "keys": [
+        "down",
+        "right",
         "right"
       ],
       "compare": "position",
@@ -255,6 +255,7 @@
         "right"
       ],
       "compare": "position",
+      "edge": true,
       "start": {
         "rail": 0,
         "index": 0
@@ -352,6 +353,7 @@
       "keys": [
         "left"
       ],
+      "edge": true,
       "wait": 6000
     },
     {
@@ -369,6 +371,7 @@
         "up",
         "down"
       ],
+      "edge": true,
       "wait": 6000
     },
     {
@@ -422,13 +425,11 @@
   ],
   "downloadMedia": {
     "movie": {
-      "title": "The Batman/Superman Movie: World's Finest",
       "work": "4ec39b80-28c3-4d83-9f83-f07872e5f4c0",
       "file": "f057244e-e512-4eda-a0e1-2c0a847357ef",
       "note": "smallest original file of any movie on the test server (about 0.5 GB)"
     },
     "episode": {
-      "title": "Adventure Time: Side Quests",
       "work": "3289a2c5-592e-4ed0-943a-17d9033457ef",
       "file": "44adbf21-bce8-4fd8-904a-fbd61e5ca7ad",
       "season": 2,

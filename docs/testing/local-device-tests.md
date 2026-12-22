@@ -25,8 +25,7 @@ install the capture tools with `npm ci && npx playwright-core install chromium` 
 | iOS UI tests (simulator or device) | `xcodebuild test -scheme PlayarrApp -workspace clients/ios/Playarr.xcworkspace -only-testing:PlayarrAppUITests -destination '<destination>'` after `bash clients/ios/scripts/prepare.sh`; set `TEST_RUNNER_PLAYARR_UI_TEST_SERVER_URL`, `..._USERNAME`, `..._PASSWORD` |
 | tvOS tests | `xcodebuild test -project clients/apple-tv/PlayarrTV.xcodeproj -scheme PlayarrTV -destination 'platform=tvOS Simulator,name=Apple TV'` |
 | iOS captures | `scripts/parity/apple/capture-ios.sh` |
-| tvOS captures | `scripts/parity/apple/capture-tvos.sh` |
-| Apple TV AE0 parity | `scripts/appletv-parity-ae0.sh <web-ref-dir> <out-dir>` (needs `MAC_HOST`) |
+| tvOS captures | `scripts/parity/apple/capture-tvos.sh` or `node scripts/parity/suite-run.mjs --driver scripts/parity/drivers/apple-sim.mjs` |
 | Release-build guard (no injected-session arguments) | build `PlayarrMac` and `PlayarrTV` in Release and check for `-PlayarrAccessToken` with `strings` (steps in `.github/workflows/apple-release-guard.yml`) |
 | Simulator over VNC | `scripts/sim-vnc/sim_vnc.py` (see its README) |
 | Hosted-runner device wall helpers | `scripts/apple-wall/wall.sh` (written for the removed wall workflow; needs its environment variables) |
@@ -35,10 +34,10 @@ install the capture tools with `npm ci && npx playwright-core install chromium` 
 
 | What | Command |
 | --- | --- |
-| Android TV captures | `scripts/parity/android-tv/capture.sh <out> <light\|dark>` |
+| Android TV captures | `node scripts/parity/suite-run.mjs --driver scripts/parity/drivers/android-tv.mjs --out <out>` |
 | Android phone captures | `scripts/parity/android-mobile/capture.sh` |
 | Android screenshot goldens | `./gradlew :core-designsystem:verifyRoborazziDebug` in `clients/android` |
-| Fire TV captures | `scripts/parity/fire-tv/capture.sh` |
+| Fire TV captures | `node scripts/parity/suite-run.mjs --driver scripts/parity/drivers/firetv.mjs --out <out>` |
 | Roku captures | `node scripts/parity/roku/capture.mjs` |
 
 ## Xbox and HarmonyOS

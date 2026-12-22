@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { assertCanonicalHomeProgress, expandKeys, focusForCheck, pinnedCatalogFiles, resetProgress, routeMatches, routeStateLabel, validateSuite } from "./suite-lib.mjs";
+import { assertCanonicalHomeProgress, expandKeys, focusForCheck, pinnedCatalogFiles, resetProgress, routeMatches, routeStateLabel, sameDpadItem, validateExpected, validateSuite } from "./suite-lib.mjs";
+import { MOVIES as STATIC_MOVIES, SERIES as STATIC_SERIES } from "./static/catalogue.mjs";
 import { resolveCaptureEnvironment } from "./capture-state.mjs";
 import { appendCalendarFocusTransition, appendSafeRouteTransition, applyParityLine, calendarCellLeftEdgeAction, calendarFocusTransitionError, calendarReadinessSnapshot, createParityState, hasFreshBrowseFocus, hasFreshCalendarContent, hasFreshCalendarDialogClosure, hasFreshCalendarFocus, hasFreshCalendarView, hasFreshHomeContentFocus, hasFreshProfilesScreen, hasFreshScreenFocus, isActivePlayerResponse, isLaunchErrorBody, parseCalendarContent, parseCalendarDialog, parseCalendarFocus, requestEcp, routeForState as rokuRouteForState, safeRouteSnapshot, sampleBackgroundPixel, spawnSyncBinary, splitDebugFrames, themePixelMatches, validateRunArgs as validateRokuRunArgs } from "./drivers/roku.mjs";
 import { artReadiness } from "./roku/art-readiness.mjs";
@@ -764,7 +765,9 @@ test("player toggle reference records exact web state and rejects an unchanged p
     assert.equal(roleResult.results.find((x) => x.id === "player-ok-toggle").pass, false);
 
     const marker = join(out, "driver-started");
-    const stale = run("no", [], marker);
+    const staleExpectedPath = join(out, "stale-expected.json");
+    writeFileSync(staleExpectedPath, JSON.stringify({ suite: 1, dpad: { "player-ok-toggle": "play-pause" }, performance: {} }));
+    const stale = run("no", ["--expected", staleExpectedPath], marker);
     assert.notEqual(stale.status, 0);
     assert.match(stale.stderr, /web reference has no exact Play\/Pause state/);
     assert.equal(existsSync(marker), false);
@@ -813,7 +816,7 @@ test("reference fail-fast takes one D-pad observation and aborts without replaci
     for (const [mode, expectedTrace, scoring] of [
       ["wrong-start", ["focus", "stop"], false],
       ["key-error", ["focus", "key", "stop"], false],
-      ["normal", ["focus", "key", "focus", "stop"], true],
+      ["normal", ["focus", "key", "key", "key", "focus", "stop"], true],
     ]) {
       writeFileSync(trace, "");
       const contents = scoring ? mismatchedExpected : expectedContents;
@@ -890,13 +893,17 @@ test("non-stable suite capture skips stable-only driver methods and writes scree
   writeFileSync(driver, `import { writeFileSync } from "node:fs";
 export async function createDriver() {
   let route = "/";
+  let pos = { rail: 0, index: 0 };
   return {
-    async home() { route = "/"; },
+    async home() { route = "/"; pos = { rail: 0, index: 0 }; },
     async route(path) { route = path.replace(":id", "fixture"); },
     async location() { return route; },
     async setTheme() {},
-    async key() {},
-    async focused() { return { label: "fixture", position: { rail: 0, index: 0 } }; },
+    async key(k) {
+      if (k === "down") pos = { rail: pos.rail + 1, index: 0 };
+      if (k === "right") pos = { rail: pos.rail, index: pos.index + 1 };
+    },
+    async focused() { return { label: "fixture", position: pos }; },
     async screenshot(file) { writeFileSync(file, Buffer.from("fixture image")); },
     async waitReady() { throw new Error("unexpected waitReady"); },
     async setDeterministicCapture() { throw new Error("unexpected stable setup"); },
@@ -975,7 +982,8 @@ const countFile = process.env.PARITY_TEST_PUT_COUNT;
 let catalogCount = 0;
 globalThis.fetch = async (url, options = {}) => {
   const path = new URL(url).pathname;
-  if (path.endsWith("/auth/login")) return new Response(JSON.stringify({ access_token: "fixture-token" }));
+  if (path.endsWith("/auth/login")) return new Response(JSON.stringify({ access_token: "fixture-token", user_id: "fixture-profile" }));
+  if (path.endsWith("/users/profiles")) return new Response(JSON.stringify([{ id: "fixture-profile", username: "fixture-user", is_current: true }]));
   if (path.startsWith("/api/v1/catalog/")) { catalogCount++; return catalogCount === 1 ? new Response(JSON.stringify({ media_file_id: "11111111-1111-4111-8111-111111111111" })) : new Response(JSON.stringify({ children: { Series: [{ episodes: [{ media_file_id: "22222222-2222-4222-8222-222222222222" }] }] } })); }
   if (path.includes("/media/") && path.endsWith("/metadata")) return new Response(JSON.stringify({ duration_ms: 1000 }));
   if (path.endsWith("/progress") && options.method === "PUT") { const n = Number(readFileSync(countFile, "utf8")) + 1; writeFileSync(countFile, String(n)); return new Response("{}"); }
@@ -986,7 +994,7 @@ globalThis.fetch = async (url, options = {}) => {
   writeFileSync(putCount, "0");
   writeFileSync(join(out, "downloads.json"), "preserve-download-results");
   const runner = new URL("./suite-run.mjs", import.meta.url).pathname;
-  const env = { ...process.env, PLAYARR_SERVER_URL: "http://localhost", PLAYARR_USERNAME: "fixture-user", PLAYARR_PASSWORD: "fixture-pass", PARITY_TEST_PUT_COUNT: putCount };
+  const env = { ...process.env, PLAYARR_SERVER_URL: "http://localhost", PLAYARR_USERNAME: "fixture-user", PLAYARR_PASSWORD: "fixture-pass", PLAYARR_DEVICE_TEST_USERNAME: "fixture-user", PARITY_TEST_PUT_COUNT: putCount };
   for (const name of ["PARITY_CLIENT", "PARITY_ACCOUNT", "PLAYARR_PLAYBACK_PHASE_FILE"]) delete env[name];
   const child = spawn(process.execPath, ["--import", preload, runner, "--driver", driver, "--out", out, "--only", "downloads", "--cases", "offline-play", "--reset-progress"], {
     env,
@@ -1064,10 +1072,52 @@ export async function createDriver() { let finishPlay; const keepAlive = setInte
   } finally { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }
 });
 
-test("committed web expected.json covers every D-pad check, never null", () => {
-  const exp = JSON.parse(readFileSync(new URL("./expected.web.json", import.meta.url), "utf8"));
-  for (const d of suite.dpad) assert.ok(exp.dpad[d.id], `${d.id} has an expected value`);
-  for (const d of suite.dpad.filter((x) => x.compare === "position")) assert.ok(exp.dpad[d.id].position, `${d.id} has a position`);
+test("committed web and static expected files pass runner guards, no-op checks, and static catalogue validation", () => {
+  const allowedTitles = new Set([...STATIC_MOVIES, ...STATIC_SERIES].map((item) => item.title.toLowerCase()));
+  for (const file of ["./expected.web.json", "./expected.static.json"]) {
+    const exp = JSON.parse(readFileSync(new URL(file, import.meta.url), "utf8"));
+    assert.deepEqual(validateExpected(suite, exp, { allowedTitles }), [], `${file} must be valid`);
+  }
+  // Reject a no-op expected position when edge is not set.
+  const noOp = structuredClone(JSON.parse(readFileSync(new URL("./expected.static.json", import.meta.url), "utf8")));
+  noOp.dpad["home-right"].position = { rail: 0, index: 0 };
+  assert.ok(validateExpected(suite, noOp).some((msg) => /home-right: expected position equals start/.test(msg)));
+});
+
+test("sameDpadItem rejects partial label matches and wrong Back routes", () => {
+  assert.equal(sameDpadItem("movies", "movies/:id", { id: "player-back-back", observe: "state" }), false);
+  assert.equal(sameDpadItem("movies/:id", "movies/:id", { id: "player-back-back", observe: "state" }), true);
+  assert.equal(sameDpadItem("add to playlist", "play", { id: "long-press-actions" }), false);
+  assert.equal(sameDpadItem("play", "▶play", { id: "long-press-actions" }), true);
+  assert.equal(sameDpadItem("amber thicket 3", "open amber thicket 3", { id: "movies-grid-right" }), true);
+  assert.equal(sameDpadItem("silent meridian 1", "silent meridian 1movie · 1998", { id: "home-down" }), true);
+});
+
+test("suite-run rejects a driver that omits start position on a positioned D-pad check", () => {
+  const baseDir = process.env.PLAYARR_PARITY_TEST_OUT || tmpdir();
+  const work = mkdtempSync(join(baseDir, "playarr-missing-start-pos-"));
+  const driverPath = join(work, "no-pos-driver.mjs");
+  writeFileSync(driverPath, `export async function createDriver() {
+    return {
+      async setTheme() {},
+      async home() {},
+      async location() { return "/"; },
+      async key() {},
+      async focused() { return "amber thicket 3"; },
+      async stop() {},
+    };
+  }\n`);
+  const runner = new URL("./suite-run.mjs", import.meta.url).pathname;
+  const expected = new URL("./expected.static.json", import.meta.url).pathname;
+  try {
+    const res = spawnSync(process.execPath, [
+      runner, "--driver", driverPath, "--out", join(work, "out"), "--only", "dpad", "--checks", "home-right", "--expected", expected,
+    ], { encoding: "utf8", env: { ...process.env, PARITY_STABLE: "0", PARITY_CLIENT: "" } });
+    assert.equal(res.status, 1);
+    assert.match(res.stdout, /driver reported no start position/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
 
 test("stable capture is the default and PARITY_STABLE=0 is the only opt-out", () => {
@@ -1122,4 +1172,76 @@ test("the runner starts the driver before it reads the build identity (the web d
   const identity = source.indexOf("await driver.captureBuildIdentity()");
   assert.ok(start > 0 && identity > 0);
   assert.ok(start < identity, "driver.start must run before captureBuildIdentity");
+});
+
+test("suite-run exits 1 and prints summary when download or performance checks fail", () => {
+  const baseDir = process.env.PLAYARR_PARITY_TEST_OUT || tmpdir();
+  const work = mkdtempSync(join(baseDir, "playarr-exit-checks-"));
+  const driverPath = join(work, "failing-driver.mjs");
+  const expectedPath = join(work, "expected.json");
+  writeFileSync(driverPath, `export async function createDriver() {
+    return {
+      supports: { downloads: true, "grouped-downloads": true },
+      async setTheme() {},
+      async home() {},
+      async location() { return "/"; },
+      async play() { return { state: "stalled", startSeconds: 99, advancedSeconds: 0 }; },
+      async download() { return { state: "failed", detail: "simulated download failure" }; },
+      async stop() {},
+    };
+  }\n`);
+  writeFileSync(expectedPath, JSON.stringify({
+    suite: suite.version,
+    dpad: {},
+    performance: { a: { state: "playing" }, b: { state: "playing" }, c: { state: "playing" } },
+  }));
+  const runner = new URL("./suite-run.mjs", import.meta.url).pathname;
+  try {
+    const dlRun = spawnSync(process.execPath, [
+      runner, "--driver", driverPath, "--out", join(work, "out-dl"), "--only", "downloads",
+    ], { encoding: "utf8", env: { ...process.env, PARITY_STABLE: "0", PARITY_CLIENT: "" } });
+    assert.equal(dlRun.status, 1, `downloads failure must exit 1; stdout=${dlRun.stdout}`);
+    assert.match(dlRun.stdout, /failed download checks \d+:/);
+
+    const perfRun = spawnSync(process.execPath, [
+      runner, "--driver", driverPath, "--out", join(work, "out-perf"), "--only", "performance", "--expected", expectedPath,
+    ], { encoding: "utf8", env: { ...process.env, PARITY_STABLE: "0", PARITY_CLIENT: "" } });
+    assert.equal(perfRun.status, 1, `performance failure must exit 1; stdout=${perfRun.stdout}`);
+    assert.match(perfRun.stdout, /failed performance checks 3: a, b, c/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("progress reset refuses without an allowlisted Device Test username and aborts on missing metadata", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let mutations = 0;
+  globalThis.fetch = async (url) => {
+    calls += 1;
+    if (String(url).endsWith("/api/v1/auth/login")) return { ok: true, json: async () => ({ access_token: "test-token", user_id: "profile-a" }) };
+    if (String(url).endsWith("/api/v1/users/profiles")) return { ok: true, json: async () => [{ id: "profile-a", username: "device-test", is_current: true }] };
+    if (String(url).includes("/metadata")) return { ok: false, status: 500, json: async () => ({}) };
+    if (String(url).includes("/progress")) mutations += 1;
+    return { ok: true, json: async () => ({}) };
+  };
+  try {
+    await assert.rejects(resetProgress(["fixture-file"], {
+      PLAYARR_SERVER_URL: "https://example.com",
+      PLAYARR_USERNAME: "real-owner",
+      PLAYARR_PASSWORD: "secret",
+    }), /no allowed Device Test username is configured/);
+    assert.equal(calls, 0);
+    assert.equal(mutations, 0);
+
+    await assert.rejects(resetProgress(["fixture-file"], {
+      PLAYARR_SERVER_URL: "https://example.com",
+      PLAYARR_USERNAME: "device-test",
+      PLAYARR_PASSWORD: "secret",
+      PLAYARR_DEVICE_TEST_USERNAME: "device-test",
+    }), /reset-progress metadata fixture-file: 500/);
+    assert.equal(mutations, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
