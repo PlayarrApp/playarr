@@ -696,7 +696,7 @@ apiVersion = "1"
         let mut app = state.app.clone();
         app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::TrustedNetwork {
             allowlist: vec![playarr_auth::TrustedNetwork {
-                network: "192.168.1.0/24".parse().unwrap(),
+                network: "192.0.2.0/24".parse().unwrap(),
                 auto_login_user_id: user_id,
             }],
         });
@@ -725,7 +725,7 @@ apiVersion = "1"
         let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), mk_body());
         req.headers_mut().insert(
             "x-forwarded-for",
-            axum::http::HeaderValue::from_static("192.168.1.50, 203.0.113.9"),
+            axum::http::HeaderValue::from_static("192.0.2.50, 203.0.113.9"),
         );
         let resp = custom_router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
@@ -734,7 +734,7 @@ apiVersion = "1"
         let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), mk_body());
         req.headers_mut().insert(
             "x-forwarded-for",
-            axum::http::HeaderValue::from_static("192.168.1.50"),
+            axum::http::HeaderValue::from_static("192.0.2.50"),
         );
         let resp = custom_router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);

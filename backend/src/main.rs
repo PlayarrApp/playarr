@@ -1174,7 +1174,7 @@ fn parse_cidr_list(raw: &str, var_name: &str) -> anyhow::Result<Vec<playarr_auth
         let network: playarr_auth::IpNet = trimmed.parse().map_err(|err| {
             anyhow::anyhow!(
                 "invalid CIDR {trimmed:?} in {var_name}: {err} (expected comma-separated CIDR \
-                 ranges such as 192.168.1.0/24 or 127.0.0.1/32)"
+                 ranges such as 192.0.2.0/24 or 127.0.0.1/32)"
             )
         })?;
         parsed.push(network);
@@ -3997,24 +3997,23 @@ mod bootstrap_tests {
         let admin_id = uuid::Uuid::new_v4();
 
         // Invalid single CIDR must return Err, never fall back to RFC 1918 defaults.
-        assert!(trusted_network_auth_mode_from_raw(admin_id, Some("192.168.1.999/24")).is_err());
+        assert!(trusted_network_auth_mode_from_raw(admin_id, Some("192.0.2.999/24")).is_err());
         // Comma-separated list with one invalid entry must also fail startup.
         assert!(
-            trusted_network_auth_mode_from_raw(admin_id, Some("192.168.1.0/24, not-a-cidr"))
-                .is_err()
+            trusted_network_auth_mode_from_raw(admin_id, Some("192.0.2.0/24, not-a-cidr")).is_err()
         );
         // Explicitly empty value must fail closed instead of falling back to defaults.
         assert!(trusted_network_auth_mode_from_raw(admin_id, Some("   ")).is_err());
 
         // Comma-separated valid list parses every entry.
         let mode =
-            trusted_network_auth_mode_from_raw(admin_id, Some("192.168.1.0/24, 10.20.0.0/16"))
+            trusted_network_auth_mode_from_raw(admin_id, Some("192.0.2.0/24, 198.51.100.0/24"))
                 .expect("valid comma-separated CIDR list");
         match mode {
             playarr_auth::AuthMode::TrustedNetwork { allowlist } => {
                 assert_eq!(allowlist.len(), 2);
-                assert_eq!(allowlist[0].network.to_string(), "192.168.1.0/24");
-                assert_eq!(allowlist[1].network.to_string(), "10.20.0.0/16");
+                assert_eq!(allowlist[0].network.to_string(), "192.0.2.0/24");
+                assert_eq!(allowlist[1].network.to_string(), "198.51.100.0/24");
                 assert!(allowlist.iter().all(|e| e.auto_login_user_id == admin_id));
             }
             other => panic!("expected TrustedNetwork, got {other:?}"),
@@ -4035,9 +4034,9 @@ mod bootstrap_tests {
         assert!(trusted_proxy_cidrs_from_raw(None).unwrap().is_empty());
         assert!(trusted_proxy_cidrs_from_raw(Some("  ")).unwrap().is_empty());
         assert!(trusted_proxy_cidrs_from_raw(Some("bad-cidr")).is_err());
-        let proxies = trusted_proxy_cidrs_from_raw(Some("127.0.0.1/32, 172.17.0.0/16")).unwrap();
+        let proxies = trusted_proxy_cidrs_from_raw(Some("127.0.0.1/32, 203.0.113.0/24")).unwrap();
         assert_eq!(proxies.len(), 2);
         assert_eq!(proxies[0].to_string(), "127.0.0.1/32");
-        assert_eq!(proxies[1].to_string(), "172.17.0.0/16");
+        assert_eq!(proxies[1].to_string(), "203.0.113.0/24");
     }
 }
