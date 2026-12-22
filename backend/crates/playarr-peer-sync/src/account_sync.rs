@@ -206,7 +206,12 @@ pub fn resolve_user(
     if is_future_skewed(incoming_updated_at, now) {
         return UserResolution::RejectForReview;
     }
-    let authenticated_origin = incoming_origin_peer_id == Some(authenticated_peer_id);
+    // Direct-origin rows from a peer whose local DB still has `origin_peer_id = NULL`
+    // (for example pre-group or directly seeded rows) default to the authenticated
+    // sender; any explicit claim of a *different* peer is relayed or spoofed and
+    // must not satisfy `authenticated_origin`.
+    let authenticated_origin =
+        incoming_origin_peer_id.unwrap_or(authenticated_peer_id) == authenticated_peer_id;
     let Some(local_meta) = local else {
         return if authenticated_origin {
             UserResolution::Insert
@@ -285,7 +290,12 @@ pub fn resolve_policy(
     if is_future_skewed(incoming_updated_at, now) {
         return PolicyResolution::RejectForReview;
     }
-    let authenticated_origin = incoming_origin_peer_id == Some(authenticated_peer_id);
+    // Direct-origin rows from a peer whose local DB still has `origin_peer_id = NULL`
+    // (for example pre-group or directly seeded rows) default to the authenticated
+    // sender; any explicit claim of a *different* peer is relayed or spoofed and
+    // must not satisfy `authenticated_origin`.
+    let authenticated_origin =
+        incoming_origin_peer_id.unwrap_or(authenticated_peer_id) == authenticated_peer_id;
     let Some(local_meta) = local else {
         return if authenticated_origin {
             PolicyResolution::Insert
@@ -1111,6 +1121,16 @@ mod tests {
     }
 
     #[test]
+    fn resolve_user_inserts_when_no_local_row_exists_and_origin_is_unset_direct_from_sender() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
+        assert_eq!(
+            resolve_user(None, now, None, peer, now),
+            UserResolution::Insert
+        );
+    }
+
+    #[test]
     fn resolve_user_rejects_relayed_insert_for_admin_review() {
         let now = Utc::now();
         let peer_a = Uuid::new_v4();
@@ -1149,6 +1169,11 @@ mod tests {
         // Peer B claims peer A's origin_peer_id: must NOT apply password_hash/disabled.
         assert_eq!(
             resolve_user(Some(local), now, Some(peer_a), peer_b, now),
+            UserResolution::ApplyNonPrivilegedOnly
+        );
+        // Peer B omits origin_peer_id (`None`): still must NOT bypass peer A's origin binding.
+        assert_eq!(
+            resolve_user(Some(local), now, None, peer_b, now),
             UserResolution::ApplyNonPrivilegedOnly
         );
     }
@@ -1197,6 +1222,16 @@ mod tests {
         let peer = Uuid::new_v4();
         assert_eq!(
             resolve_policy(None, now, Some(peer), peer, now),
+            PolicyResolution::Insert
+        );
+    }
+
+    #[test]
+    fn resolve_policy_inserts_when_no_local_row_exists_and_origin_is_unset_direct_from_sender() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
+        assert_eq!(
+            resolve_policy(None, now, None, peer, now),
             PolicyResolution::Insert
         );
     }
@@ -1281,6 +1316,11 @@ mod tests {
         // Peer B spoofs peer A's origin_peer_id: still rejected for privileged fields!
         assert_eq!(
             resolve_policy(Some(local), now, Some(peer_a), peer_b, now),
+            PolicyResolution::ApplyNonPrivilegedOnly
+        );
+        // Peer B omits origin_peer_id (`None`): still rejected for privileged fields!
+        assert_eq!(
+            resolve_policy(Some(local), now, None, peer_b, now),
             PolicyResolution::ApplyNonPrivilegedOnly
         );
     }
