@@ -712,9 +712,7 @@ pub async fn calendar_handler(
                     CalendarOptions {
                         group_series_day,
                         viewer: Some(viewer),
-                        gate: gate
-                            .as_deref()
-                            .map(|g| g as &dyn playarr_catalog::WorkGate),
+                        gate: gate.as_deref().map(|g| g as &dyn playarr_catalog::WorkGate),
                     },
                 )
                 .await;
@@ -823,7 +821,10 @@ pub async fn availability_lag_handler(
         .await;
     let detail = state
         .catalog
-        .get_by_id_with(id, crate::household::access(allowed.as_deref(), gate.as_deref()))
+        .get_by_id_with(
+            id,
+            crate::household::access(allowed.as_deref(), gate.as_deref()),
+        )
         .await?;
     let refs: Vec<(String, String)> = detail
         .work
@@ -1107,9 +1108,7 @@ pub async fn calendar_feed_ics_handler(
         CalendarOptions {
             group_series_day: false,
             viewer: None,
-            gate: gate
-                .as_deref()
-                .map(|g| g as &dyn playarr_catalog::WorkGate),
+            gate: gate.as_deref().map(|g| g as &dyn playarr_catalog::WorkGate),
         },
     )
     .await;

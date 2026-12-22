@@ -948,8 +948,10 @@ mod tests {
                     )
                     .header("content-type", "application/json")
                     .body(Body::from(
-                        serde_json::to_vec(&serde_json::json!({ "password": "new-strong-password-42" }))
-                            .unwrap(),
+                        serde_json::to_vec(
+                            &serde_json::json!({ "password": "new-strong-password-42" }),
+                        )
+                        .unwrap(),
                     ))
                     .unwrap(),
             )

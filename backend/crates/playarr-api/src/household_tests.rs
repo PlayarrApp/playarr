@@ -1464,7 +1464,10 @@ async fn direct_play_single_stream_charges_budget_and_terminates_when_exhausted(
     // Advance another 16 minutes (total 31m > 30m budget): the next chunk must
     // fail and terminate the stream rather than letting the full film play.
     state.clock.advance(Duration::minutes(16));
-    let third = body_stream.next().await.expect("third chunk or termination");
+    let third = body_stream
+        .next()
+        .await
+        .expect("third chunk or termination");
     assert!(
         third.is_err(),
         "expected stream to terminate once daily watch budget is exhausted"
@@ -1539,8 +1542,7 @@ async fn calendar_and_ics_feed_filter_blocked_works_under_household_gate() {
     };
     state.source_instances.upsert(source.clone());
 
-    let family_work_id =
-        seed_movie_with_tags(&state, "Sample Family Series", &["rating:PG"]).await;
+    let family_work_id = seed_movie_with_tags(&state, "Sample Family Series", &["rating:PG"]).await;
     let mut family_work = state.work_repo.get(family_work_id).await.unwrap();
     family_work.external_refs.push(ExternalRef {
         provider: ExternalProvider::Tvdb,
@@ -1582,7 +1584,11 @@ async fn calendar_and_ics_feed_filter_blocked_works_under_household_gate() {
     let (status, child_cal) = get(&router, &child_token, &calendar_url).await;
     assert_eq!(status, StatusCode::OK);
     let child_entries = child_cal["entries"].as_array().unwrap();
-    assert_eq!(child_entries.len(), 1, "child calendar leaked blocked entry: {child_cal}");
+    assert_eq!(
+        child_entries.len(),
+        1,
+        "child calendar leaked blocked entry: {child_cal}"
+    );
     assert_eq!(child_entries[0]["work_id"], family_work_id.to_string());
 
     // 2. JSON calendar as unrestricted user sees both entries.
@@ -1591,17 +1597,9 @@ async fn calendar_and_ics_feed_filter_blocked_works_under_household_gate() {
     assert_eq!(adult_cal["entries"].as_array().unwrap().len(), 2);
 
     // 3. ICS subscription feed for child omits the blocked adult entry.
-    let (status, feed_resp) = post(
-        &router,
-        &child_token,
-        "/api/v1/calendar/feed",
-        json!({}),
-    )
-    .await;
+    let (status, feed_resp) = post(&router, &child_token, "/api/v1/calendar/feed", json!({})).await;
     assert_eq!(status, StatusCode::CREATED, "{feed_resp}");
-    let feed_token = feed_resp["token"]
-        .as_str()
-        .expect("feed token in response");
+    let feed_token = feed_resp["token"].as_str().expect("feed token in response");
     let feed_path = format!("/api/v1/calendar/feed/{feed_token}.ics");
     let ics_resp = router
         .clone()

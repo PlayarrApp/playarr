@@ -1232,7 +1232,9 @@ fn trusted_network_auth_mode(admin_user_id: uuid::Uuid) -> anyhow::Result<playar
     trusted_network_auth_mode_from_raw(admin_user_id, configured_cidr.as_deref())
 }
 
-fn trusted_proxy_cidrs_from_raw(configured: Option<&str>) -> anyhow::Result<Vec<playarr_auth::IpNet>> {
+fn trusted_proxy_cidrs_from_raw(
+    configured: Option<&str>,
+) -> anyhow::Result<Vec<playarr_auth::IpNet>> {
     match configured {
         None => Ok(Vec::new()),
         Some(raw) if raw.trim().is_empty() => Ok(Vec::new()),
@@ -4033,8 +4035,7 @@ mod bootstrap_tests {
         assert!(trusted_proxy_cidrs_from_raw(None).unwrap().is_empty());
         assert!(trusted_proxy_cidrs_from_raw(Some("  ")).unwrap().is_empty());
         assert!(trusted_proxy_cidrs_from_raw(Some("bad-cidr")).is_err());
-        let proxies =
-            trusted_proxy_cidrs_from_raw(Some("127.0.0.1/32, 172.17.0.0/16")).unwrap();
+        let proxies = trusted_proxy_cidrs_from_raw(Some("127.0.0.1/32, 172.17.0.0/16")).unwrap();
         assert_eq!(proxies.len(), 2);
         assert_eq!(proxies[0].to_string(), "127.0.0.1/32");
         assert_eq!(proxies[1].to_string(), "172.17.0.0/16");

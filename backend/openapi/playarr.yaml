@@ -2847,6 +2847,8 @@ paths:
           description: untrusted_network | invalid_credentials | invalid_pin | account_disabled
         '403':
           description: authenticated, but this account has no Playarr streaming access
+        '429':
+          description: Too many failed login attempts (with Retry-After)
   /api/v1/auth/refresh:
     post:
       tags:

@@ -824,7 +824,9 @@ apiVersion = "1"
             .unwrap();
         assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
         assert!(
-            resp.headers().get(axum::http::header::RETRY_AFTER).is_some(),
+            resp.headers()
+                .get(axum::http::header::RETRY_AFTER)
+                .is_some(),
             "429 login throttle response must include Retry-After header"
         );
     }

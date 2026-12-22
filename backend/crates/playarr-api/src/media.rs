@@ -1270,7 +1270,14 @@ fn meter_and_track_stream(
     let data_stream = body.into_data_stream();
 
     let stream = futures::stream::unfold(
-        (data_stream, session_registry, session_id, meter, initial_tick, false),
+        (
+            data_stream,
+            session_registry,
+            session_id,
+            meter,
+            initial_tick,
+            false,
+        ),
         |(mut data_stream, session_registry, session_id, meter, mut last_tick, terminated)| async move {
             if terminated {
                 return None;
@@ -1492,69 +1499,69 @@ pub async fn stream_media_handler(
     let candidate_session = query
         .playback_session_id
         .and_then(|session_id| state.session_registry.get(session_id));
-    let (tracking_session_id, stream_meter) = if let Some(streaming) = streaming {
-        crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file).await?;
-        state
-            .household
-            .record_served(&streaming.policy, streaming.user_id)
-            .await;
+    let (tracking_session_id, stream_meter) =
+        if let Some(streaming) = streaming {
+            crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file).await?;
+            state
+                .household
+                .record_served(&streaming.policy, streaming.user_id)
+                .await;
 
-        let meter = crate::household::HouseholdState::needs_time_metering(&streaming.policy).then(
-            || StreamHouseholdMeter {
-                household: state.household.clone(),
-                policy: streaming.policy.clone(),
-                user_id: streaming.user_id,
-            },
-        );
-        let sid = candidate_session
-            .filter(|session| {
-                session.user_id == streaming.user_id && session.media_file_id == media_file_id
-            })
-            .map(|session| session.id);
-        (sid, meter)
-    } else {
-        let session_id = query.playback_session_id.ok_or_else(|| {
-            ApiError::new(
-                axum::http::StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "missing playback authorisation",
-            )
-        })?;
-        let session = candidate_session.ok_or_else(|| {
-            ApiError::new(
-                axum::http::StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "invalid or expired playback session",
-            )
-        })?;
-        if session.media_file_id != media_file_id {
-            return Err(ApiError::new(
-                axum::http::StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "playback session does not authorise this media file",
-            ));
-        }
-        // The capability URL carries no bearer: re-resolve the session
-        // owner's current policy (schedule, budget, rating, library).
-        let policy = crate::auth_extractor::ensure_session_media_access(
-            &state,
-            session.user_id,
-            &media_file,
-        )
-        .await?;
-        state
-            .household
-            .record_served(&policy, session.user_id)
-            .await;
-        let meter = crate::household::HouseholdState::needs_time_metering(&policy).then(|| {
-            StreamHouseholdMeter {
-                household: state.household.clone(),
-                policy,
-                user_id: session.user_id,
+            let meter = crate::household::HouseholdState::needs_time_metering(&streaming.policy)
+                .then(|| StreamHouseholdMeter {
+                    household: state.household.clone(),
+                    policy: streaming.policy.clone(),
+                    user_id: streaming.user_id,
+                });
+            let sid = candidate_session
+                .filter(|session| {
+                    session.user_id == streaming.user_id && session.media_file_id == media_file_id
+                })
+                .map(|session| session.id);
+            (sid, meter)
+        } else {
+            let session_id = query.playback_session_id.ok_or_else(|| {
+                ApiError::new(
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    "unauthorized",
+                    "missing playback authorisation",
+                )
+            })?;
+            let session = candidate_session.ok_or_else(|| {
+                ApiError::new(
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    "unauthorized",
+                    "invalid or expired playback session",
+                )
+            })?;
+            if session.media_file_id != media_file_id {
+                return Err(ApiError::new(
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    "unauthorized",
+                    "playback session does not authorise this media file",
+                ));
             }
-        });
-        (Some(session_id), meter)
-    };
+            // The capability URL carries no bearer: re-resolve the session
+            // owner's current policy (schedule, budget, rating, library).
+            let policy = crate::auth_extractor::ensure_session_media_access(
+                &state,
+                session.user_id,
+                &media_file,
+            )
+            .await?;
+            state
+                .household
+                .record_served(&policy, session.user_id)
+                .await;
+            let meter = crate::household::HouseholdState::needs_time_metering(&policy).then(|| {
+                StreamHouseholdMeter {
+                    household: state.household.clone(),
+                    policy,
+                    user_id: session.user_id,
+                }
+            });
+            (Some(session_id), meter)
+        };
 
     let resolved_path = playarr_model::resolve_media_path(&media_file.path);
     let response = serve_file(&resolved_path, request).await?;
