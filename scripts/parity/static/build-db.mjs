@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readSecrets } from "../dpad-account.mjs";
 import { loadParityConfig } from "../parity-config.mjs";
-import { ARTISTS, CALENDAR, CLIP, CLOCK, FROZEN_AT, MOVIES, ON_DECK, PROFILES, SERIES, WATCHED, WATCHLIST, uid } from "./catalogue.mjs";
+import { ARTISTS, CLIP, CLOCK, FROZEN_AT, MOVIES, ON_DECK, PROFILES, SERIES, WATCHED, WATCHLIST, calendarForClock, calendarMonthsForClock, uid } from "./catalogue.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -167,8 +167,14 @@ WATCHLIST.forEach((w, i) => {
 });
 
 // Calendar: the cached monthly chunks the background refresher would otherwise fill from the *arr instances.
+// Unpinned hosted runs (PARITY_UNPINNED_CLOCK=1 or --unpinned-clock) seed calendar dates relative to today so calendar
+// views remain populated; deterministic runs pin CLOCK.
+const unpinnedClock = process.argv.includes("--unpinned-clock") || process.env.PARITY_UNPINNED_CLOCK === "1";
+const calendarClock = arg("clock") ?? (unpinnedClock ? new Date().toISOString() : CLOCK);
+const calendarEntries = calendarForClock(calendarClock);
+const calendarMonths = calendarMonthsForClock(calendarClock);
 const chunks = new Map();
-CALENDAR.forEach((c, n) => {
+calendarEntries.forEach((c, n) => {
   const isMovie = c.movie !== undefined, t = isMovie ? MOVIES[c.movie] : SERIES[c.series], instance = isMovie ? radarr : sonarr;
   const last = isMovie ? null : t.seasons.at(-1), epNo = isMovie ? null : last.episodes.length + 1;
   const key = isMovie ? `movie:tmdb${t.tmdbId}:digital:${c.date}` : `episode:tvdb${t.tvdbId}:s${last.number}e${epNo}:air:${c.date}`;
@@ -180,7 +186,7 @@ CALENDAR.forEach((c, n) => {
   chunks.set(bucket, [...(chunks.get(bucket) ?? []), { entry, dedup_key: key, work_ref: isMovie ? ["tmdb", String(t.tmdbId)] : ["tvdb", String(t.tvdbId)] }]);
 });
 for (const instance of [radarr, sonarr, lidarr]) {
-  for (const month of ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"])
+  for (const month of calendarMonths)
     run("insert into calendar_source_chunks (instance_id, month, fetched_at, entries_json) values (?,?,?,?)", instance, month, FROZEN_AT, j(chunks.get(`${instance}|${month}`) ?? []));
   run("insert into calendar_source_health (instance_id, last_success_at, last_attempt_at, consecutive_failures) values (?,?,?,0)", instance, FROZEN_AT, FROZEN_AT);
 }

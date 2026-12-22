@@ -104,7 +104,7 @@ namespace Playarr.Xbox.Views
             ErrorText.Visibility = hasError ? Visibility.Visible : Visibility.Collapsed;
 
             var work = _viewModel.Work;
-            // A short number stays with the next word, so "2 Fast 2 Furious" wraps as the web draws it: "2 Fast" / "2 Furious".
+            // A short number stays with the next word, so "2 Cold 2 Stormy" wraps as the web draws it: "2 Cold" / "2 Stormy".
             TitleText.Text = System.Text.RegularExpressions.Regex.Replace(_viewModel.Title, @"(?<=^|\s)(\d{1,2}) (?=\S)", "$1\u00a0");
             _header.Title.Text = work?.Kind switch
             {

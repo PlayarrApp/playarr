@@ -3311,7 +3311,7 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
                 val w = lineWidth(i, j)
                 if (w > nineCh && j > i + 1) break
                 val rest = solve(j, k - 1) ?: continue
-                // Chrome avoids a one-word last line when the cost is close ("2 Fast 2 Furious" breaks after "Fast").
+                // Chrome avoids a one-word last line when the cost is close ("2 Cold 2 Stormy" breaks after "Cold").
                 val orphan = if (j == tokens.size && !lineText(i, j).contains(' ')) 5000f else 0f
                 val cost = w * w + rest.first + orphan
                 if (pick == null || cost < pick.first) pick = cost to j

@@ -112,11 +112,36 @@ export const WATCHLIST = [
   { kind: "series", index: 11 }, { kind: "movie", index: 15 }, { kind: "series", index: 14 },
 ];
 
-// Calendar entries, in days relative to the clock (2026-10-07): a mix around it, kept in cached monthly chunks.
-export const CALENDAR = [
+// Calendar entries, in days relative to a reference clock (default 2026-10-07): a mix around it, kept in cached monthly chunks.
+export const CALENDAR_OFFSETS = [
   { series: 2, offset: -9 }, { series: 3, offset: -2 }, { series: 4, offset: 0 }, { series: 6, offset: 1 },
   { series: 7, offset: 3 }, { series: 9, offset: 6 }, { series: 10, offset: 9 }, { series: 12, offset: 14 },
   { movie: 16, offset: -5 }, { movie: 17, offset: 2 }, { movie: 18, offset: 5 }, { movie: 19, offset: 11 }, { movie: 20, offset: 20 },
-].map((e) => ({ ...e, date: iso(e.offset * DAY).slice(0, 10), releaseAt: `${iso(e.offset * DAY).slice(0, 10)}T01:00:00Z` }));
+];
+
+export function calendarForClock(clockIso = CLOCK) {
+  const baseMs = Date.parse(clockIso);
+  if (!Number.isFinite(baseMs)) throw new Error(`invalid calendar clock: ${clockIso}`);
+  return CALENDAR_OFFSETS.map((e) => {
+    const date = new Date(baseMs + e.offset * DAY).toISOString().slice(0, 10);
+    return { ...e, date, releaseAt: `${date}T01:00:00Z` };
+  });
+}
+
+export function calendarMonthsForClock(clockIso = CLOCK) {
+  const baseMs = Date.parse(clockIso);
+  if (!Number.isFinite(baseMs)) throw new Error(`invalid calendar clock: ${clockIso}`);
+  const d = new Date(baseMs);
+  const year = d.getUTCFullYear();
+  const month = d.getUTCMonth();
+  const months = [];
+  for (let delta = -3; delta <= 2; delta += 1) {
+    const m = new Date(Date.UTC(year, month + delta, 1));
+    months.push(`${m.getUTCFullYear()}-${String(m.getUTCMonth() + 1).padStart(2, "0")}`);
+  }
+  return months;
+}
+
+export const CALENDAR = calendarForClock(CLOCK);
 
 export const FROZEN_AT = iso(-HOUR); // created_at/updated_at of every seeded row

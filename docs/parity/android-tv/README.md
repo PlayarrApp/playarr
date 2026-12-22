@@ -222,7 +222,7 @@ platform font), and tuned the invite, lock, remote and player rhythm to the refe
 
 ### Residue pass (committed capture script, shared diff with `--chrome-only`)
 
-Measured with `scripts/parity/android-tv/capture.sh` on a fresh session per theme and the shared `diff.mjs --chrome-only`. Dark / light:
+Measured historically with the retired `scripts/parity/android-tv/capture.sh` (replaced by `node scripts/parity/suite-run.mjs --driver scripts/parity/drivers/android-tv.mjs`) on a fresh session per theme and the shared `diff.mjs --chrome-only`. Dark / light:
 home 1.15 / 1.30, movies 0.61 / 0.67, series 0.56 / 0.60, film-detail 0.79 / 0.99, series-detail 0.82 / 0.93, search 0.95 / 1.13, calendar
 0.74 / 0.81, downloads 0.52 / 0.86, watchlist 0.47 / 0.47, requests 0.40 / 0.40, settings 0.91 / 1.00, profile-switcher 0.91 / 0.92,
 player controls 0.76 / 0.76, quality menu 1.26 / 1.26, household 0.40 / 0.39. Settings sections: language 0.74, latency 0.78, invite 0.94,

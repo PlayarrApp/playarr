@@ -75,7 +75,7 @@ chmod +x "$BIN/ssh" "$BIN/cap" "$BIN/nudge" "$BIN/hasher" "$BIN/green" "$BIN/ide
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 expect_error() {
-  rg -q "$2" "$1" || fail "expected error '$2' was absent from $1"
+  grep -Eq -- "$2" "$1" || fail "expected error '$2' was absent from $1"
 }
 run_case() {
   local name=$1 out=$TEST_ROOT/out/$1

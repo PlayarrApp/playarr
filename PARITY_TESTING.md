@@ -96,9 +96,9 @@ Legend: ✅ the vendor supports it. ❌ the vendor does not offer it (none found
 | Diff native against web | `node scripts/parity/diff.mjs --ref docs/parity/web --cand <dir> --layout tv --theme dark` | local |
 | Fixture server | `scripts/fixtures/up.sh --fresh` (`down.sh` to stop) | local |
 | Android build and tests | `./gradlew build` in `clients/android` | CI, local |
-| Android TV parity | `scripts/parity/android-tv/capture.sh <out> <light\|dark>` | workstation emulator or real TV |
+| Android TV parity | `node scripts/parity/suite-run.mjs --driver scripts/parity/drivers/android-tv.mjs --out <out>` | workstation emulator or real TV |
 | Android phone parity | `scripts/parity/android-mobile/capture.sh` | local emulator |
-| Fire TV | `npm test -- --ci` in `clients/fire-tv`; `scripts/parity/fire-tv/capture.sh` | CI; real device |
+| Fire TV | `npm test -- --ci` in `clients/fire-tv`; `node scripts/parity/suite-run.mjs --driver scripts/parity/drivers/firetv.mjs --out <out>` | CI; real device |
 | tvOS live simulator | the MacBook launchd agent `app.playarr.sim-live`, reached over ssh (no repository workflow) | MacBook |
 | Simulator VNC | `scripts/sim-vnc/sim_vnc.py`; tests `python3 scripts/sim-vnc/test_sim_vnc.py` | MacBook, runner |
 | Roku | `make deploy` in `clients/roku`; `scripts/parity/roku/capture.mjs` | real device |
@@ -132,7 +132,7 @@ calendar and the avatar drifted between runs. The static parity server serves on
   `scripts/parity/capture-web-scrolled.mjs` (fixture account), `scripts/parity/android-mobile/capture.{sh,py}` (fixture
   account) and `scripts/parity/android-mobile/tablet/cap.sh`. They need the same two values by hand.
 - **Native apps:** each app is pointed at the static server on the device itself, with its own server field or pairing flow: Android
-  (TV and phone) and Fire TV: server field on the sign-in screen (`android-tv/capture.sh` types it); iOS, tvOS: server field
+  (TV and phone) and Fire TV: server field on the sign-in screen (driven via `drivers/android-tv.mjs` and `drivers/firetv.mjs`); iOS, tvOS: server field
   (`TVAppEnvironment.swift`, the simulator driver passes it); Tizen, webOS, VIDAA: the hosted web client's server field or the link
   page of the static server (`<url>/tv/link`); Roku, Xbox, HarmonyOS, Sailfish, Linux mobile: their own sign-in or pairing screen.
   The device must reach the host's LAN address (an Android emulator reaches it through its NAT).

@@ -1076,7 +1076,7 @@ export function createDriver({ out, args = [] } = {}) {
       }
     }
     // A browse grid reports its route before the first page and artwork are in; a key pressed then is dropped, so a following
-    // D-pad check starts one card short (movies-grid-right opened 5th wave instead of 6 underground).
+    // D-pad check starts one card short (movies-grid-right opened the first card instead of the third).
     if (screen === "browse") await waitForBrowseGrid();
     const actual = routeForState(screen, page, browse, drawerSource, parityState.calendarView, parityState.detailKind);
     const expectedRoute = entry.id === "calendar-agenda" ? "/calendar" : (entry.match ?? entry.route);

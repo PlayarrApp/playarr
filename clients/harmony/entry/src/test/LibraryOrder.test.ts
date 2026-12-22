@@ -10,23 +10,23 @@ function work(id: string, title: string, sortTitle = "", addedAt = "2026-01-01T0
 }
 
 test("numbers sort by value, as the live web movies grid", () => {
-  const titles = ["12 Strong", "10 Cloverfield Lane", "2 Fast 2 Furious", "9 Bullets", "6 Underground", "5th Wave"];
+  const titles = ["12 Bridges", "10 Meadow Lane", "2 Cold 2 Stormy", "9 Arrows", "6 Underpass", "5th Tide"];
   assert.deepEqual(titles.slice().sort(compareTitles), [
-    "2 Fast 2 Furious", "5th Wave", "6 Underground", "9 Bullets", "10 Cloverfield Lane", "12 Strong",
+    "2 Cold 2 Stormy", "5th Tide", "6 Underpass", "9 Arrows", "10 Meadow Lane", "12 Bridges",
   ]);
 });
 
 test("case and accents do not matter", () => {
-  assert.equal(compareTitles("amélie", "Amelie"), 0);
-  assert.ok(compareTitles("family guy", "FBI") < 0);
+  assert.equal(compareTitles("café", "Cafe"), 0);
+  assert.ok(compareTitles("sample day", "SBD") < 0);
 });
 
 test("a prefix sorts first", () => {
-  assert.ok(compareTitles("Alien", "Aliens") < 0);
+  assert.ok(compareTitles("Harbour", "Harbours") < 0);
 });
 
 test("orders by sort title, then falls back to title", () => {
-  const items = [work("a", "The 5th Wave", "5th Wave"), work("b", "2012"), work("c", "6 Underground")];
+  const items = [work("a", "The 5th Tide", "5th Tide"), work("b", "2040"), work("c", "6 Underpass")];
   assert.deepEqual(orderWorks(items, "title", "asc").map((w) => w.id), ["a", "c", "b"]);
   assert.deepEqual(orderWorks(items, "title", "desc").map((w) => w.id), ["b", "c", "a"]);
 });

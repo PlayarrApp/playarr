@@ -291,7 +291,7 @@ impl Lib {
                     Ok(mut p) => {
                         let n = p.items.len();
                         if me.query.borrow().sort != "date_added" {
-                            // Like the web: numbers sort by value ("9 Bullets" before "10 Cloverfield Lane"), articles ignored.
+                            // Like the web: numbers sort by value ("9 Arrows" before "10 Meadow Lane"), articles ignored.
                             p.items.sort_by_key(|w| natural_key(&w.title));
                             if me.query.borrow().descending {
                                 p.items.reverse();
@@ -779,29 +779,29 @@ mod tests {
     #[test]
     fn natural_order_matches_the_web() {
         let mut v = vec![
-            "10 Cloverfield Lane",
-            "The 5th Wave",
-            "2 Fast 2 Furious",
-            "9 Bullets",
-            "6 Underground",
-            "12 Strong",
-            "9-1-1",
-            "666 Park Avenue",
-            "10,000 BC",
+            "10 Meadow Lane",
+            "The 5th Tide",
+            "2 Cold 2 Stormy",
+            "9 Arrows",
+            "6 Underpass",
+            "12 Bridges",
+            "8-1-8",
+            "666 Harbor Road",
+            "10,000 Days",
         ];
         v.sort_by_key(|t| natural_key(t));
         assert_eq!(
             v,
             [
-                "2 Fast 2 Furious",
-                "The 5th Wave",
-                "6 Underground",
-                "9 Bullets",
-                "10 Cloverfield Lane",
-                "12 Strong",
-                "666 Park Avenue",
-                "9-1-1",
-                "10,000 BC"
+                "2 Cold 2 Stormy",
+                "The 5th Tide",
+                "6 Underpass",
+                "9 Arrows",
+                "10 Meadow Lane",
+                "12 Bridges",
+                "666 Harbor Road",
+                "8-1-8",
+                "10,000 Days"
             ]
         );
     }

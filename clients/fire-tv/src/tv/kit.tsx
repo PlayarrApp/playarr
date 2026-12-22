@@ -113,8 +113,8 @@ export function useColours(): ReturnType<typeof useTheme> {
  * Text that wraps the way Chrome's CSS `text-wrap: balance` does (the web balances its big titles). Vega has no balancing and
  * no text-measuring API, so each word is measured in a hidden Text, then the break set is chosen as Chrome does (rule fitted on
  * 400 random titles, 97% match; Android TV's WebHeroTitle): keep the greedy line count, take the break set with that many
- * lines and the least sum of squared line widths, and add a penalty when the last line is a single word ("2 Fast 2 Furious"
- * breaks as "2 Fast / 2 Furious"). Breaks fall after spaces and hyphens.
+ * lines and the least sum of squared line widths, and add a penalty when the last line is a single word ("2 Cold 2 Stormy"
+ * breaks as "2 Cold / 2 Stormy"). Breaks fall after spaces and hyphens.
  */
 export function titleTokens(source: string): string[] {
   return source.match(/[^\s-]*(?:-+\s*|\s+)|[^\s-]+$/g) ?? [];
