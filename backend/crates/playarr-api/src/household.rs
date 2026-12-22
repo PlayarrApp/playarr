@@ -222,6 +222,56 @@ impl HouseholdState {
         blocked_error(state.decision)
     }
 
+    /// True when the policy has a daily watch budget or access schedule that
+    /// must be enforced while a long-lived media response is streaming.
+    pub fn needs_time_metering(policy: &Policy) -> bool {
+        !policy.is_admin
+            && (policy.access_schedule.is_some() || policy.household.daily_budget_minutes.is_some())
+    }
+
+    /// Counts an explicit elapsed duration from an active media response stream
+    /// against the profile's daily budget. Unlike [`Self::record_served`], this
+    /// is not capped at `MAX_CHARGE_GAP_SECONDS`, because a single direct-play
+    /// response can span an entire film.
+    pub async fn record_stream_seconds(&self, policy: &Policy, user_id: Uuid, seconds: i64) {
+        if policy.is_admin || policy.household.daily_budget_minutes.is_none() || seconds <= 0 {
+            return;
+        }
+        let now = self.clock.now();
+        let day = local_day(&policy.household, now).to_string();
+        let flush = {
+            let mut entry = self.pending.entry(user_id).or_insert_with(|| Pending {
+                day: day.clone(),
+                last_served: now,
+                unflushed: 0,
+            });
+            entry.last_served = now;
+            let (flush_day, flush_seconds) = if entry.day != day {
+                let old = (entry.day.clone(), entry.unflushed);
+                entry.day = day.clone();
+                entry.unflushed = 0;
+                old
+            } else {
+                (day.clone(), 0)
+            };
+            entry.unflushed += seconds;
+            let mut batches = Vec::new();
+            if flush_seconds > 0 {
+                batches.push((flush_day, flush_seconds));
+            }
+            if entry.unflushed >= FLUSH_SECONDS {
+                batches.push((day.clone(), entry.unflushed));
+                entry.unflushed = 0;
+            }
+            batches
+        };
+        for (day, secs) in flush {
+            if let Err(error) = self.usage.add_seconds(user_id, &day, secs).await {
+                tracing::warn!(%user_id, %error, "failed to persist household usage");
+            }
+        }
+    }
+
     /// Counts served media against the profile's daily budget. Called by
     /// the media-delivery routes; a no-op for profiles without a budget.
     pub async fn record_served(&self, policy: &Policy, user_id: Uuid) {

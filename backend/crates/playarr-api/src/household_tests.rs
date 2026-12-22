@@ -1349,3 +1349,98 @@ async fn admin_household_settings_validate_and_round_trip() {
         StatusCode::UNAUTHORIZED
     );
 }
+
+#[tokio::test]
+async fn direct_play_single_stream_charges_budget_and_terminates_when_exhausted() {
+    use futures::StreamExt;
+
+    let (router, state) = test_state().await;
+    state.clock.set(saturday_noon());
+
+    let instance = Uuid::new_v4();
+    let work_id = seed_movie_with_tags(&state, "Sample Direct Play Film", &[]).await;
+
+    // Large enough for ServeFile to stream across multiple 64 KiB chunks.
+    let path = std::env::temp_dir().join(format!(
+        "playarr-household-direct-play-{}.mp4",
+        Uuid::new_v4()
+    ));
+    let payload = vec![0xABu8; 256 * 1024];
+    std::fs::write(&path, &payload).unwrap();
+    let file = MediaFile {
+        id: Uuid::new_v4(),
+        work_id,
+        leaf_ref: LeafRef::Work,
+        path: path.clone(),
+        container: "mp4".to_string(),
+        codec: "h264".to_string(),
+        bitrate: Some(4_000_000),
+        duration_ms: Some(3_600_000),
+        size_bytes: payload.len() as u64,
+        source_instance_id: instance,
+        source_file_id: Some(Uuid::new_v4().to_string()),
+    };
+    state.media_file_repo.create(&file).await.unwrap();
+    state.media_files.insert(file.clone());
+
+    let child = Uuid::new_v4();
+    seed_policy_user(&state, child, |p| {
+        p.library_allow = vec![instance];
+        p.household.daily_budget_minutes = Some(30);
+    })
+    .await;
+    let token = mint_access_token(&state, child);
+
+    // Send ONE direct-play stream request and read chunks as time passes.
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/media/{}/stream", file.id))
+                .header("Authorization", bearer_header(&token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut body_stream = response.into_body().into_data_stream();
+
+    // Chunk 1 at t=0 succeeds.
+    let first = body_stream.next().await.expect("first chunk").unwrap();
+    assert!(!first.is_empty());
+
+    // Advance 15 minutes during the same direct-play response; chunk 2 succeeds
+    // and charges 15 minutes against the 30-minute daily budget.
+    state.clock.advance(Duration::minutes(15));
+    let second = body_stream.next().await.expect("second chunk").unwrap();
+    assert!(!second.is_empty());
+
+    let (status_code, status_json) = get(&router, &token, "/api/v1/household/status").await;
+    assert_eq!(status_code, StatusCode::OK);
+    let remaining = status_json["remaining_seconds"].as_i64().unwrap();
+    assert!(
+        remaining <= 900,
+        "expected <= 900 remaining seconds after 15m of direct play, got {remaining}"
+    );
+
+    // Advance another 16 minutes (total 31m > 30m budget): the next chunk must
+    // fail and terminate the stream rather than letting the full film play.
+    state.clock.advance(Duration::minutes(16));
+    let third = body_stream.next().await.expect("third chunk or termination");
+    assert!(
+        third.is_err(),
+        "expected stream to terminate once daily watch budget is exhausted"
+    );
+    // Stream must now be closed (no further chunks).
+    assert!(body_stream.next().await.is_none());
+
+    let (status_code, status_json) = get(&router, &token, "/api/v1/household/status").await;
+    assert_eq!(status_code, StatusCode::OK);
+    assert_eq!(status_json["remaining_seconds"].as_i64().unwrap(), 0);
+    assert_eq!(status_json["state"], "budget_exhausted");
+
+    let _ = std::fs::remove_file(&path);
+}
