@@ -182,7 +182,7 @@ pub async fn unlock_handler(
     // refresh so a client can call this unconditionally.
     if let Some(pin_hash) = pin_hash {
         let verifier = playarr_auth::Argon2PasswordVerifier;
-        if !playarr_auth::PasswordVerifier::verify(&verifier, &body.pin, &pin_hash) {
+        if !playarr_auth::PasswordVerifier::verify_async(&verifier, &body.pin, &pin_hash).await {
             state.household.record_pin_failure(user_id, user_id).await;
             return Err(ApiError::new(
                 axum::http::StatusCode::UNAUTHORIZED,

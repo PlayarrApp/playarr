@@ -1940,6 +1940,7 @@ async fn boot_api(
         portability: Arc::new(playarr_api::portability::ExportRegistry::new()),
         calendar_feed_token_repo,
         availability_event_repo,
+        login_attempt_repo: Arc::new(playarr_db::SqlxLoginAttemptRepo::new(pool.clone())),
         folder_repo: Arc::new(playarr_db::SqlxFolderRepo::new(pool.clone())),
     };
     // Converted-quality download tickets are produced by a background worker (one job at a time).

@@ -425,6 +425,7 @@ fn pin_locked(until: DateTime<Utc>, now: DateTime<Utc>) -> ApiError {
         "pin_locked",
         "too many incorrect PIN attempts; try again later",
     )
+    .with_retry_after(retry as u64)
     .with_details(serde_json::json!({ "retry_after_seconds": retry, "locked_until": until }))
 }
 
@@ -859,10 +860,14 @@ pub async fn decide_approval_handler(
         .household
         .ensure_pin_not_locked(guardian.user_id, guardian.user_id)
         .await?;
-    let verified = body
-        .pin
-        .as_deref()
-        .is_some_and(|pin| playarr_auth::Argon2PasswordVerifier.verify(pin, &pin_hash));
+    let verified = match body.pin.as_deref() {
+        Some(pin) => {
+            playarr_auth::Argon2PasswordVerifier
+                .verify_async(pin, &pin_hash)
+                .await
+        }
+        None => false,
+    };
     if !verified {
         state
             .household

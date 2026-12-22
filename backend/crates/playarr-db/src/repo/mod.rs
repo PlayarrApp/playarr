@@ -21,6 +21,7 @@ mod home_rail;
 mod household;
 mod library_view;
 mod live_event;
+mod login_attempt;
 mod media_file;
 mod media_language;
 mod media_request;
@@ -84,6 +85,7 @@ pub use live_event::{
     LiveEventPublisher, LiveEventRepo, NewLiveEvent, SqlxLiveEventRepo,
     MAX_ROWS as LIVE_EVENT_MAX_ROWS, RETENTION_MS as LIVE_EVENT_RETENTION_MS,
 };
+pub use login_attempt::{LoginAttemptRepo, LoginAttemptState, SqlxLoginAttemptRepo};
 pub use media_file::{MediaFileRepo, PruneOutcome, SqlxMediaFileRepo};
 pub use media_language::{
     language_write_tick, FileLanguages, LanguageUpdate, MediaLanguageRepo, SqlxMediaLanguageRepo,

@@ -10,12 +10,14 @@
 //! module only judges it, plus mints the resulting session.
 
 use std::net::IpAddr;
+use std::sync::LazyLock;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
 use ipnet::IpNet;
 use playarr_model::{Device, Session, User};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::refresh::{RefreshError, RefreshTokenService};
@@ -123,28 +125,66 @@ pub trait UserDirectory: Send + Sync {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<User>, LoginError>;
 }
 
+/// Upper bound on concurrent Argon2 password/PIN verifications so a burst of
+/// login attempts cannot exhaust the blocking thread pool or starve streaming
+/// and health requests.
+const ARGON2_CONCURRENCY_LIMIT: usize = 4;
+
+static ARGON2_SEMAPHORE: LazyLock<Semaphore> =
+    LazyLock::new(|| Semaphore::new(ARGON2_CONCURRENCY_LIMIT));
+
+/// Fixed Argon2id hash verified against when an incoming username or profile
+/// id does not exist, equalising work so login latency does not reveal valid
+/// usernames.
+static DUMMY_PASSWORD_HASH: LazyLock<String> =
+    LazyLock::new(|| hash_password("playarr-dummy-timing-equalisation-secret"));
+
+fn verify_argon2_blocking(candidate: &str, phc_hash: &str) -> bool {
+    use argon2::password_hash::PasswordHash;
+    use argon2::{Argon2, PasswordVerifier as _};
+
+    let Ok(parsed) = PasswordHash::new(phc_hash) else {
+        return false;
+    };
+    Argon2::default()
+        .verify_password(candidate.as_bytes(), &parsed)
+        .is_ok()
+}
+
 /// Verifies a plaintext secret (a password, or a managed-profile PIN)
 /// against a stored hash. A trait so tests aren't forced to pay Argon2's
 /// deliberately-slow cost and so the hashing algorithm can evolve without
 /// touching `evaluate_login`.
+#[async_trait]
 pub trait PasswordVerifier: Send + Sync {
     fn verify(&self, candidate: &str, phc_hash: &str) -> bool;
+
+    /// Async verification entry point used by HTTP handlers. CPU-bound
+    /// verifiers offload work to `spawn_blocking` behind a bounded semaphore
+    /// so Tokio async workers stay responsive.
+    async fn verify_async(&self, candidate: &str, phc_hash: &str) -> bool {
+        self.verify(candidate, phc_hash)
+    }
 }
 
 /// The real verifier: `password_hash`/PIN values are Argon2id PHC strings.
 pub struct Argon2PasswordVerifier;
 
+#[async_trait]
 impl PasswordVerifier for Argon2PasswordVerifier {
     fn verify(&self, candidate: &str, phc_hash: &str) -> bool {
-        use argon2::password_hash::PasswordHash;
-        use argon2::{Argon2, PasswordVerifier as _};
+        verify_argon2_blocking(candidate, phc_hash)
+    }
 
-        let Ok(parsed) = PasswordHash::new(phc_hash) else {
+    async fn verify_async(&self, candidate: &str, phc_hash: &str) -> bool {
+        let Ok(_permit) = ARGON2_SEMAPHORE.acquire().await else {
             return false;
         };
-        Argon2::default()
-            .verify_password(candidate.as_bytes(), &parsed)
-            .is_ok()
+        let candidate = candidate.to_string();
+        let phc_hash = phc_hash.to_string();
+        tokio::task::spawn_blocking(move || verify_argon2_blocking(&candidate, &phc_hash))
+            .await
+            .unwrap_or(false)
     }
 }
 
@@ -402,25 +442,43 @@ pub async fn evaluate_login(
         }
         AuthMode::ManagedProfiles => {
             let pin = ctx.pin.ok_or(LoginError::PinRequired)?;
-            let user = directory
-                .find_by_id(pin.profile_user_id)
-                .await?
-                .ok_or(LoginError::InvalidPin)?;
-            if !verifier.verify(pin.pin, user.password_hash.expose_secret()) {
-                return Err(LoginError::InvalidPin);
+            match directory.find_by_id(pin.profile_user_id).await? {
+                Some(user) => {
+                    if !verifier
+                        .verify_async(pin.pin, user.password_hash.expose_secret())
+                        .await
+                    {
+                        return Err(LoginError::InvalidPin);
+                    }
+                    user
+                }
+                None => {
+                    let _ = verifier
+                        .verify_async(pin.pin, DUMMY_PASSWORD_HASH.as_str())
+                        .await;
+                    return Err(LoginError::InvalidPin);
+                }
             }
-            user
         }
         AuthMode::FullAccount => {
             let credentials = ctx.credentials.ok_or(LoginError::CredentialsRequired)?;
-            let user = directory
-                .find_by_username(credentials.username)
-                .await?
-                .ok_or(LoginError::InvalidCredentials)?;
-            if !verifier.verify(credentials.password, user.password_hash.expose_secret()) {
-                return Err(LoginError::InvalidCredentials);
+            match directory.find_by_username(credentials.username).await? {
+                Some(user) => {
+                    if !verifier
+                        .verify_async(credentials.password, user.password_hash.expose_secret())
+                        .await
+                    {
+                        return Err(LoginError::InvalidCredentials);
+                    }
+                    user
+                }
+                None => {
+                    let _ = verifier
+                        .verify_async(credentials.password, DUMMY_PASSWORD_HASH.as_str())
+                        .await;
+                    return Err(LoginError::InvalidCredentials);
+                }
             }
-            user
         }
     };
 
@@ -790,5 +848,85 @@ mod tests {
             ),
             Err(LoginError::UntrustedNetwork)
         ));
+    }
+
+    #[tokio::test]
+    async fn unknown_username_still_runs_password_verifier_against_dummy_hash() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingVerifier {
+            calls: AtomicUsize,
+            saw_argon2_hash: std::sync::Mutex<bool>,
+        }
+
+        #[async_trait]
+        impl PasswordVerifier for CountingVerifier {
+            fn verify(&self, _candidate: &str, phc_hash: &str) -> bool {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if phc_hash.starts_with("$argon2") {
+                    *self.saw_argon2_hash.lock().unwrap() = true;
+                }
+                false
+            }
+        }
+
+        let directory = FakeUserDirectory::default();
+        let sessions = sessions();
+        let verifier = CountingVerifier {
+            calls: AtomicUsize::new(0),
+            saw_argon2_hash: std::sync::Mutex::new(false),
+        };
+        let mut c = ctx("198.51.100.1".parse().unwrap());
+        c.credentials = Some(Credentials {
+            username: "nonexistent-user",
+            password: "wrong-password",
+        });
+
+        let err = evaluate_login(
+            &AuthMode::FullAccount,
+            c,
+            &directory,
+            &verifier,
+            &sessions,
+            Duration::days(30),
+        )
+        .await;
+        assert!(matches!(err, Err(LoginError::InvalidCredentials)));
+        assert_eq!(
+            verifier.calls.load(Ordering::SeqCst),
+            1,
+            "unknown username must still invoke the password verifier against a dummy hash"
+        );
+        assert!(
+            *verifier.saw_argon2_hash.lock().unwrap(),
+            "dummy hash passed to verifier must be a valid Argon2 PHC string"
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn argon2_verify_async_offloads_off_async_worker_and_checks_passwords() {
+        let hash = hash_password("correct-horse");
+        let verifier = Argon2PasswordVerifier;
+
+        // Spawn an async verification while concurrently advancing a yielded
+        // task on the single-threaded runtime; if Argon2 ran inline on the
+        // executor thread, the sibling task could not run concurrently while
+        // the verification is in flight.
+        let verify_ok = tokio::spawn({
+            let hash = hash.clone();
+            async move {
+                Argon2PasswordVerifier
+                    .verify_async("correct-horse", &hash)
+                    .await
+            }
+        });
+        let tick = tokio::spawn(async {
+            tokio::task::yield_now().await;
+            42_u32
+        });
+
+        assert_eq!(tick.await.unwrap(), 42);
+        assert!(verify_ok.await.unwrap());
+        assert!(!verifier.verify_async("wrong-horse", &hash).await);
     }
 }

@@ -1661,7 +1661,7 @@ pub async fn verify_profile_pin_handler(
     };
 
     let verifier = playarr_auth::Argon2PasswordVerifier;
-    if !verifier.verify(&body.pin, &pin_hash) {
+    if !verifier.verify_async(&body.pin, &pin_hash).await {
         state
             .household
             .record_pin_failure(streaming.user_id, id)

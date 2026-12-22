@@ -30,6 +30,7 @@ pub struct ErrorBody {
 pub struct ApiError {
     pub status: StatusCode,
     pub body: ErrorBody,
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl ApiError {
@@ -41,11 +42,17 @@ impl ApiError {
                 message: message.into(),
                 details: None,
             },
+            retry_after_seconds: None,
         }
     }
 
     pub fn with_details(mut self, details: serde_json::Value) -> Self {
         self.body.details = Some(details);
+        self
+    }
+
+    pub fn with_retry_after(mut self, seconds: u64) -> Self {
+        self.retry_after_seconds = Some(seconds.max(1));
         self
     }
 
@@ -110,11 +117,19 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        // A full node frees a slot within seconds as clients stop or the idle
-        // reaper runs, so tell clients when to come back.
-        let retry_after = (self.body.error == "no_transcode_capacity")
-            .then_some([(axum::http::header::RETRY_AFTER, "5")]);
-        (self.status, retry_after, Json(self.body)).into_response()
+        // Explicit `Retry-After` (used by login backoff and PIN lockouts), or
+        // `"5"` for a full transcode node whose slots free within seconds.
+        let retry_after = self
+            .retry_after_seconds
+            .map(|seconds| seconds.to_string())
+            .or_else(|| (self.body.error == "no_transcode_capacity").then(|| "5".to_string()));
+        let mut response = (self.status, Json(self.body)).into_response();
+        if let Some(value) = retry_after.and_then(|s| axum::http::HeaderValue::from_str(&s).ok()) {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, value);
+        }
+        response
     }
 }
 
@@ -218,15 +233,16 @@ impl From<playarr_auth::LoginError> for ApiError {
                 Self::bad_request(err.to_string())
             }
             // A real, failed authentication attempt -- deliberately mapped
-            // to the same `401`/`unauthorized` code regardless of which
-            // specific reason it was, so a response never tells an
-            // attacker which part of a guess was wrong (matches
-            // `evaluate_login`'s own "without leaking which part was
-            // wrong" behavior for unknown-username vs. wrong-password).
-            LoginError::UntrustedNetwork
-            | LoginError::InvalidCredentials
-            | LoginError::InvalidPin
-            | LoginError::AccountDisabled => {
+            // to the same `401`/`unauthorized` code and generic message for
+            // invalid credentials and disabled accounts so login responses
+            // never confirm whether a username exists or whether a password
+            // matched a disabled account.
+            LoginError::InvalidCredentials | LoginError::AccountDisabled => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "invalid username or password",
+            ),
+            LoginError::UntrustedNetwork | LoginError::InvalidPin => {
                 Self::new(StatusCode::UNAUTHORIZED, "unauthorized", err.to_string())
             }
             LoginError::Directory(message) => Self::internal(message),

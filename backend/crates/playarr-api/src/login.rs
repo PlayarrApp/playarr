@@ -33,9 +33,9 @@
 use std::net::SocketAddr;
 
 use axum::extract::{ConnectInfo, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
-use chrono::Utc;
+use chrono::{DateTime, Duration, Utc};
 use playarr_auth::{
     evaluate_login, normalize_ip, resolve_trusted_client_ip, Argon2PasswordVerifier, AuthMode,
     Credentials, LoginContext, LoginError, PinAttempt,
@@ -83,6 +83,117 @@ pub struct LoginResponse {
     /// that lookup is skipped rather than always attached.
     #[serde(default)]
     pub peer_addresses: Option<PeerAddressBundle>,
+}
+
+const LOGIN_SCOPE_ACCOUNT: &str = "account";
+const LOGIN_SCOPE_IP: &str = "ip";
+const LOGIN_ACCOUNT_THRESHOLD: u32 = 5;
+const LOGIN_IP_THRESHOLD: u32 = 10;
+const LOGIN_BASE_BACKOFF_SECONDS: i64 = 15;
+/// Bounded backoff ceiling (15 minutes) so a brute-force attempt can never
+/// permanently lock out an account or IP address.
+const LOGIN_MAX_BACKOFF_SECONDS: i64 = 15 * 60;
+const LOGIN_STALE_WINDOW_SECONDS: i64 = 60 * 60;
+
+fn login_backoff_seconds(failures: u32, threshold: u32) -> Option<i64> {
+    (failures >= threshold).then(|| {
+        let doublings = (failures - threshold).min(10);
+        (LOGIN_BASE_BACKOFF_SECONDS << doublings).min(LOGIN_MAX_BACKOFF_SECONDS)
+    })
+}
+
+fn login_rate_limited(until: DateTime<Utc>, now: DateTime<Utc>) -> ApiError {
+    let retry = (until - now).num_seconds().max(1);
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too_many_requests",
+        "too many failed login attempts; try again later",
+    )
+    .with_retry_after(retry as u64)
+    .with_details(serde_json::json!({
+        "retry_after_seconds": retry,
+        "locked_until": until,
+    }))
+}
+
+fn login_throttle_keys(
+    auth_mode: &AuthMode,
+    source_ip: std::net::IpAddr,
+    body: &LoginRequest,
+) -> (Option<String>, Option<String>) {
+    match auth_mode {
+        AuthMode::FullAccount => {
+            let account = body
+                .username
+                .as_deref()
+                .map(|u| u.trim().to_ascii_lowercase())
+                .filter(|u| !u.is_empty());
+            (account, Some(source_ip.to_string()))
+        }
+        AuthMode::ManagedProfiles => (
+            body.profile_user_id.map(|id| id.to_string()),
+            Some(source_ip.to_string()),
+        ),
+        AuthMode::TrustedNetwork { .. } => (None, None),
+    }
+}
+
+async fn ensure_login_not_throttled(
+    state: &AppState,
+    account_key: Option<&str>,
+    ip_key: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<(), ApiError> {
+    let mut locked_until: Option<DateTime<Utc>> = None;
+    for (scope, key) in [(LOGIN_SCOPE_ACCOUNT, account_key), (LOGIN_SCOPE_IP, ip_key)] {
+        let Some(key) = key else {
+            continue;
+        };
+        if let Some(attempt) = state
+            .login_attempt_repo
+            .find(scope, key)
+            .await
+            .map_err(|err| ApiError::internal(format!("login attempt lookup failed: {err}")))?
+        {
+            if let Some(until) = attempt.locked_until.filter(|u| *u > now) {
+                locked_until = Some(match locked_until {
+                    Some(existing) if existing > until => existing,
+                    _ => until,
+                });
+            }
+        }
+    }
+    if let Some(until) = locked_until {
+        return Err(login_rate_limited(until, now));
+    }
+    Ok(())
+}
+
+async fn record_login_failure(
+    state: &AppState,
+    account_key: Option<&str>,
+    ip_key: Option<&str>,
+    now: DateTime<Utc>,
+) {
+    let stale_after = Duration::seconds(LOGIN_STALE_WINDOW_SECONDS);
+    for (scope, key, threshold) in [
+        (LOGIN_SCOPE_ACCOUNT, account_key, LOGIN_ACCOUNT_THRESHOLD),
+        (LOGIN_SCOPE_IP, ip_key, LOGIN_IP_THRESHOLD),
+    ] {
+        let Some(key) = key else {
+            continue;
+        };
+        let lock = move |failures: u32| {
+            login_backoff_seconds(failures, threshold).map(|secs| now + Duration::seconds(secs))
+        };
+        if let Err(error) = state
+            .login_attempt_repo
+            .record_failure(scope, key, now, stale_after, &lock)
+            .await
+        {
+            tracing::warn!(%error, scope, "failed to record login attempt failure");
+        }
+    }
 }
 
 fn collect_header_values<'a>(
@@ -155,6 +266,10 @@ pub async fn login_handler(
         _ => normalize_ip(remote_addr.ip()),
     };
 
+    let now = state.household.now();
+    let (account_key, ip_key) = login_throttle_keys(&state.auth_mode, source_ip, &body);
+    ensure_login_not_throttled(&state, account_key.as_deref(), ip_key.as_deref(), now).await?;
+
     let device = Device {
         id: body.device_id,
         user_id: Uuid::nil(),
@@ -182,11 +297,11 @@ pub async fn login_handler(
         credentials,
         pin,
         device,
-        now: Utc::now(),
+        now,
     };
 
     let verifier = Argon2PasswordVerifier;
-    let outcome = evaluate_login(
+    let outcome = match evaluate_login(
         &state.auth_mode,
         ctx,
         state.user_directory.as_ref(),
@@ -194,7 +309,32 @@ pub async fn login_handler(
         &state.sessions,
         state.refresh_ttl,
     )
-    .await?;
+    .await
+    {
+        Ok(outcome) => {
+            if let Some(key) = account_key.as_deref() {
+                if let Err(error) = state
+                    .login_attempt_repo
+                    .reset(LOGIN_SCOPE_ACCOUNT, key)
+                    .await
+                {
+                    tracing::warn!(%error, "failed to reset account login attempts");
+                }
+            }
+            outcome
+        }
+        Err(err) => {
+            if matches!(
+                err,
+                LoginError::InvalidCredentials
+                    | LoginError::InvalidPin
+                    | LoginError::AccountDisabled
+            ) {
+                record_login_failure(&state, account_key.as_deref(), ip_key.as_deref(), now).await;
+            }
+            return Err(err.into());
+        }
+    };
 
     // See the module doc comment's "Streaming-access gate" section. Runs
     // after `evaluate_login` (which already minted a real session/refresh
@@ -587,5 +727,194 @@ apiVersion = "1"
         );
         let resp = custom_router.oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    async fn seed_password_user(
+        state: &crate::test_support::TestState,
+        username: &str,
+        password: &str,
+        disabled: bool,
+    ) -> Uuid {
+        let user_id = Uuid::new_v4();
+        seed_streaming_user(state, user_id).await;
+        let mut user = state.user_repo.find_by_id(user_id).await.unwrap().unwrap();
+        user.username = username.to_string();
+        user.display_name = username.to_string();
+        user.password_hash =
+            playarr_model::Sensitive::new(playarr_auth::login::hash_password(password));
+        user.disabled = disabled;
+        state.user_repo.upsert(&user).await.unwrap();
+        user_id
+    }
+
+    #[tokio::test]
+    async fn full_account_login_hides_disabled_account_behind_generic_error() {
+        let (_router, state) = test_state().await;
+        seed_password_user(&state, "alice", "correct-secret", false).await;
+        seed_password_user(&state, "suspended", "correct-secret", true).await;
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::FullAccount);
+        let (router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let mut bodies = Vec::new();
+        for (username, password) in [
+            ("unknown-user", "wrong-secret"),
+            ("alice", "wrong-secret"),
+            ("suspended", "correct-secret"),
+        ] {
+            let body = serde_json::json!({
+                "username": username,
+                "password": password,
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            });
+            let resp = router
+                .clone()
+                .oneshot(request_from(
+                    SocketAddr::from(([198, 51, 100, 10], 50000)),
+                    body,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            bodies.push(json);
+        }
+
+        assert_eq!(bodies[0], bodies[1]);
+        assert_eq!(
+            bodies[0], bodies[2],
+            "disabled account login must return the exact same generic error as invalid credentials"
+        );
+    }
+
+    #[tokio::test]
+    async fn full_account_login_throttles_per_account_and_per_ip_with_recoverable_backoff() {
+        let (_router, state) = test_state().await;
+        seed_password_user(&state, "alice", "correct-secret", false).await;
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::FullAccount);
+        let (router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let login_body = |username: &str, password: &str| {
+            serde_json::json!({
+                "username": username,
+                "password": password,
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            })
+        };
+
+        // 5 failed attempts on "alice" trigger per-account backoff.
+        for _ in 0..5 {
+            let resp = router
+                .clone()
+                .oneshot(request_from(
+                    SocketAddr::from(([198, 51, 100, 10], 50000)),
+                    login_body("alice", "wrong-secret"),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        // 6th attempt for "alice" (even from a new IP and with the right password) is throttled.
+        let throttled = router
+            .clone()
+            .oneshot(request_from(
+                SocketAddr::from(([198, 51, 100, 11], 50001)),
+                login_body("ALICE", "correct-secret"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+        let retry_after: u64 = throttled
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .expect("429 response must include Retry-After header")
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(retry_after >= 1);
+
+        // Advancing past the backoff window recovers cleanly (no permanent lockout).
+        state
+            .clock
+            .advance(chrono::Duration::seconds(retry_after as i64 + 1));
+        let recovered = router
+            .clone()
+            .oneshot(request_from(
+                SocketAddr::from(([198, 51, 100, 11], 50002)),
+                login_body("alice", "correct-secret"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(recovered.status(), StatusCode::OK);
+
+        // Per-IP backoff triggers across distinct usernames from the same client IP.
+        for i in 0..10 {
+            let resp = router
+                .clone()
+                .oneshot(request_from(
+                    SocketAddr::from(([198, 51, 100, 20], 50100 + i as u16)),
+                    login_body(&format!("spray-user-{i}"), "wrong-secret"),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        }
+
+        let ip_throttled = router
+            .clone()
+            .oneshot(request_from(
+                SocketAddr::from(([198, 51, 100, 20], 50200)),
+                login_body("alice", "correct-secret"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(ip_throttled.status(), StatusCode::TOO_MANY_REQUESTS);
+        let ip_retry: u64 = ip_throttled
+            .headers()
+            .get(axum::http::header::RETRY_AFTER)
+            .expect("per-IP 429 response must include Retry-After header")
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(ip_retry >= 1);
+
+        // Another IP is unaffected by the first IP's backoff.
+        let other_ip = router
+            .clone()
+            .oneshot(request_from(
+                SocketAddr::from(([198, 51, 100, 21], 50201)),
+                login_body("alice", "correct-secret"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(other_ip.status(), StatusCode::OK);
+
+        // Advancing past the IP backoff window lets the throttled IP recover too.
+        state
+            .clock
+            .advance(chrono::Duration::seconds(ip_retry as i64 + 1));
+        let ip_recovered = router
+            .oneshot(request_from(
+                SocketAddr::from(([198, 51, 100, 20], 50202)),
+                login_body("alice", "correct-secret"),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(ip_recovered.status(), StatusCode::OK);
     }
 }

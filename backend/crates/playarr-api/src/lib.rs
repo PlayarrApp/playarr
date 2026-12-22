@@ -935,6 +935,9 @@ pub struct AppState {
     pub calendar_feed_token_repo: Arc<dyn playarr_db::CalendarFeedTokenRepo>,
     /// Grab and import events behind the availability-lag statistic.
     pub availability_event_repo: Arc<dyn playarr_db::AvailabilityEventRepo>,
+    /// Persistent per-account and per-IP login failure counters backing
+    /// `POST /api/v1/auth/login` backoff.
+    pub login_attempt_repo: Arc<dyn playarr_db::LoginAttemptRepo>,
     /// Root folders and the unsorted-folder scan cache (`folders.rs`,
     /// `folder_scan.rs`).
     pub folder_repo: Arc<dyn playarr_db::FolderRepo>,
