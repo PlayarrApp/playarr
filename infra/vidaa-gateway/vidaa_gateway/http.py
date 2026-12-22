@@ -223,8 +223,17 @@ def make_gateway_server(
         protocol_version = "HTTP/1.1"
 
         def setup(self) -> None:
-            super().setup()
             self.connection.settimeout(10)
+            tls_context = getattr(self.server, "_tls_context", None)
+            if tls_context is not None:
+                self.connection = tls_context.wrap_socket(
+                    self.connection,
+                    server_side=True,
+                    do_handshake_on_connect=False,
+                )
+                self.connection.settimeout(10)
+                self.connection.do_handshake()
+            super().setup()
 
         def do_GET(self) -> None:
             self._serve()
@@ -309,7 +318,9 @@ def configure_tls(server: HTTPServer, settings: Settings) -> None:
             connection.context = api_context
 
     portal_context.set_servername_callback(select_certificate)
-    server.socket = portal_context.wrap_socket(server.socket, server_side=True)
+    # Perform the TLS handshake inside each worker thread with a timeout
+    # instead of wrapping the listening socket, so an idle client cannot block accept().
+    server._tls_context = portal_context  # type: ignore[attr-defined]
 
 
 def tls_certificate_role(server_name: str | None) -> str:
