@@ -1942,7 +1942,7 @@ mod sync_endpoint_tests {
     fn signed_get(path: &str, peer_id: Uuid, key: &SigningKey) -> Request<Body> {
         let body_hash = hex::encode(Sha256::digest(b""));
         let timestamp = Utc::now().timestamp().to_string();
-        let nonce = "test-nonce";
+        let nonce = Uuid::new_v4().to_string();
         let signed = format!("GET|{path}|{body_hash}|{timestamp}|{nonce}");
         let signature = key.sign(signed.as_bytes());
 
@@ -1969,7 +1969,7 @@ mod sync_endpoint_tests {
         let body = serde_json::to_vec(payload).unwrap();
         let body_hash = hex::encode(Sha256::digest(&body));
         let timestamp = Utc::now().timestamp().to_string();
-        let nonce = "test-push-nonce";
+        let nonce = Uuid::new_v4().to_string();
         let signed = format!("POST|{path}|{body_hash}|{timestamp}|{nonce}");
         let signature = key.sign(signed.as_bytes());
 
