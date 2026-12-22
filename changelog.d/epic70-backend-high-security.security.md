@@ -1,0 +1,6 @@
+- Revoke refresh token families and reject active access tokens and SSE streams when an account is disabled or its password changes (`mo-ayfelv`, `70.10914`).
+- Bind peer account sync `origin_peer_id` enforcement to the authenticated signed sender so a peer cannot promote accounts to admin across the group (`mo-4mulke`, `70.10915`).
+- Charge child daily watch budgets and enforce household schedule windows continuously during direct-play byte streaming (`mo-xytv8a`, `70.10916`).
+- Enforce household content gates across calendar, iCal feed, artwork, and availability-lag routes (`mo-hahrzt`, `70.10917`).
+- Fail closed on invalid or empty `PLAYARR_TRUSTED_NETWORK_CIDR` and `PLAYARR_TRUSTED_PROXY_CIDRS` configuration, and reject forwarded headers from untrusted peers during trusted-network login (`mo-b6z6p5`, `70.10918`).
+- Add persistent bounded per-account and per-IP login backoff, dummy Argon2 verification for unknown accounts, `spawn_blocking` semaphore offloading for password and PIN verification, and unified generic login errors (`mo-f2fway`, `70.10923`).
