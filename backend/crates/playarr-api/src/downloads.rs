@@ -249,20 +249,25 @@ pub async fn list_download_tickets_handler(
     // dropped for a restricted caller too (fail closed).
     if streaming.allowed_libraries().is_none()
         && !crate::household::has_content_rules(&streaming.policy)
+        && streaming.policy.blocked_folders.is_empty()
     {
         return Ok(Json(all_tickets.into_iter().map(Into::into).collect()));
     }
-    let mut visible = Vec::with_capacity(all_tickets.len());
-    for ticket in all_tickets {
-        if let Some(media_file) = state.media_files.get(ticket.media_file_id).await {
-            if crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file)
-                .await
-                .is_ok()
-            {
-                visible.push(ticket.into());
-            }
-        }
-    }
+    let file_ids: Vec<Uuid> = all_tickets
+        .iter()
+        .map(|ticket| ticket.media_file_id)
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .collect();
+    let media_files = state.media_files.get_many(&file_ids).await;
+    let accessible =
+        crate::auth_extractor::filter_accessible_media_files(&state, &streaming, &media_files)
+            .await?;
+    let visible = all_tickets
+        .into_iter()
+        .filter(|ticket| accessible.contains(&ticket.media_file_id))
+        .map(Into::into)
+        .collect();
     Ok(Json(visible))
 }
 

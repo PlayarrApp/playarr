@@ -56,6 +56,21 @@ pub trait MediaFileRepo: Send + Sync {
         }
     }
 
+    /// [`Self::get_playable`] for many file ids at once; missing or dropped ids
+    /// are absent. The default asks one by one; the SQL repo answers in a few
+    /// chunked `IN (...)` queries.
+    async fn list_playable_by_ids(&self, ids: &[Uuid]) -> Result<Vec<MediaFile>, DbError> {
+        let mut out = Vec::new();
+        for id in ids {
+            match self.get_playable(*id).await {
+                Ok(file) => out.push(file),
+                Err(DbError::NotFound) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(out)
+    }
+
     /// All `MediaFile`s belonging to `work_id`, across all of its leaves
     /// (the work itself for a movie, or every episode/track/book file for a
     /// series/artist/author).
@@ -349,6 +364,30 @@ impl MediaFileRepo for SqlxMediaFileRepo {
                 "SELECT id, work_id, leaf_ref, path, container, codec, bitrate, duration_ms, size_bytes, \
                  source_instance_id, source_file_id FROM media_files \
                  WHERE work_id IN ({placeholders}) AND missing_since IS NULL ORDER BY id"
+            );
+            let mut query = sqlx::query(&sql);
+            for id in chunk {
+                query = query.bind(id.to_string());
+            }
+            for row in query.fetch_all(&self.pool).await? {
+                out.push(Self::from_row(&row)?);
+            }
+        }
+        out.sort_by_key(|f| f.id);
+        Ok(out)
+    }
+
+    async fn list_playable_by_ids(&self, ids: &[Uuid]) -> Result<Vec<MediaFile>, DbError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut out = Vec::new();
+        for chunk in ids.chunks(500) {
+            let placeholders = (0..chunk.len()).map(|_| "?").collect::<Vec<_>>().join(",");
+            let sql = format!(
+                "SELECT id, work_id, leaf_ref, path, container, codec, bitrate, duration_ms, size_bytes, \
+                 source_instance_id, source_file_id FROM media_files \
+                 WHERE id IN ({placeholders}) AND missing_since IS NULL ORDER BY id"
             );
             let mut query = sqlx::query(&sql);
             for id in chunk {
