@@ -1,17 +1,13 @@
 //! Version-enforcement middleware: reads the `X-Playarr-Client-Platform`
 //! and `X-Playarr-Client-Version` headers a client sends on every
-//! request, and (once fully implemented) rejects requests from a client
-//! build older than that platform's configured floor with `426 Upgrade
-//! Required`, loaded from `backend/config/client-compatibility.toml`.
+//! request, and rejects requests from a client build older than that
+//! platform's configured floor with `426 Upgrade Required`, loaded from
+//! `backend/config/client-compatibility.toml`.
 //!
-//! The `tower::Layer`/`tower::Service` pair here is real and wired into
-//! the router in `crate::build_router` — every request genuinely passes
-//! through it. The floor *comparison* in [`evaluate`] is deliberately a
-//! stub that always passes: Android's version-code comparison and the
-//! other platforms' semver comparison are different, non-trivial parsing
-//! problems, and shipping the middleware's plumbing correctly (so nothing
-//! downstream needs to change shape when the comparison lands) matters
-//! more right now than the comparison logic itself.
+//! Missing headers, unknown or unconfigured platforms, and unparseable dev
+//! version strings pass so browsers, health probes, and local builds are
+//! never unexpectedly blocked. System version and health endpoints bypass
+//! the gate so outdated clients can always inspect `/api/system/version`.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -102,25 +98,143 @@ impl ClientCompatibilityTable {
     pub fn from_toml_str(raw: &str) -> Result<Self, ClientCompatibilityError> {
         Ok(toml::from_str(raw)?)
     }
+
+    pub fn entry_for_platform(&self, platform: &str) -> Option<&ClientEntry> {
+        match platform {
+            "android-mobile" => self.android_mobile.as_ref(),
+            "android-tv" => self.android_tv.as_ref(),
+            "ios" => self.ios.as_ref(),
+            "web" => self.web.as_ref(),
+            "tv-webos" => self.tv_webos.as_ref(),
+            "tv-tizen" => self.tv_tizen.as_ref(),
+            "tv-vidaa" => self.tv_vidaa.as_ref(),
+            "cast" => self.cast.as_ref(),
+            "tv-fire" => self.tv_fire.as_ref(),
+            "xbox" => self.xbox.as_ref(),
+            "harmony-mobile" => self.harmony_mobile.as_ref(),
+            "harmony-tv" => self.harmony_tv.as_ref(),
+            "roku" => self.roku.as_ref(),
+            "linux-phone" => self.linux_phone.as_ref(),
+            "sailfish" => self.sailfish.as_ref(),
+            "tizen-native" => self.tizen_native.as_ref(),
+            _ => None,
+        }
+    }
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum VersionGateDecision {
     Pass,
-    #[allow(dead_code)]
-    Reject {
-        minimum_version: String,
-    },
+    Reject { minimum_version: String },
 }
 
-/// The actual floor check. Always `Pass` for now — see the module doc
-/// comment. Still consults the headers (rather than ignoring its
-/// arguments outright) so the eventual real implementation is a change to
-/// this function's body only, not to its signature or to how callers
-/// invoke it.
-fn evaluate(_table: &ClientCompatibilityTable, headers: &HeaderMap) -> VersionGateDecision {
-    let _platform = headers.get(CLIENT_PLATFORM_HEADER);
-    let _client_version = headers.get(CLIENT_VERSION_HEADER);
-    VersionGateDecision::Pass
+#[derive(Debug, PartialEq, Eq)]
+struct ParsedSemver {
+    major: u64,
+    minor: u64,
+    patch: u64,
+    is_prerelease: bool,
+}
+
+fn parse_semver(raw: &str) -> Option<ParsedSemver> {
+    let trimmed = raw.trim().strip_prefix('v').unwrap_or(raw.trim());
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_build = trimmed.split('+').next().unwrap_or(trimmed);
+    let (core, is_prerelease) = match without_build.split_once('-') {
+        Some((core, pre)) => (core, !pre.is_empty()),
+        None => (without_build, false),
+    };
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = match parts.next() {
+        Some(p) => p.parse::<u64>().ok()?,
+        None => 0,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(ParsedSemver {
+        major,
+        minor,
+        patch,
+        is_prerelease,
+    })
+}
+
+fn semver_below_floor(client: &ParsedSemver, floor: &ParsedSemver) -> bool {
+    match (client.major, client.minor, client.patch).cmp(&(floor.major, floor.minor, floor.patch)) {
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Greater => false,
+        std::cmp::Ordering::Equal => client.is_prerelease && !floor.is_prerelease,
+    }
+}
+
+fn is_bypass_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/system/version" | "/healthz" | "/readyz" | "/metrics"
+    )
+}
+
+/// Evaluates the configured minimum client version floor for the request's
+/// platform and version headers. Missing headers, unknown/unconfigured
+/// platforms, and unparseable version strings pass.
+fn evaluate(table: &ClientCompatibilityTable, headers: &HeaderMap) -> VersionGateDecision {
+    let Some(platform) = headers
+        .get(CLIENT_PLATFORM_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return VersionGateDecision::Pass;
+    };
+    let Some(client_version) = headers
+        .get(CLIENT_VERSION_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return VersionGateDecision::Pass;
+    };
+    let platform_lc = platform.to_ascii_lowercase();
+    let Some(entry) = table.entry_for_platform(&platform_lc) else {
+        return VersionGateDecision::Pass;
+    };
+
+    match entry {
+        ClientEntry::VersionCode {
+            min_supported_version_code,
+            ..
+        } => {
+            let Ok(code) = client_version.parse::<i64>() else {
+                return VersionGateDecision::Pass;
+            };
+            if code < *min_supported_version_code {
+                VersionGateDecision::Reject {
+                    minimum_version: min_supported_version_code.to_string(),
+                }
+            } else {
+                VersionGateDecision::Pass
+            }
+        }
+        ClientEntry::Semver { min_supported, .. } => {
+            let (Some(client_sv), Some(floor_sv)) =
+                (parse_semver(client_version), parse_semver(min_supported))
+            else {
+                return VersionGateDecision::Pass;
+            };
+            if semver_below_floor(&client_sv, &floor_sv) {
+                VersionGateDecision::Reject {
+                    minimum_version: min_supported.clone(),
+                }
+            } else {
+                VersionGateDecision::Pass
+            }
+        }
+    }
 }
 
 fn upgrade_required_response(minimum_version: &str) -> Response<Body> {
@@ -201,6 +315,9 @@ where
         let mut inner = self.inner.clone();
 
         Box::pin(async move {
+            if is_bypass_path(request.uri().path()) {
+                return inner.call(request).await;
+            }
             match evaluate(&table, request.headers()) {
                 VersionGateDecision::Pass => inner.call(request).await,
                 VersionGateDecision::Reject { minimum_version } => {
@@ -282,5 +399,147 @@ deprecatedBelow = "1.3.0"
         assert!(table.linux_phone.is_some());
         assert!(table.sailfish.is_some());
         assert!(table.tizen_native.is_some());
+    }
+
+    fn headers_with(platform: Option<&str>, version: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Some(p) = platform {
+            headers.insert(CLIENT_PLATFORM_HEADER, HeaderValue::from_str(p).unwrap());
+        }
+        if let Some(v) = version {
+            headers.insert(CLIENT_VERSION_HEADER, HeaderValue::from_str(v).unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn enforces_semver_and_version_code_floors_and_allows_missing_or_unknown() {
+        let table = ClientCompatibilityTable::from_toml_str(SAMPLE_TOML).unwrap();
+
+        // Android versionCode floor: 120
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("android-mobile"), Some("119"))),
+            VersionGateDecision::Reject {
+                minimum_version: "120".to_string()
+            }
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("android-mobile"), Some("120"))),
+            VersionGateDecision::Pass
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("android-mobile"), Some("3000"))),
+            VersionGateDecision::Pass
+        );
+
+        // Web semver floor: 1.2.0
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("web"), Some("1.1.9"))),
+            VersionGateDecision::Reject {
+                minimum_version: "1.2.0".to_string()
+            }
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("web"), Some("1.2.0-beta.1"))),
+            VersionGateDecision::Reject {
+                minimum_version: "1.2.0".to_string()
+            }
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("web"), Some("1.2.0"))),
+            VersionGateDecision::Pass
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("web"), Some("v1.4.0+build1"))),
+            VersionGateDecision::Pass
+        );
+
+        // Missing headers, unknown platform, unconfigured platform, and dev strings pass.
+        assert_eq!(
+            evaluate(&table, &headers_with(None, None)),
+            VersionGateDecision::Pass
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("web"), None)),
+            VersionGateDecision::Pass
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("ios"), Some("0.1.0"))),
+            VersionGateDecision::Pass
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("unknown-client"), Some("0.0.1"))),
+            VersionGateDecision::Pass
+        );
+        assert_eq!(
+            evaluate(&table, &headers_with(Some("web"), Some("dev"))),
+            VersionGateDecision::Pass
+        );
+    }
+
+    #[tokio::test]
+    async fn middleware_returns_426_below_floor_and_bypasses_system_version() {
+        use axum::{routing::get, Router};
+        use tower::ServiceExt;
+
+        let table = ClientCompatibilityTable::from_toml_str(SAMPLE_TOML).unwrap();
+        let app = Router::new()
+            .route("/api/v1/catalog", get(|| async { StatusCode::OK }))
+            .route("/api/system/version", get(|| async { StatusCode::OK }))
+            .layer(VersionGateLayer::new(table));
+
+        // Below floor -> 426 with Upgrade header and JSON payload.
+        let rejected = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/catalog")
+                    .header(CLIENT_PLATFORM_HEADER, "web")
+                    .header(CLIENT_VERSION_HEADER, "0.9.0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::UPGRADE_REQUIRED);
+        assert_eq!(
+            rejected.headers().get(axum::http::header::UPGRADE).unwrap(),
+            "playarr-client/1.2.0"
+        );
+        let bytes = axum::body::to_bytes(rejected.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["error"], "client_upgrade_required");
+        assert_eq!(json["minimum_version"], "1.2.0");
+
+        // /api/system/version always passes even for outdated clients.
+        let bypass = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/system/version")
+                    .header(CLIENT_PLATFORM_HEADER, "web")
+                    .header(CLIENT_VERSION_HEADER, "0.9.0")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bypass.status(), StatusCode::OK);
+
+        // Meeting floor -> 200.
+        let ok = app
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/catalog")
+                    .header(CLIENT_PLATFORM_HEADER, "android-mobile")
+                    .header(CLIENT_VERSION_HEADER, "120")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
     }
 }
