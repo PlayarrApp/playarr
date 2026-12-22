@@ -6,6 +6,7 @@ import {
   createManagedApiClient,
   profileDisplayNameFor,
   readStoredProfileSessions,
+  reconcileServerClients,
   signOutStoredProfiles,
   writeStoredProfileSessions,
   resolveInitialApiBaseUrl,
@@ -13,8 +14,11 @@ import {
   selectRestorableProfileSession,
   upsertProfileSession,
   type ActiveProfileMarker,
+  type SecondaryServerClientRecord,
   type StoredProfileSession,
 } from "./ApiClientProvider";
+import { TokenStore } from "@playarr-tv/device-auth";
+import type { ConnectedServerClient } from "./joinedServers";
 
 /** Matches `knownServers.test.ts`'s own `localStorage` stub convention. */
 function createMemoryLocalStorage(): Storage {
@@ -505,5 +509,169 @@ describe("signed-in hint follows an active session, not saved profiles", () => {
     writeStoredProfileSessions([saved("a"), saved("b")]);
     signOutStoredProfiles((p) => p.profileKey === "b", false, [], "http://server.example");
     expect(doc.cookie).toBe("");
+  });
+});
+
+describe("resolveInitialApiBaseUrl -- refuses foreign KnownServerGroup (mo-jwhqyu)", () => {
+  it("ignores a foreign remembered group when an active profile marker points to home", () => {
+    stubWindowLocation("https://app.example.com/movies");
+    vi.stubGlobal("window", { ...window, localStorage });
+    const home = "https://home.example.com";
+    const foreign = "https://foreign.example.com";
+    localStorage.setItem(
+      "playarr.activeProfile.v1",
+      JSON.stringify({ profileKey: "p1", apiBaseUrl: home, userId: "u1" })
+    );
+    rememberGroup({
+      servers: [{ url: foreign }],
+      lastGoodUrl: foreign,
+    });
+
+    expect(resolveInitialApiBaseUrl()).toBe(home);
+  });
+
+  it("ignores a foreign remembered group when TokenStore holds a session bound to home", () => {
+    stubWindowLocation("https://app.example.com/movies");
+    vi.stubGlobal("window", { ...window, localStorage });
+    const home = "https://home.example.com";
+    const foreign = "https://foreign.example.com";
+    setStoredApiBaseUrl(home);
+    new TokenStore().set({
+      accessToken: "home-at",
+      refreshToken: "home-rt",
+      tokenType: "Bearer",
+      expiresAt: Date.now() + 60_000,
+      serverUrl: home,
+    });
+    rememberGroup({
+      servers: [{ url: foreign }],
+      lastGoodUrl: foreign,
+    });
+
+    expect(resolveInitialApiBaseUrl()).toBe(home);
+  });
+
+  it("still uses a remembered group when it contains the active profile's server", () => {
+    stubWindowLocation("https://app.example.com/movies");
+    vi.stubGlobal("window", { ...window, localStorage });
+    const home = "https://home.example.com";
+    const east = "https://east.example.com";
+    localStorage.setItem(
+      "playarr.activeProfile.v1",
+      JSON.stringify({ profileKey: "p1", apiBaseUrl: home, userId: "u1" })
+    );
+    rememberGroup({
+      servers: [{ url: home }, { url: east }],
+      lastGoodUrl: east,
+    });
+
+    expect(resolveInitialApiBaseUrl()).toBe(east);
+  });
+});
+
+describe("reconcileServerClients -- joined-server token rotation stability (mo-x677dt)", () => {
+  it("preserves secondary ApiClient identity and serverClients array reference across token rotations", () => {
+    const primaryUrl = "https://home.example.com";
+    const joinedUrl = "https://joined.example.com";
+    const primaryClient = createManagedApiClient({
+      baseUrl: primaryUrl,
+      fetchImpl: mockFetch(() => jsonResponse(200, {})),
+    });
+    const cache = new Map<string, SecondaryServerClientRecord>();
+    const persist = vi.fn();
+
+    const initialSessions: StoredProfileSession[] = [
+      savedProfile("profile-1", primaryUrl, "user-1"),
+      {
+        ...savedProfile("profile-1", joinedUrl, "user-joined"),
+        session: {
+          accessToken: "joined-access-1",
+          refreshToken: "joined-refresh-1",
+          tokenType: "Bearer",
+          expiresAt: Date.now() + 60_000,
+          serverUrl: joinedUrl,
+        },
+      },
+    ];
+
+    const first = reconcileServerClients({
+      client: primaryClient,
+      apiBaseUrl: primaryUrl,
+      activeProfileKey: "profile-1",
+      storedProfileSessions: initialSessions,
+      cache,
+      previous: [],
+      persistProfileSession: persist,
+    });
+    expect(first).toHaveLength(2);
+    const joinedBefore = first[1]!;
+
+    // Simulate a token rotation updating `storedProfileSessions` with a new array and new tokens.
+    const rotatedSessions: StoredProfileSession[] = [
+      initialSessions[0]!,
+      {
+        ...initialSessions[1]!,
+        session: {
+          accessToken: "joined-access-2",
+          refreshToken: "joined-refresh-2",
+          tokenType: "Bearer",
+          expiresAt: Date.now() + 900_000,
+          serverUrl: joinedUrl,
+        },
+      },
+    ];
+
+    const second = reconcileServerClients({
+      client: primaryClient,
+      apiBaseUrl: primaryUrl,
+      activeProfileKey: "profile-1",
+      storedProfileSessions: rotatedSessions,
+      cache,
+      previous: first,
+      persistProfileSession: persist,
+    });
+
+    expect(second).toBe(first);
+    expect(second[1]).toBe(joinedBefore);
+    expect(second[1]?.client).toBe(joinedBefore.client);
+  });
+
+  it("evicts a secondary client from the cache when the joined server is disconnected", () => {
+    const primaryUrl = "https://home.example.com";
+    const joinedUrl = "https://joined.example.com";
+    const primaryClient = createManagedApiClient({
+      baseUrl: primaryUrl,
+      fetchImpl: mockFetch(() => jsonResponse(200, {})),
+    });
+    const cache = new Map<string, SecondaryServerClientRecord>();
+    const persist = vi.fn();
+
+    const initialSessions: StoredProfileSession[] = [
+      savedProfile("profile-1", primaryUrl, "user-1"),
+      savedProfile("profile-1", joinedUrl, "user-joined"),
+    ];
+
+    const first: ConnectedServerClient[] = reconcileServerClients({
+      client: primaryClient,
+      apiBaseUrl: primaryUrl,
+      activeProfileKey: "profile-1",
+      storedProfileSessions: initialSessions,
+      cache,
+      previous: [],
+      persistProfileSession: persist,
+    });
+    expect(cache.size).toBe(1);
+
+    const afterDisconnect = reconcileServerClients({
+      client: primaryClient,
+      apiBaseUrl: primaryUrl,
+      activeProfileKey: "profile-1",
+      storedProfileSessions: [initialSessions[0]!],
+      cache,
+      previous: first,
+      persistProfileSession: persist,
+    });
+    expect(afterDisconnect).toHaveLength(1);
+    expect(cache.size).toBe(0);
   });
 });

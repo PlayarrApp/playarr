@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ApiClient, ApiError } from "@playarr-tv/api-client";
 import { authorizeDeviceAcrossServers, parseServersParam } from "@playarr-tv/device-auth";
+import { normaliseApiBaseUrl, readKnownServers, type KnownServerGroup } from "@playarr-tv/domain";
 import {
   useApiBaseUrl,
   useApiClient,
@@ -9,6 +10,7 @@ import {
   usePrimaryApiClient,
 } from "../lib/ApiClientProvider";
 import { PLAYARR_CLIENT_PLATFORM } from "../lib/clientPlatform";
+import { publicIpv4RelayUrl } from "../lib/loginServerUrl";
 import { serverHostedEntryUrl } from "../lib/serverHostedEntry";
 import { isCompleteDeviceCode, normaliseDeviceCode } from "../lib/deviceCode";
 import { authoriseHostedLink, inspectHostedLink } from "../lib/hostedDeviceLink";
@@ -25,6 +27,52 @@ import { Button } from "../components/ui";
 // duplicated cache.
 const browserFetch = createLocalNetworkFetch();
 
+function canonicalServerUrl(url: string): string {
+  return normaliseApiBaseUrl(publicIpv4RelayUrl(url));
+}
+
+function hostLabel(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
+
+/**
+ * Splits a link's `servers=` bundle into addresses trusted for the current
+ * session (the current `apiBaseUrl` or any address in a remembered peer group
+ * that contains `apiBaseUrl`) and untrusted foreign addresses. Never attach a
+ * bearer token to an untrusted address.
+ */
+export function partitionDeviceLinkServers(
+  bundledServers: readonly string[],
+  currentApiBaseUrl: string,
+  knownGroup: KnownServerGroup | undefined
+): { trusted: string[]; untrusted: string[] } {
+  const current = canonicalServerUrl(currentApiBaseUrl);
+  const trustedSet = new Set<string>([current]);
+  if (knownGroup) {
+    const groupUrls = knownGroup.servers.map((entry) => canonicalServerUrl(entry.url));
+    if (knownGroup.lastGoodUrl) {
+      groupUrls.push(canonicalServerUrl(knownGroup.lastGoodUrl));
+    }
+    if (groupUrls.includes(current)) {
+      for (const url of groupUrls) trustedSet.add(url);
+    }
+  }
+  const trusted: string[] = [];
+  const untrusted: string[] = [];
+  for (const url of bundledServers) {
+    if (trustedSet.has(canonicalServerUrl(url))) {
+      trusted.push(url);
+    } else {
+      untrusted.push(url);
+    }
+  }
+  return { trusted, untrusted };
+}
+
 export function DeviceLinkPage() {
   const { t } = useLanguage();
   useDocumentTitle(t("pages.deviceLink.title"));
@@ -40,6 +88,16 @@ export function DeviceLinkPage() {
   const [linked, setLinked] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const bundledServers = parseServersParam(location.search);
+  const serverPartition = bundledServers
+    ? partitionDeviceLinkServers(bundledServers, apiBaseUrl, readKnownServers())
+    : null;
+  const requiresUnknownServerSignIn =
+    serverPartition !== null && serverPartition.trusted.length === 0 && serverPartition.untrusted.length > 0;
+  const unknownHosts = requiresUnknownServerSignIn
+    ? [...new Set(serverPartition.untrusted.map(hostLabel))]
+    : [];
+
   // This (https) page cannot call an http:// server: approve on the server's own /tv/link page instead,
   // which is same-origin with the server and reports the approval back to playarr.app.
   const serverHostedLinkUrl = serverHostedEntryUrl(
@@ -49,11 +107,32 @@ export function DeviceLinkPage() {
     `link?user_code=${encodeURIComponent(normaliseDeviceCode(userCode))}`
   );
 
+  function handleSignInOnUnknownServer() {
+    if (!serverPartition || serverPartition.untrusted.length === 0) return;
+    const code = normaliseDeviceCode(userCode);
+    const params = new URLSearchParams(location.search);
+    if (code) params.set("user_code", code);
+    navigate("/login", {
+      replace: true,
+      state: {
+        initialServerUrl: serverPartition.untrusted[0],
+        loginFrom: `/link?${params.toString()}`,
+      },
+    });
+  }
+
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     const code = normaliseDeviceCode(userCode);
     if (!isCompleteDeviceCode(code)) {
       setError(t("pages.deviceLink.errorIncompleteCode"));
+      return;
+    }
+
+    if (requiresUnknownServerSignIn) {
+      setError(
+        t("pages.deviceLink.unknownServerNotice", { hosts: unknownHosts.join(", ") })
+      );
       return;
     }
 
@@ -82,17 +161,12 @@ export function DeviceLinkPage() {
         setLinked(true);
         return;
       }
-      // `docs/architecture/peer-groups.md` §6.3: a `servers=` bundle on this
-      // very link (carried by `verification_uri_complete`, the QR-encoded
-      // form) means the issuing peer told us the whole group's addresses --
-      // fan the approval out to all of them in parallel, since it has to
-      // beat an impatient human. No bundle (an old cached client, a
-      // pre-upgrade peer, or a bare manually-typed code with no URL context
-      // at all) falls back to this browser's own already-connected server,
-      // exactly as before.
-      const bundledServers = parseServersParam(location.search);
-      if (bundledServers) {
-        await authorizeDeviceAcrossServers(bundledServers, code, {
+      // `docs/architecture/peer-groups.md` §6.3: only fan out the viewer's
+      // bearer token to addresses that belong to the current server or its
+      // remembered peer group. Unknown addresses in an untrusted `servers=`
+      // link parameter never receive an `Authorization` header.
+      if (serverPartition) {
+        await authorizeDeviceAcrossServers(serverPartition.trusted, code, {
           buildClient: (url) =>
             new ApiClient({
               baseUrl: url,
@@ -149,19 +223,41 @@ export function DeviceLinkPage() {
             onChange={(event) => setUserCode(normaliseDeviceCode(event.target.value))}
             placeholder={t("pages.deviceLink.codePlaceholder")}
           />
-          {serverHostedLinkUrl ? (
-            <p className="hint auth-server-hint" role="status">
-              {t("pages.deviceLink.openOnServer")}{" "}
-              <a href={serverHostedLinkUrl}>{t("pages.deviceLink.openOnServerLink")}</a>
-            </p>
-          ) : null}
-          {error && <p className="error-text auth-error">{error}</p>}
-          <Button
-            type="submit" variant="primary" className="auth-submit"
-            disabled={submitting || !isCompleteDeviceCode(userCode)}
-          >
-            {submitting ? t("pages.deviceLink.linking") : t("pages.deviceLink.linkButton")}
-          </Button>
+          {requiresUnknownServerSignIn ? (
+            <>
+              <p className="error-text auth-error">
+                {t("pages.deviceLink.unknownServerNotice", {
+                  hosts: unknownHosts.join(", "),
+                })}
+              </p>
+              <Button
+                type="button"
+                variant="primary"
+                className="auth-submit"
+                onClick={handleSignInOnUnknownServer}
+              >
+                {t("pages.deviceLink.signInOnServer", {
+                  host: unknownHosts[0] ?? "",
+                })}
+              </Button>
+            </>
+          ) : (
+            <>
+              {serverHostedLinkUrl ? (
+                <p className="hint auth-server-hint" role="status">
+                  {t("pages.deviceLink.openOnServer")}{" "}
+                  <a href={serverHostedLinkUrl}>{t("pages.deviceLink.openOnServerLink")}</a>
+                </p>
+              ) : null}
+              {error && <p className="error-text auth-error">{error}</p>}
+              <Button
+                type="submit" variant="primary" className="auth-submit"
+                disabled={submitting || !isCompleteDeviceCode(userCode)}
+              >
+                {submitting ? t("pages.deviceLink.linking") : t("pages.deviceLink.linkButton")}
+              </Button>
+            </>
+          )}
         </form>
       )}
     </ProfileAuthLayout>

@@ -7,6 +7,8 @@ const apiToken = process.env.CLOUDFLARE_API_TOKEN;
 const scriptName = "playarr-web";
 // Zone that holds the DNS-only relay records, supplied by the deploy environment.
 const relayZoneId = process.env.PLAYARR_RELAY_ZONE_ID;
+// GitHub repository holding release assets, passed from GITHUB_REPOSITORY at deploy time.
+const releasesRepo = process.env.GITHUB_REPOSITORY?.trim() || "PlayarrApp/playarr";
 // Runs the daily relay DNS cleanup (`scheduled` in worker.js).
 const relayCleanupCron = "17 4 * * *";
 const assetsDirectory = resolve("web/dist");
@@ -143,6 +145,7 @@ const metadata = {
   keep_bindings: ["secret_text"],
   bindings: [
     { name: "RELAY_ZONE_ID", type: "plain_text", text: relayZoneId },
+    { name: "RELEASES_REPO", type: "plain_text", text: releasesRepo },
     { name: "ASSETS", type: "assets" },
     { name: "SITE", type: "service", service: "playarr-site" },
     {
@@ -237,7 +240,33 @@ async function verifyPublicLegalPage() {
   throw new Error(`Public privacy-policy verification failed: ${lastResult}`);
 }
 
+async function verifyPublicDownloadManifest(path) {
+  const url = `https://playarr.app${path}`;
+  let lastResult = "no response";
+  for (let attempt = 1; attempt <= 10; attempt += 1) {
+    try {
+      const response = await fetch(url, {
+        redirect: "manual",
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (response.status === 200) {
+        const parsed = await response.json();
+        if (parsed && typeof parsed === "object") return;
+        lastResult = "HTTP 200, non-object JSON";
+      } else {
+        lastResult = `HTTP ${response.status}`;
+      }
+    } catch (error) {
+      lastResult = error instanceof Error ? error.message : String(error);
+    }
+    if (attempt < 10) await new Promise((resolveDelay) => setTimeout(resolveDelay, 3_000));
+  }
+  throw new Error(`Public download manifest verification failed for ${path}: ${lastResult}`);
+}
+
 await verifyPublicLegalPage();
+await verifyPublicDownloadManifest("/downloads/android/playarr-android.json");
+await verifyPublicDownloadManifest("/downloads/server/latest.json");
 
 console.log(
   JSON.stringify({
