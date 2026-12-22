@@ -178,23 +178,62 @@ public final class AppEnvironment {
         serverBaseURL = url
     }
 
-    public func switchProfile(_ profile: AvailableProfile, pin: String?) async throws {
-        let response = try await apiClient.login(
-            LoginRequest(
-                deviceID: deviceID,
-                deviceName: Self.deviceName,
-                clientPlatform: .ios,
-                clientVersion: InstalledAppVersion.current,
-                pin: pin,
-                profileUserID: profile.id
-            )
+    public enum ProfileSwitchError: LocalizedError {
+        case needsSignIn
+
+        public var errorDescription: String? {
+            switch self {
+            case .needsSignIn:
+                return "Sign in to this profile to add it on this device."
+            }
+        }
+    }
+
+    private func profileTokenStore(for userID: UUID) -> KeychainTokenStore {
+        KeychainTokenStore(
+            service: "com.playarr.ios.profile-session",
+            account: "\(serverBaseURL.absoluteString)#\(userID.uuidString.lowercased())",
+            simulatorDefaults: userDefaults
         )
+    }
+
+    public func hasSavedSession(for userID: UUID) -> Bool {
+        profileTokenStore(for: userID).initialSession != nil
+    }
+
+    public func switchProfile(_ profile: AvailableProfile, pin: String?) async throws {
+        if profile.isCurrent || profile.id == currentUserID {
+            return
+        }
+        let targetStore = profileTokenStore(for: profile.id)
+        guard let saved = await targetStore.currentSession() else {
+            throw ProfileSwitchError.needsSignIn
+        }
+        let refreshDeviceID = JWTClaims.deviceID(ofAccessToken: saved.accessToken.exposeSecret()) ?? deviceID
+        let response: RefreshResponse
+        if let pin, !pin.isEmpty {
+            response = try await apiClient.unlock(
+                UnlockRequest(
+                    deviceID: refreshDeviceID,
+                    refreshToken: saved.refreshToken.exposeSecret(),
+                    pin: pin
+                )
+            )
+        } else {
+            response = try await apiClient.refresh(
+                RefreshRequest(
+                    deviceID: refreshDeviceID,
+                    refreshToken: saved.refreshToken.exposeSecret()
+                )
+            )
+        }
         try await setSession(
             accessToken: response.accessToken,
             refreshToken: response.refreshToken,
             tokenType: response.tokenType,
             expiresIn: response.expiresIn,
-            peerAddresses: response.peerAddresses
+            peerAddresses: response.peerAddresses,
+            userID: response.userID
         )
         currentUserID = response.userID
         currentUsername = nil
@@ -202,21 +241,33 @@ public final class AppEnvironment {
         await refreshCurrentAvatar()
     }
 
+    public func beginAccountSignIn() async throws {
+        try await tokenStore.clearSession()
+        isSignedIn = false
+        currentUserID = nil
+        currentUsername = nil
+        currentAvatar = nil
+        sessionState = .signedOut
+    }
+
     public func setSession(
         accessToken: String,
         refreshToken: String,
         tokenType: String,
         expiresIn: Int64,
-        peerAddresses: PeerAddressBundle? = nil
+        peerAddresses: PeerAddressBundle? = nil,
+        userID: UUID? = nil
     ) async throws {
-        try await tokenStore.storeSession(
-            StoredAuthSession(
-                accessToken: accessToken,
-                refreshToken: refreshToken,
-                tokenType: tokenType,
-                expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn))
-            )
+        let stored = StoredAuthSession(
+            accessToken: accessToken,
+            refreshToken: refreshToken,
+            tokenType: tokenType,
+            expiresAt: Date().addingTimeInterval(TimeInterval(expiresIn))
         )
+        try await tokenStore.storeSession(stored)
+        if let resolvedUserID = userID ?? JWTClaims.subject(ofAccessToken: accessToken) {
+            try? await profileTokenStore(for: resolvedUserID).storeSession(stored)
+        }
         // §7.1's self-healing address book: fold this login's own
         // `peer_addresses` in when present, otherwise just record that
         // `serverBaseURL` is reachable (the fast path for the *next*
@@ -267,7 +318,11 @@ public final class AppEnvironment {
     }
 
     public func signOut() async throws {
+        let signingOutUserID = currentUserID
         try await tokenStore.clearSession()
+        if let signingOutUserID {
+            try? await profileTokenStore(for: signingOutUserID).clearSession()
+        }
         isSignedIn = false
         currentUserID = nil
         currentUsername = nil
