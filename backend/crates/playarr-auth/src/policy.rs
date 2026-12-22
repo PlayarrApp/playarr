@@ -5,7 +5,7 @@
 //! request being checked; this module only judges it.
 
 use chrono::{DateTime, Datelike, Timelike, Utc};
-use playarr_model::{ClientPlatform, Policy, Weekday};
+use playarr_model::{ClientPlatform, Policy, UnratedContent, Weekday};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,16 +77,19 @@ impl PolicyEvaluator for DefaultPolicyEvaluator {
             }
         }
 
-        if let (Some(max_rating), Some(rating)) = (policy.max_rating.as_deref(), ctx.rating) {
-            match (rating_rank(rating), rating_rank(max_rating)) {
-                (Some(actual), Some(max)) if actual > max => {
-                    return PolicyDecision::Deny(DenyReason::RatingExceedsMax)
-                }
-                // An unrecognized rating string (either side) can't be
-                // ordered against the other, so we deliberately fail open
-                // here rather than guess — an unmapped rating shouldn't
-                // silently lock a library out.
-                _ => {}
+        if let Some(max_rating) = policy.max_rating.as_deref() {
+            let Some(max) = rating_rank(max_rating) else {
+                return PolicyDecision::Deny(DenyReason::RatingExceedsMax);
+            };
+            match ctx.rating.and_then(rating_rank) {
+                Some(actual) if actual <= max => {}
+                Some(_) => return PolicyDecision::Deny(DenyReason::RatingExceedsMax),
+                None => match policy.household.unrated {
+                    UnratedContent::Allow => {}
+                    UnratedContent::Block => {
+                        return PolicyDecision::Deny(DenyReason::RatingExceedsMax)
+                    }
+                },
             }
         }
 
@@ -125,6 +128,32 @@ impl PolicyEvaluator for DefaultPolicyEvaluator {
 
         PolicyDecision::Allow
     }
+}
+
+/// Evaluates session-creation and session-refresh policy gates
+/// (`Policy::device_allow` and `Policy::max_concurrent_sessions`).
+///
+/// `other_active_sessions` is the count of active sessions for this user on
+/// *other* devices (excluding the current device so re-logging in or
+/// refreshing an existing device does not count against itself).
+/// Admins bypass both restrictions.
+pub fn check_session_policy(
+    policy: &Policy,
+    device_platform: ClientPlatform,
+    other_active_sessions: u32,
+) -> PolicyDecision {
+    if policy.is_admin {
+        return PolicyDecision::Allow;
+    }
+    if !policy.device_allow.is_empty() && !policy.device_allow.contains(&device_platform) {
+        return PolicyDecision::Deny(DenyReason::DeviceNotAllowed);
+    }
+    if let Some(max_sessions) = policy.max_concurrent_sessions {
+        if other_active_sessions >= max_sessions {
+            return PolicyDecision::Deny(DenyReason::ConcurrentSessionLimitReached);
+        }
+    }
+    PolicyDecision::Allow
 }
 
 fn chrono_weekday_to_model(day: chrono::Weekday) -> Weekday {

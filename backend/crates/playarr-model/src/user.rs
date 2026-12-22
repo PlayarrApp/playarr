@@ -202,9 +202,18 @@ pub struct RefreshTokenRecord {
     /// Incremented on every successful rotation; 0 at issuance.
     pub generation: u64,
     pub current_hash: String,
-    /// Every hash this family has ever had as its `current_hash`,
-    /// including the current one -- checked on reuse so a token from *any*
-    /// earlier generation (not just the immediately-prior one) is caught.
+    /// Hash of the immediately-preceding token retired by the latest
+    /// rotation. Only this hash is eligible for the reuse grace window;
+    /// older hashes in `used_hashes` always trigger family revocation.
+    #[serde(default)]
+    pub previous_hash: Option<String>,
+    /// Wall-clock deadline until which `previous_hash` is accepted as a
+    /// grace retry. Never extended when a grace retry occurs.
+    #[serde(default)]
+    pub previous_grace_until: Option<DateTime<Utc>>,
+    /// Bounded set of recently-retired hashes for this family (including
+    /// `current_hash` and `previous_hash`), used to detect reuse of older
+    /// tokens without growing the row unboundedly.
     pub used_hashes: std::collections::HashSet<String>,
     pub issued_at: DateTime<Utc>,
     /// Fixed at issuance (not extended by rotation) -- a deliberately

@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use playarr_model::RefreshTokenRecord;
 use sqlx::any::AnyRow;
@@ -25,6 +26,15 @@ pub trait RefreshTokenRepo: Send + Sync {
     /// (families that were already revoked are not counted). Used when an administrator deletes the
     /// account, so no device can refresh its way back in.
     async fn revoke_all_for_user(&self, user_id: Uuid) -> Result<u64, DbError>;
+    /// Marks a single device's token family revoked. Returns `true` if a live
+    /// family was revoked.
+    async fn revoke_device(&self, device_id: Uuid) -> Result<bool, DbError>;
+    /// Lists all non-revoked, unexpired token families for `user_id` at `now`.
+    async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RefreshTokenRecord>, DbError>;
 }
 
 /// An in-process, non-durable [`RefreshTokenRepo`] -- fine for tests, and
@@ -63,6 +73,29 @@ impl RefreshTokenRepo for InMemoryRefreshTokenStore {
         }
         Ok(changed)
     }
+
+    async fn revoke_device(&self, device_id: Uuid) -> Result<bool, DbError> {
+        if let Some(mut entry) = self.records.get_mut(&device_id) {
+            if !entry.revoked {
+                entry.revoked = true;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RefreshTokenRecord>, DbError> {
+        Ok(self
+            .records
+            .iter()
+            .filter(|entry| entry.user_id == user_id && !entry.revoked && entry.expires_at > now)
+            .map(|entry| entry.clone())
+            .collect())
+    }
 }
 
 /// The real, durable [`RefreshTokenRepo`] -- backs `refresh_token_families`
@@ -89,6 +122,8 @@ impl SqlxRefreshTokenRepo {
         let family_id: String = row.try_get("family_id")?;
         let generation: i64 = row.try_get("generation")?;
         let current_hash: String = row.try_get("current_hash")?;
+        let previous_hash: Option<String> = row.try_get("previous_hash")?;
+        let previous_grace_until: Option<String> = row.try_get("previous_grace_until")?;
         let used_hashes: String = row.try_get("used_hashes")?;
         let issued_at: String = row.try_get("issued_at")?;
         let expires_at: String = row.try_get("expires_at")?;
@@ -106,6 +141,10 @@ impl SqlxRefreshTokenRepo {
             // itself ever stored.
             generation: generation as u64,
             current_hash,
+            previous_hash,
+            previous_grace_until: previous_grace_until
+                .map(|raw| parse_datetime(&raw))
+                .transpose()?,
             used_hashes: serde_json::from_str::<HashSet<String>>(&used_hashes)?,
             issued_at: parse_datetime(&issued_at)?,
             expires_at: parse_datetime(&expires_at)?,
@@ -120,6 +159,7 @@ impl SqlxRefreshTokenRepo {
 impl RefreshTokenRepo for SqlxRefreshTokenRepo {
     async fn get(&self, device_id: Uuid) -> Result<Option<RefreshTokenRecord>, DbError> {
         let sql = "SELECT device_id, user_id, session_id, family_id, generation, current_hash, \
+                 previous_hash, previous_grace_until, \
                  used_hashes, issued_at, expires_at, rotated_at, revoked, unlock_until \
                  FROM refresh_token_families WHERE device_id = ?";
         let row = sqlx::query(sql)
@@ -134,12 +174,16 @@ impl RefreshTokenRepo for SqlxRefreshTokenRepo {
 
         let sql = "INSERT INTO refresh_token_families \
                  (device_id, user_id, session_id, family_id, generation, current_hash, \
+                 previous_hash, previous_grace_until, \
                  used_hashes, issued_at, expires_at, rotated_at, revoked, unlock_until) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
                  ON CONFLICT (device_id) DO UPDATE SET \
                  user_id = excluded.user_id, session_id = excluded.session_id, \
                  family_id = excluded.family_id, generation = excluded.generation, \
-                 current_hash = excluded.current_hash, used_hashes = excluded.used_hashes, \
+                 current_hash = excluded.current_hash, \
+                 previous_hash = excluded.previous_hash, \
+                 previous_grace_until = excluded.previous_grace_until, \
+                 used_hashes = excluded.used_hashes, \
                  issued_at = excluded.issued_at, expires_at = excluded.expires_at, \
                  rotated_at = excluded.rotated_at, revoked = excluded.revoked, \
                  unlock_until = excluded.unlock_until";
@@ -150,6 +194,8 @@ impl RefreshTokenRepo for SqlxRefreshTokenRepo {
             .bind(record.family_id.to_string())
             .bind(record.generation as i64)
             .bind(record.current_hash)
+            .bind(record.previous_hash)
+            .bind(record.previous_grace_until.map(format_datetime))
             .bind(used_hashes)
             .bind(format_datetime(record.issued_at))
             .bind(format_datetime(record.expires_at))
@@ -168,6 +214,33 @@ impl RefreshTokenRepo for SqlxRefreshTokenRepo {
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected())
+    }
+
+    async fn revoke_device(&self, device_id: Uuid) -> Result<bool, DbError> {
+        let sql =
+            "UPDATE refresh_token_families SET revoked = 1 WHERE device_id = ? AND revoked = 0";
+        let result = sqlx::query(sql)
+            .bind(device_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<RefreshTokenRecord>, DbError> {
+        let sql = "SELECT device_id, user_id, session_id, family_id, generation, current_hash, \
+                 previous_hash, previous_grace_until, \
+                 used_hashes, issued_at, expires_at, rotated_at, revoked, unlock_until \
+                 FROM refresh_token_families WHERE user_id = ? AND revoked = 0 AND expires_at > ?";
+        let rows = sqlx::query(sql)
+            .bind(user_id.to_string())
+            .bind(format_datetime(now))
+            .fetch_all(&self.pool)
+            .await?;
+        rows.iter().map(Self::from_row).collect()
     }
 }
 
@@ -193,6 +266,8 @@ mod tests {
             family_id: Uuid::new_v4(),
             generation: 0,
             current_hash: "hash-0".to_string(),
+            previous_hash: None,
+            previous_grace_until: None,
             used_hashes: HashSet::from(["hash-0".to_string()]),
             issued_at: now,
             expires_at: now + chrono::Duration::days(30),

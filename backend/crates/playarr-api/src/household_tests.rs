@@ -1051,6 +1051,73 @@ async fn unanswered_and_expired_requests_cannot_be_approved_later() {
 }
 
 #[tokio::test]
+async fn shared_pin_failure_counter_resets_on_success_and_decays_over_time() {
+    let h = household().await;
+
+    // Alternating 1 wrong PIN and 1 correct PIN 25 times must never trigger
+    // the shared target lockout (mo-hd221y).
+    for _ in 0..25 {
+        h.state
+            .app
+            .household
+            .record_pin_failure(h.child, h.guardian)
+            .await;
+        h.state
+            .app
+            .household
+            .ensure_pin_not_locked(h.child, h.guardian)
+            .await
+            .expect("single wrong PIN must not lock out");
+        h.state
+            .app
+            .household
+            .reset_pin_failures(h.child, h.guardian)
+            .await;
+    }
+
+    // Even if another profile spams failures against the guardian until the
+    // shared target lock triggers, the guardian's own self-check must remain
+    // unlocked so guardian approvals cannot be DoS'd by a child.
+    for _ in 0..20 {
+        h.state
+            .app
+            .household
+            .record_pin_failure(h.child, h.guardian)
+            .await;
+    }
+    assert!(
+        h.state
+            .app
+            .household
+            .ensure_pin_not_locked(h.child, h.guardian)
+            .await
+            .is_err(),
+        "child should be locked out after 20 failures"
+    );
+    h.state
+        .app
+        .household
+        .ensure_pin_not_locked(h.guardian, h.guardian)
+        .await
+        .expect("guardian self-check must not be blocked by another profile's failures");
+
+    // Advancing past the lockout and 1-hour decay window resets the stale
+    // failure counter so a fresh single typo does not immediately re-lock.
+    h.state.clock.advance(Duration::hours(2));
+    h.state
+        .app
+        .household
+        .record_pin_failure(h.child, h.guardian)
+        .await;
+    h.state
+        .app
+        .household
+        .ensure_pin_not_locked(h.child, h.guardian)
+        .await
+        .expect("decayed failure counter must not lock on the first fresh typo");
+}
+
+#[tokio::test]
 async fn content_approval_unlocks_one_title_until_it_expires() {
     let h = household().await;
     update_policy(&h.state, h.child, |p| p.access_schedule = None).await;

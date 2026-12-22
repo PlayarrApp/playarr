@@ -27,12 +27,16 @@
 //! the next catalog/playback call instead of at refresh time.
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::Json;
+use playarr_auth::{check_session_policy, DenyReason, PolicyDecision};
+use playarr_model::ClientPlatform;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::admin_peer::{peer_addresses_for_response, PeerAddressBundle};
+use crate::auth_extractor::{forbidden, resolve_policy};
 use crate::error::ApiError;
 use crate::AppState;
 
@@ -96,6 +100,47 @@ pub async fn refresh_handler(
         .peek_user(body.device_id, &body.refresh_token)
         .await?;
     ensure_account_active(&state, user_id).await?;
+    if let Ok(Some(device)) = state.sessions.get_device(body.device_id).await {
+        if device.platform != ClientPlatform::PlayarrAdmin {
+            let policy = resolve_policy(
+                &state,
+                user_id,
+                "refresh",
+                forbidden("this account does not have Playarr streaming access"),
+            )
+            .await?;
+            let other_active = state
+                .sessions
+                .list_active_for_user(user_id)
+                .await
+                .map_err(|err| {
+                    ApiError::internal(format!("failed to list active sessions: {err}"))
+                })?
+                .into_iter()
+                .filter(|record| record.device_id != body.device_id)
+                .count() as u32;
+            match check_session_policy(&policy, device.platform, other_active) {
+                PolicyDecision::Allow => {}
+                PolicyDecision::Deny(DenyReason::DeviceNotAllowed) => {
+                    return Err(ApiError::new(
+                        StatusCode::FORBIDDEN,
+                        "device_not_allowed",
+                        "this device platform is not allowed by your account policy",
+                    ));
+                }
+                PolicyDecision::Deny(DenyReason::ConcurrentSessionLimitReached) => {
+                    return Err(ApiError::new(
+                        StatusCode::FORBIDDEN,
+                        "concurrent_session_limit_reached",
+                        "maximum concurrent sessions reached for this account",
+                    ));
+                }
+                PolicyDecision::Deny(_) => {
+                    return Err(forbidden("session refresh denied by account policy"));
+                }
+            }
+        }
+    }
     let (session, token_response) = state
         .sessions
         .rotate(body.device_id, &body.refresh_token)

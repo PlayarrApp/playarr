@@ -51,6 +51,11 @@ use crate::secret::{hash_token, opaque_token};
 /// Default for [`RefreshTokenService::with_reuse_grace`], in seconds.
 pub const DEFAULT_REUSE_GRACE_SECS: i64 = 120;
 
+/// Maximum number of retired token hashes retained per device family for
+/// reuse detection. Prevents long-lived sessions from growing the row
+/// without bound while still detecting replay of recent tokens.
+pub const MAX_RETAINED_USED_HASHES: usize = 64;
+
 #[derive(Debug, thiserror::Error)]
 pub enum RefreshError {
     #[error("unknown device or refresh token")]
@@ -143,9 +148,23 @@ pub struct RefreshTokenService {
     /// both read the same record and the later write would drop the other's
     /// freshly minted token.
     device_locks: DashMap<Uuid, Arc<tokio::sync::Mutex<()>>>,
+    /// Cached result of the most recent rotation per device so concurrent or
+    /// late-arriving callers presenting `previous_hash` inside its fixed
+    /// `previous_grace_until` window receive the already-minted token without
+    /// forking the family or overwriting `previous_hash`.
+    recent_grace: DashMap<Uuid, PreviousGraceEntry>,
     /// When set, refreshing a profile that has a PIN needs an unexpired
     /// unlock lease (see [`Self::with_pin_lease`]).
     pin_lease: Option<PinLease>,
+}
+
+#[derive(Clone)]
+struct PreviousGraceEntry {
+    previous_hash: String,
+    current_hash: String,
+    grace_until: chrono::DateTime<Utc>,
+    session: Session,
+    token_response: TokenResponse,
 }
 
 #[derive(Clone)]
@@ -169,6 +188,7 @@ impl RefreshTokenService {
             reuse_grace: Duration::seconds(DEFAULT_REUSE_GRACE_SECS),
             in_flight: DashMap::new(),
             device_locks: DashMap::new(),
+            recent_grace: DashMap::new(),
             pin_lease: None,
         }
     }
@@ -199,6 +219,29 @@ impl RefreshTokenService {
         self.store.revoke_all_for_user(user_id).await
     }
 
+    /// Revokes a single device's token family.
+    pub async fn revoke_device(&self, device_id: Uuid) -> Result<bool, DbError> {
+        self.recent_grace.remove(&device_id);
+        self.store.revoke_device(device_id).await
+    }
+
+    /// Lists all active (non-revoked, unexpired) token families for `user_id`.
+    pub async fn list_active_for_user(
+        &self,
+        user_id: Uuid,
+    ) -> Result<Vec<RefreshTokenRecord>, DbError> {
+        self.store.list_active_for_user(user_id, Utc::now()).await
+    }
+
+    /// Looks up the persisted [`Device`] row for `device_id`, if present.
+    pub async fn get_device(&self, device_id: Uuid) -> Result<Option<Device>, DbError> {
+        match self.devices.get(device_id).await {
+            Ok(device) => Ok(Some(device)),
+            Err(DbError::NotFound) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// Returns the user a still-valid refresh token for `device_id` belongs
     /// to, without rotating it. Used by the unlock endpoint to check the
     /// PIN against the right profile before granting a lease.
@@ -209,6 +252,7 @@ impl RefreshTokenService {
             .await?
             .ok_or(RefreshError::UnknownToken)?;
         if record.revoked {
+            self.recent_grace.remove(&device_id);
             return Err(RefreshError::FamilyRevoked);
         }
         if Utc::now() > record.expires_at {
@@ -300,6 +344,8 @@ impl RefreshTokenService {
             family_id: Uuid::new_v4(),
             generation: 0,
             current_hash: hash.clone(),
+            previous_hash: None,
+            previous_grace_until: None,
             used_hashes: HashSet::from([hash]),
             issued_at: now,
             expires_at: now + refresh_ttl,
@@ -314,6 +360,7 @@ impl RefreshTokenService {
                 .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
                 .clone();
             let _guard = device_lock.lock().await;
+            self.recent_grace.remove(&device.id);
             self.store.put(record.clone()).await?;
         }
 
@@ -435,6 +482,7 @@ impl RefreshTokenService {
             .ok_or(RefreshError::UnknownToken)?;
 
         if record.revoked {
+            self.recent_grace.remove(&device_id);
             return Err(RefreshError::FamilyRevoked);
         }
 
@@ -444,32 +492,38 @@ impl RefreshTokenService {
         }
 
         let presented_hash = hash_token(raw_token);
+        let mut was_grace_reuse = false;
 
         if presented_hash != record.current_hash {
-            if !record.used_hashes.contains(&presented_hash) {
-                tracing::info!(%device_id, "refresh rejected: token not recognised for this device");
-                return Err(RefreshError::UnknownToken);
-            }
-            let within_grace = self.reuse_grace > Duration::zero()
+            let is_grace_previous = self.reuse_grace > Duration::zero()
+                && record.previous_hash.as_deref() == Some(presented_hash.as_str())
                 && record
-                    .rotated_at
-                    .is_some_and(|rotated_at| now - rotated_at <= self.reuse_grace);
-            if !within_grace {
+                    .previous_grace_until
+                    .is_some_and(|until| now <= until);
+            if is_grace_previous {
+                was_grace_reuse = true;
+                tracing::info!(
+                    %device_id,
+                    family_id = %record.family_id,
+                    "immediately-preceding refresh token retried within the grace window; rotating without extending grace"
+                );
+            } else if record.used_hashes.contains(&presented_hash)
+                || record.previous_hash.as_deref() == Some(presented_hash.as_str())
+            {
                 tracing::warn!(
                     %device_id,
                     family_id = %record.family_id,
                     generation = record.generation,
-                    "refresh token reuse outside the grace window; revoking token family"
+                    "refresh token reuse outside the grace window or of an older generation; revoking token family"
                 );
                 record.revoked = true;
+                self.recent_grace.remove(&device_id);
                 self.store.put(record).await?;
                 return Err(RefreshError::ReuseDetected);
+            } else {
+                tracing::info!(%device_id, "refresh rejected: token not recognised for this device");
+                return Err(RefreshError::UnknownToken);
             }
-            tracing::info!(
-                %device_id,
-                family_id = %record.family_id,
-                "refresh token reuse within the grace window; rotating again without revoking"
-            );
         }
 
         if let Some(lease) = &self.pin_lease {
@@ -486,11 +540,57 @@ impl RefreshTokenService {
             record.unlock_until = Some(now + lease.ttl);
         }
 
+        if was_grace_reuse {
+            let cached = self.recent_grace.get(&device_id).and_then(|entry| {
+                if entry.previous_hash == presented_hash
+                    && entry.current_hash == record.current_hash
+                    && record.previous_grace_until == Some(entry.grace_until)
+                    && now <= entry.grace_until
+                {
+                    Some((entry.session.clone(), entry.token_response.clone()))
+                } else {
+                    None
+                }
+            });
+            if let Some((session, token_response)) = cached {
+                if self.pin_lease.is_some() {
+                    self.store.put(record).await?;
+                }
+                self.devices.touch_last_seen(device_id, now).await?;
+                return Ok((session, token_response));
+            }
+        }
+
+        let old_current_hash = record.current_hash.clone();
         let raw_new = opaque_token();
         let new_hash = hash_token(&raw_new);
         record.generation += 1;
         record.current_hash = new_hash.clone();
-        record.used_hashes.insert(new_hash);
+        record.previous_hash = Some(old_current_hash.clone());
+        if !was_grace_reuse {
+            record.previous_grace_until = if self.reuse_grace > Duration::zero() {
+                Some(now + self.reuse_grace)
+            } else {
+                None
+            };
+        }
+        record.used_hashes.insert(new_hash.clone());
+        if record.used_hashes.len() > MAX_RETAINED_USED_HASHES {
+            let excess = record.used_hashes.len() - MAX_RETAINED_USED_HASHES;
+            let to_remove: Vec<String> = record
+                .used_hashes
+                .iter()
+                .filter(|h| {
+                    h.as_str() != record.current_hash.as_str()
+                        && record.previous_hash.as_deref() != Some(h.as_str())
+                })
+                .take(excess)
+                .cloned()
+                .collect();
+            for h in to_remove {
+                record.used_hashes.remove(&h);
+            }
+        }
         record.rotated_at = Some(now);
         // A refresh family expires after inactivity, not after a fixed
         // wall-clock period from the first login. Every legitimate use
@@ -519,6 +619,22 @@ impl RefreshTokenService {
             refresh_token: token_response.refresh_token.clone().into(),
             revoked: false,
         };
+        if let Some(grace_until) = record.previous_grace_until {
+            if !was_grace_reuse {
+                self.recent_grace.insert(
+                    device_id,
+                    PreviousGraceEntry {
+                        previous_hash: old_current_hash,
+                        current_hash: new_hash,
+                        grace_until,
+                        session: session.clone(),
+                        token_response: token_response.clone(),
+                    },
+                );
+            }
+        } else {
+            self.recent_grace.remove(&device_id);
+        }
         Ok((session, token_response))
     }
 }
@@ -783,9 +899,12 @@ mod tests {
             .rotate(session.device_id, &first.refresh_token)
             .await
             .expect("duplicate inside the grace window must not sign the user out");
-        assert_ne!(a.refresh_token, b.refresh_token);
-        // Both holders keep working: each one's token is accepted once
-        // within the window, and the family is never revoked.
+        assert_eq!(
+            a.refresh_token, b.refresh_token,
+            "duplicate inside the grace window reuses the already-minted token instead of forking the family"
+        );
+        // Both holders keep working: tab A rotates to the next generation
+        // and tab B's grace retry of the shared token also succeeds.
         service
             .rotate(session.device_id, &a.refresh_token)
             .await
@@ -813,11 +932,128 @@ mod tests {
         // Age the rotation beyond the window.
         let mut record = store.get(session.device_id).await.unwrap().unwrap();
         record.rotated_at = Some(Utc::now() - Duration::seconds(600));
+        record.previous_grace_until = Some(Utc::now() - Duration::seconds(480));
         store.put(record).await.unwrap();
         let replay = service
             .rotate(session.device_id, &first.refresh_token)
             .await;
         assert!(matches!(replay, Err(RefreshError::ReuseDetected)));
+    }
+
+    #[tokio::test]
+    async fn grace_window_rejects_older_than_previous_token_and_revokes_family() {
+        let store: Arc<dyn RefreshTokenStore> = Arc::new(InMemoryRefreshTokenStore::new());
+        let service = service_with(
+            store.clone(),
+            Arc::new(FakeDeviceRepo::default()),
+            Duration::seconds(120),
+        );
+        let (session, t0) = service
+            .issue(device(Uuid::new_v4()), Duration::days(30))
+            .await
+            .unwrap();
+        let (_, t1) = service
+            .rotate(session.device_id, &t0.refresh_token)
+            .await
+            .unwrap();
+        let (_, _t2) = service
+            .rotate(session.device_id, &t1.refresh_token)
+            .await
+            .unwrap();
+
+        // Presenting t0 (two generations old) inside the grace window must
+        // NOT be accepted; only t1 (immediately preceding) is eligible.
+        let replay = service.rotate(session.device_id, &t0.refresh_token).await;
+        assert!(matches!(replay, Err(RefreshError::ReuseDetected)));
+        let record = store.get(session.device_id).await.unwrap().unwrap();
+        assert!(record.revoked);
+    }
+
+    #[tokio::test]
+    async fn grace_reuse_does_not_extend_deadline_or_allow_second_replay() {
+        let store: Arc<dyn RefreshTokenStore> = Arc::new(InMemoryRefreshTokenStore::new());
+        let service = service_with(
+            store.clone(),
+            Arc::new(FakeDeviceRepo::default()),
+            Duration::seconds(120),
+        );
+        let (session, t0) = service
+            .issue(device(Uuid::new_v4()), Duration::days(30))
+            .await
+            .unwrap();
+        let (_, t1) = service
+            .rotate(session.device_id, &t0.refresh_token)
+            .await
+            .unwrap();
+        let original_deadline = store
+            .get(session.device_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .previous_grace_until
+            .expect("grace deadline set");
+
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        // Concurrent/late retries of t0 within the grace window return t1
+        // without advancing the family or extending the grace deadline.
+        let (_, grace_1) = service
+            .rotate(session.device_id, &t0.refresh_token)
+            .await
+            .expect("immediately-preceding token accepted within grace");
+        let (_, grace_2) = service
+            .rotate(session.device_id, &t0.refresh_token)
+            .await
+            .expect("concurrent retry of immediately-preceding token accepted within grace");
+        assert_eq!(grace_1.refresh_token, t1.refresh_token);
+        assert_eq!(grace_2.refresh_token, t1.refresh_token);
+
+        let after_grace = store.get(session.device_id).await.unwrap().unwrap();
+        assert_eq!(
+            after_grace.previous_grace_until,
+            Some(original_deadline),
+            "grace reuse must not extend the grace deadline"
+        );
+
+        // Once t1 rotates to t2, t0 is no longer the immediately-preceding
+        // token and replaying it must trigger reuse detection and revoke.
+        service
+            .rotate(session.device_id, &t1.refresh_token)
+            .await
+            .expect("current token rotates cleanly");
+        let stale_replay = service.rotate(session.device_id, &t0.refresh_token).await;
+        assert!(matches!(stale_replay, Err(RefreshError::ReuseDetected)));
+    }
+
+    #[tokio::test]
+    async fn used_hashes_stays_bounded_across_many_rotations() {
+        let store: Arc<dyn RefreshTokenStore> = Arc::new(InMemoryRefreshTokenStore::new());
+        let service = service_with(
+            store.clone(),
+            Arc::new(FakeDeviceRepo::default()),
+            Duration::seconds(120),
+        );
+        let (session, mut current) = service
+            .issue(device(Uuid::new_v4()), Duration::days(30))
+            .await
+            .unwrap();
+        for _ in 0..(MAX_RETAINED_USED_HASHES + 25) {
+            let (_, next) = service
+                .rotate(session.device_id, &current.refresh_token)
+                .await
+                .unwrap();
+            current = next;
+        }
+        let record = store.get(session.device_id).await.unwrap().unwrap();
+        assert!(
+            record.used_hashes.len() <= MAX_RETAINED_USED_HASHES,
+            "used_hashes grew to {}, expected <= {MAX_RETAINED_USED_HASHES}",
+            record.used_hashes.len()
+        );
+        assert!(record.used_hashes.contains(&record.current_hash));
+        assert!(record
+            .previous_hash
+            .as_ref()
+            .is_some_and(|prev| record.used_hashes.contains(prev)));
     }
 
     /// The server restarts (new process, new pool, new `JwtIssuer` built

@@ -33,12 +33,12 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{ConnectInfo, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use chrono::Utc;
 use playarr_auth::{
-    evaluate_login, Argon2PasswordVerifier, AuthMode, Credentials, IpNet, LoginContext, LoginError,
-    PinAttempt,
+    check_session_policy, evaluate_login, Argon2PasswordVerifier, AuthMode, Credentials,
+    DenyReason, IpNet, LoginContext, LoginError, PinAttempt, PolicyDecision,
 };
 use playarr_model::{ClientPlatform, Device};
 use serde::{Deserialize, Serialize};
@@ -354,9 +354,42 @@ pub async fn login_handler(
         )
         .await?;
         if !policy.can_stream {
+            let _ = state.sessions.revoke_device(body.device_id).await;
             return Err(forbidden(
                 "this account does not have Playarr streaming access",
             ));
+        }
+
+        let other_active = state
+            .sessions
+            .list_active_for_user(outcome.user.id)
+            .await
+            .map_err(|err| ApiError::internal(format!("failed to list active sessions: {err}")))?
+            .into_iter()
+            .filter(|record| record.device_id != body.device_id)
+            .count() as u32;
+        match check_session_policy(&policy, client_platform, other_active) {
+            PolicyDecision::Allow => {}
+            PolicyDecision::Deny(DenyReason::DeviceNotAllowed) => {
+                let _ = state.sessions.revoke_device(body.device_id).await;
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "device_not_allowed",
+                    "this device platform is not allowed by your account policy",
+                ));
+            }
+            PolicyDecision::Deny(DenyReason::ConcurrentSessionLimitReached) => {
+                let _ = state.sessions.revoke_device(body.device_id).await;
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "concurrent_session_limit_reached",
+                    "maximum concurrent sessions reached for this account",
+                ));
+            }
+            PolicyDecision::Deny(_) => {
+                let _ = state.sessions.revoke_device(body.device_id).await;
+                return Err(forbidden("login denied by account policy"));
+            }
         }
     }
 
@@ -915,5 +948,94 @@ apiVersion = "1"
 
         assert_eq!(bodies[0], bodies[1]);
         assert_eq!(bodies[1], bodies[2]);
+    }
+
+    #[tokio::test]
+    async fn login_enforces_device_allow_and_max_concurrent_sessions() {
+        let (router, state) = test_state().await;
+        let user_id = state.default_user_id;
+
+        // Restrict the default user to iOS only, max 1 concurrent session.
+        let user = state
+            .app
+            .user_repo
+            .find_by_id(user_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut policy = state
+            .app
+            .policy_repo
+            .find_by_id(user.policy_id)
+            .await
+            .unwrap()
+            .unwrap();
+        policy.is_admin = false;
+        policy.can_stream = true;
+        policy.device_allow = vec![ClientPlatform::Ios];
+        policy.max_concurrent_sessions = Some(1);
+        state.app.policy_repo.upsert(&policy).await.unwrap();
+
+        // Disallowed platform (`web`) must be rejected with 403 `device_not_allowed`.
+        let web_body = serde_json::json!({
+            "device_id": Uuid::new_v4(),
+            "device_name": "browser",
+            "client_platform": "web",
+            "client_version": "1.0.0",
+        });
+        let resp = router
+            .clone()
+            .oneshot(request_from(
+                SocketAddr::from(([127, 0, 0, 1], 51234)),
+                web_body,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Allowed platform (`ios`) on device 1 succeeds.
+        let device_1 = Uuid::new_v4();
+        let ios_1 = serde_json::json!({
+            "device_id": device_1,
+            "device_name": "phone-1",
+            "client_platform": "ios",
+            "client_version": "1.0.0",
+        });
+        let resp = router
+            .clone()
+            .oneshot(request_from(
+                SocketAddr::from(([127, 0, 0, 1], 51234)),
+                ios_1.clone(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Re-logging in on the SAME device_1 still succeeds (does not count against itself).
+        let resp = router
+            .clone()
+            .oneshot(request_from(
+                SocketAddr::from(([127, 0, 0, 1], 51234)),
+                ios_1,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // A second distinct iOS device exceeds `max_concurrent_sessions = 1` -> 403.
+        let ios_2 = serde_json::json!({
+            "device_id": Uuid::new_v4(),
+            "device_name": "phone-2",
+            "client_platform": "ios",
+            "client_version": "1.0.0",
+        });
+        let resp = router
+            .oneshot(request_from(
+                SocketAddr::from(([127, 0, 0, 1], 51234)),
+                ios_2,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 }

@@ -5180,6 +5180,8 @@ paths:
                 user_code: ABCD-2345
                 verification_uri: https://playarr.example/link
                 verification_uri_complete: https://playarr.example/link?user_code=ABCD-2345
+        '429':
+          description: Per-IP rate limit or pending device-code capacity exceeded
   /api/v1/oauth/token:
     post:
       tags:
@@ -8243,9 +8245,13 @@ paths:
         '400':
           description: PIN is not exactly four decimal digits
         '401':
-          description: Missing or invalid access token
+          description: Missing or invalid access token, or wrong current PIN / password
+        '403':
+          description: Current PIN or account password required to replace or remove an existing profile PIN
         '404':
           description: The signed-in user no longer exists
+        '429':
+          description: Too many failed PIN attempts
       security:
       - bearer_auth: []
   /api/v1/users/me/push-registrations:
@@ -8663,8 +8669,12 @@ paths:
           description: Signal parsed and enqueued for the reconciliation poller
         '400':
           description: Payload has no recognizable eventType
+        '401':
+          description: Missing or invalid webhook secret
         '404':
           description: Unknown source_instance_id
+        '503':
+          description: Webhook secret is not configured on the server
 components:
   schemas:
     AccessWindow:
@@ -16626,6 +16636,20 @@ components:
       required:
       - pin
       properties:
+        current_pin:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Current four-digit profile PIN. Required when a PIN is already set
+            unless `password` is provided instead.
+        password:
+          type:
+          - string
+          - 'null'
+          description: |-
+            Account password, accepted as an alternative to `current_pin` when
+            replacing or removing an existing profile PIN.
         pin:
           type:
           - string

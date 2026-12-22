@@ -39,7 +39,8 @@ pub use login::{
     TrustedNetwork, UserDirectory,
 };
 pub use policy::{
-    AccessContext, DefaultPolicyEvaluator, DenyReason, PolicyDecision, PolicyEvaluator,
+    check_session_policy, AccessContext, DefaultPolicyEvaluator, DenyReason, PolicyDecision,
+    PolicyEvaluator,
 };
 pub use refresh::{
     InMemoryRefreshTokenStore, RefreshError, RefreshTokenRecord, RefreshTokenService,

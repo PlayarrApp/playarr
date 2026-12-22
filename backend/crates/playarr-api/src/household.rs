@@ -407,11 +407,19 @@ impl HouseholdState {
         })
     }
 
-    /// Err(429 `pin_locked`) while either the (caller, target) pair or the
-    /// target as a whole is locked out.
+    /// Err(429 `pin_locked`) while the `(caller, target)` pair is locked out,
+    /// or (when `caller != target`) while the shared `(nil, target)` counter is
+    /// locked out. Checking `(nil, target)` only for cross-profile attempts
+    /// prevents another profile's failures from blocking a guardian's own
+    /// approval or PIN-management step-up check.
     pub async fn ensure_pin_not_locked(&self, caller: Uuid, target: Uuid) -> Result<(), ApiError> {
         let now = self.clock.now();
-        for key in [caller, Uuid::nil()] {
+        let keys: &[Uuid] = if caller == target {
+            &[caller]
+        } else {
+            &[caller, Uuid::nil()]
+        };
+        for &key in keys {
             if let Some(state) = self
                 .pins
                 .find(key, target)
@@ -442,8 +450,10 @@ impl HouseholdState {
     }
 
     pub async fn reset_pin_failures(&self, caller: Uuid, target: Uuid) {
-        if let Err(error) = self.pins.reset(caller, target).await {
-            tracing::warn!(%error, "failed to reset PIN failures");
+        for key in [caller, Uuid::nil()] {
+            if let Err(error) = self.pins.reset(key, target).await {
+                tracing::warn!(%error, "failed to reset PIN failures");
+            }
         }
     }
 
