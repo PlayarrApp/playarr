@@ -472,6 +472,10 @@ pub fn router_for_test(app: AppState) -> Router {
     build_router(app, test_version_gate(), None).0
 }
 
+/// Shared webhook secret seeded into [`test_state`] so webhook tests can
+/// authenticate against `POST /webhooks/{instance_id}`.
+pub const TEST_WEBHOOK_SECRET: &str = "test-webhook-secret";
+
 pub async fn test_state() -> (Router, TestState) {
     test_state_with_ffmpeg("/usr/bin/true", 1).await
 }
@@ -865,6 +869,12 @@ pub async fn test_state_with_probe(
         calendar_feed_token_repo: Arc::new(playarr_db::SqlxCalendarFeedTokenRepo::new(
             pool.clone(),
         )),
+        webhook_secret: Some(playarr_model::Sensitive::new(
+            TEST_WEBHOOK_SECRET.to_string(),
+        )),
+        webhook_refresh_limiter: Arc::new(crate::webhooks::WebhookRefreshLimiter::new()),
+        device_code_limiter: Arc::new(crate::oauth::DeviceCodeRateLimiter::default()),
+        peer_replay_cache: Arc::new(crate::peer_extractor::PeerReplayCache::new()),
     };
 
     let (router, _api) = build_router(app.clone(), test_version_gate(), None);

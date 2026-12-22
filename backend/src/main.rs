@@ -697,6 +697,13 @@ async fn serve() -> anyhow::Result<()> {
         Vec::new()
     };
 
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let signal_task = tokio::spawn(async move {
+        shutdown_signal().await;
+        tracing::info!("stop signal received; draining in-flight HTTP requests");
+        let _ = shutdown_tx.send(true);
+    });
+
     let application_listener = async {
         if config.role.runs_api() {
             boot_api(
@@ -712,26 +719,37 @@ async fn serve() -> anyhow::Result<()> {
                 analytics_event_rx,
                 coordinator,
                 backup_service,
+                shutdown_rx.clone(),
             )
             .await
         } else {
             tracing::info!(
                 "role does not run the public API router; serving only a minimal /healthz listener"
             );
-            run_minimal_health_listener(&config).await
+            run_minimal_health_listener(&config, shutdown_rx.clone()).await
         }
     };
 
-    // The servers have no graceful-shutdown hook of their own, so a stop signal
-    // ends them here. Writes already queued are committed before the process
-    // exits; a request whose write had not committed was never acknowledged.
+    // Wait for the server to finish draining after SIGTERM/SIGINT, bounded by
+    // `HTTP_GRACEFUL_SHUTDOWN_TIMEOUT` so a long-lived SSE or stuck socket
+    // cannot prevent write-queue drain and process exit.
+    let mut drain_deadline_rx = shutdown_rx.clone();
+    let drain_deadline = async move {
+        wait_for_shutdown(&mut drain_deadline_rx).await;
+        tokio::time::sleep(HTTP_GRACEFUL_SHUTDOWN_TIMEOUT).await;
+    };
     let outcome = tokio::select! {
         result = application_listener => result,
-        () = shutdown_signal() => {
-            tracing::info!("stop signal received; draining the write queue");
+        () = drain_deadline => {
+            tracing::warn!(
+                timeout_secs = HTTP_GRACEFUL_SHUTDOWN_TIMEOUT.as_secs(),
+                "HTTP server did not finish draining within graceful shutdown timeout"
+            );
             Ok(())
         }
     };
+    signal_task.abort();
+    tracing::info!("draining the write queue");
     if tokio::time::timeout(Duration::from_secs(20), write_queue.shutdown())
         .await
         .is_err()
@@ -739,6 +757,31 @@ async fn serve() -> anyhow::Result<()> {
         tracing::warn!("write queue did not drain within 20 seconds");
     }
     outcome
+}
+
+/// Maximum time allowed for in-flight HTTP requests to drain after SIGTERM/SIGINT
+/// before forcing exit to drain the write queue.
+const HTTP_GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+
+async fn wait_for_shutdown(rx: &mut tokio::sync::watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    let _ = rx.wait_for(|&stopped| stopped).await;
+}
+
+fn spawn_axum_server_shutdown(
+    handle: axum_server::Handle<std::net::SocketAddr>,
+    readiness: Option<playarr_api::ReadinessState>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) {
+    tokio::spawn(async move {
+        wait_for_shutdown(&mut shutdown_rx).await;
+        if let Some(readiness) = readiness {
+            readiness.set_ready(false);
+        }
+        handle.graceful_shutdown(Some(HTTP_GRACEFUL_SHUTDOWN_TIMEOUT));
+    });
 }
 
 /// Resolves on SIGTERM or Ctrl-C.
@@ -1418,6 +1461,7 @@ async fn boot_api(
     analytics_event_rx: tokio::sync::mpsc::Receiver<playarr_model::PlaybackEvent>,
     coordinator: Arc<dyn playarr_coordination::ClusterCoordinator>,
     backup_service: Option<Arc<playarr_backup::BackupService>>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     use playarr_api::user_directory::RepoBackedUserDirectory;
     use playarr_api::{
@@ -1943,6 +1987,14 @@ async fn boot_api(
         calendar_feed_token_repo,
         availability_event_repo,
         folder_repo: Arc::new(playarr_db::SqlxFolderRepo::new(pool.clone())),
+        webhook_secret: std::env::var("PLAYARR_WEBHOOK_SECRET")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(playarr_model::Sensitive::new),
+        webhook_refresh_limiter: Arc::new(playarr_api::webhooks::WebhookRefreshLimiter::new()),
+        device_code_limiter: Arc::new(playarr_api::oauth::DeviceCodeRateLimiter::default()),
+        peer_replay_cache: Arc::new(playarr_api::peer_extractor::PeerReplayCache::new()),
     };
     // Converted-quality download tickets are produced by a background worker (one job at a time).
     playarr_api::download_worker::spawn(
@@ -2085,7 +2137,7 @@ async fn boot_api(
         None => None,
     };
 
-    serve_application_router(config, router, Some(readiness), relay_runtime).await
+    serve_application_router(config, router, Some(readiness), relay_runtime, shutdown_rx).await
 }
 
 /// Serves an application router over exactly one configured transport:
@@ -2102,6 +2154,7 @@ async fn serve_application_router(
     router: axum::Router,
     readiness: Option<playarr_api::ReadinessState>,
     relay: Option<relay::RelayRuntime>,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.http_bind_addr).await?;
     let router = match &relay {
@@ -2128,11 +2181,27 @@ async fn serve_application_router(
             .ok_or_else(|| anyhow::anyhow!("relay-dns-01 requires relay registration"))?;
         if let Some(tls) = &config.tls {
             return serve_relay_dns01_with_static_tls(
-                config, acme, tls, runtime, listener, router, readiness,
+                config,
+                acme,
+                tls,
+                runtime,
+                listener,
+                router,
+                readiness,
+                shutdown_rx,
             )
             .await;
         }
-        return serve_relay_dns01(config, acme, runtime, listener, router, readiness).await;
+        return serve_relay_dns01(
+            config,
+            acme,
+            runtime,
+            listener,
+            router,
+            readiness,
+            shutdown_rx,
+        )
+        .await;
     }
 
     if let Some(acme) = &config.acme {
@@ -2183,6 +2252,7 @@ async fn serve_application_router(
             http01_addr = %acme.http01_bind_addr,
             "automatic HTTPS enabled with Let's Encrypt ACME HTTP-01"
         );
+        let acme_readiness = readiness.clone();
         let acme_state_future = async move {
             let initial_deadline = tokio::time::Instant::now() + Duration::from_secs(120);
             let mut certificate_deployed = false;
@@ -2207,7 +2277,7 @@ async fn serve_application_router(
                     Ok(EventOk::DeployedCachedCert) => {
                         tracing::info!("deployed cached Let's Encrypt certificate");
                         certificate_deployed = true;
-                        if let Some(readiness) = &readiness {
+                        if let Some(readiness) = &acme_readiness {
                             readiness.set_ready(true);
                         }
                     }
@@ -2216,7 +2286,7 @@ async fn serve_application_router(
                             "deployed newly issued or renewed Let's Encrypt certificate without restart"
                         );
                         certificate_deployed = true;
-                        if let Some(readiness) = &readiness {
+                        if let Some(readiness) = &acme_readiness {
                             readiness.set_ready(true);
                         }
                     }
@@ -2231,14 +2301,28 @@ async fn serve_application_router(
             }
         };
 
+        let https_handle = axum_server::Handle::new();
+        spawn_axum_server_shutdown(https_handle.clone(), readiness.clone(), shutdown_rx.clone());
         let https_server = axum_server::from_tcp(listener.into_std()?)?
+            .handle(https_handle)
             .acceptor(acceptor)
             .serve(router.into_make_service_with_connect_info::<std::net::SocketAddr>());
-        let challenge_server = axum::serve(challenge_listener, challenge_router);
+        let mut challenge_shutdown_rx = shutdown_rx.clone();
+        let challenge_server = axum::serve(challenge_listener, challenge_router)
+            .with_graceful_shutdown(async move {
+                wait_for_shutdown(&mut challenge_shutdown_rx).await;
+            });
+        let mut acme_shutdown_rx = shutdown_rx.clone();
+        let acme_task = async move {
+            tokio::select! {
+                res = acme_state_future => res,
+                () = wait_for_shutdown(&mut acme_shutdown_rx) => Ok(()),
+            }
+        };
         tokio::try_join!(
             async { https_server.await.map_err(anyhow::Error::from) },
             async { challenge_server.await.map_err(anyhow::Error::from) },
-            acme_state_future,
+            acme_task,
         )?;
     } else if let Some(tls) = &config.tls {
         let tls_config =
@@ -2253,21 +2337,30 @@ async fn serve_application_router(
             tls.key_path.clone(),
             STATIC_TLS_RELOAD_INTERVAL,
         ));
-        if let Some(readiness) = readiness {
+        if let Some(readiness) = &readiness {
             readiness.set_ready(true);
         }
+        let handle = axum_server::Handle::new();
+        spawn_axum_server_shutdown(handle.clone(), readiness, shutdown_rx);
         axum_server::from_tcp_rustls(listener.into_std()?, tls_config)?
+            .handle(handle)
             .serve(router.into_make_service_with_connect_info::<std::net::SocketAddr>())
             .await?;
     } else {
         tracing::info!(addr = %config.http_bind_addr, "http server listening");
-        if let Some(readiness) = readiness {
+        if let Some(readiness) = &readiness {
             readiness.set_ready(true);
         }
         axum::serve(
             listener,
             router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
         )
+        .with_graceful_shutdown(async move {
+            wait_for_shutdown(&mut shutdown_rx).await;
+            if let Some(readiness) = readiness {
+                readiness.set_ready(false);
+            }
+        })
         .await?;
     }
     Ok(())
@@ -2344,6 +2437,7 @@ async fn watch_static_tls(
 /// challenge tokens only, as in the relay-only mode. Both certificates are
 /// reloaded without a restart: the static files are polled and the relay
 /// certificate is renewed in the background.
+#[allow(clippy::too_many_arguments)]
 async fn serve_relay_dns01_with_static_tls(
     config: &Config,
     acme: &playarr_config::AcmeConfig,
@@ -2352,6 +2446,7 @@ async fn serve_relay_dns01_with_static_tls(
     listener: tokio::net::TcpListener,
     router: axum::Router,
     readiness: Option<playarr_api::ReadinessState>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 
@@ -2403,7 +2498,10 @@ async fn serve_relay_dns01_with_static_tls(
     if let Some(readiness) = &readiness {
         readiness.set_ready(true);
     }
+    let handle = axum_server::Handle::new();
+    spawn_axum_server_shutdown(handle.clone(), readiness, shutdown_rx);
     axum_server::from_tcp(listener.into_std()?)?
+        .handle(handle)
         .acceptor(acceptor)
         .serve(router.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .await
@@ -2531,6 +2629,7 @@ async fn serve_relay_dns01(
     listener: tokio::net::TcpListener,
     router: axum::Router,
     readiness: Option<playarr_api::ReadinessState>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     use axum_server::tls_rustls::{RustlsAcceptor, RustlsConfig};
 
@@ -2645,7 +2744,10 @@ async fn serve_relay_dns01(
     if let Some(readiness) = &readiness {
         readiness.set_ready(true);
     }
+    let handle = axum_server::Handle::new();
+    spawn_axum_server_shutdown(handle.clone(), readiness, shutdown_rx);
     let server = axum_server::from_tcp(listener.into_std()?)?
+        .handle(handle)
         .acceptor(acceptor)
         .serve(router.into_make_service_with_connect_info::<std::net::SocketAddr>());
     tokio::select! {
@@ -3478,7 +3580,10 @@ async fn spawn_metrics_listener(
 /// Worker-only role: no public API router, but still a real HTTP listener
 /// (`GET /healthz`) so a process supervisor/orchestrator has something to
 /// probe rather than only inferring liveness from the process existing.
-async fn run_minimal_health_listener(config: &Config) -> anyhow::Result<()> {
+async fn run_minimal_health_listener(
+    config: &Config,
+    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+) -> anyhow::Result<()> {
     let router = axum::Router::new().route(
         "/healthz",
         axum::routing::get(|| async { axum::http::StatusCode::OK }),
@@ -3486,7 +3591,11 @@ async fn run_minimal_health_listener(config: &Config) -> anyhow::Result<()> {
     tracing::info!(addr = %config.http_bind_addr, "worker-only minimal health listener starting");
     let listener = tokio::net::TcpListener::bind(config.http_bind_addr).await?;
     tracing::info!(addr = %config.http_bind_addr, "worker-only minimal health listener listening");
-    axum::serve(listener, router).await?;
+    axum::serve(listener, router)
+        .with_graceful_shutdown(async move {
+            wait_for_shutdown(&mut shutdown_rx).await;
+        })
+        .await?;
     Ok(())
 }
 
@@ -4038,5 +4147,79 @@ mod bootstrap_tests {
         assert_eq!(proxies.len(), 2);
         assert_eq!(proxies[0].to_string(), "127.0.0.1/32");
         assert_eq!(proxies[1].to_string(), "203.0.113.0/24");
+    }
+
+    #[tokio::test]
+    async fn graceful_shutdown_drains_in_flight_http_request_and_flips_readiness() {
+        let readiness = playarr_api::ReadinessState::new();
+        readiness.set_ready(true);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+        let started_tx = Arc::new(tokio::sync::Mutex::new(Some(started_tx)));
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let release_rx = Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+
+        let router = axum::Router::new().route(
+            "/slow",
+            axum::routing::get({
+                let started_tx = started_tx.clone();
+                let release_rx = release_rx.clone();
+                move || {
+                    let started_tx = started_tx.clone();
+                    let release_rx = release_rx.clone();
+                    async move {
+                        if let Some(tx) = started_tx.lock().await.take() {
+                            let _ = tx.send(());
+                        }
+                        if let Some(rx) = release_rx.lock().await.take() {
+                            let _ = rx.await;
+                        }
+                        "drained-ok"
+                    }
+                }
+            }),
+        );
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+        let server_readiness = readiness.clone();
+        let server_task = tokio::spawn(async move {
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async move {
+                    wait_for_shutdown(&mut shutdown_rx).await;
+                    server_readiness.set_ready(false);
+                })
+                .await
+                .unwrap();
+        });
+
+        let client = reqwest::Client::new();
+        let req_task = tokio::spawn(async move {
+            client
+                .get(format!("http://{addr}/slow"))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap()
+        });
+
+        // Wait until the handler is actively running, then trigger shutdown.
+        started_rx.await.unwrap();
+        shutdown_tx.send(true).unwrap();
+
+        // Give the shutdown future a moment to flip readiness before releasing the handler.
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(
+            !readiness.is_ready(),
+            "readiness must flip to false as soon as shutdown starts"
+        );
+
+        // Release the in-flight request; it must complete cleanly instead of being dropped.
+        release_tx.send(()).unwrap();
+        let body = req_task.await.unwrap();
+        assert_eq!(body, "drained-ok");
+        server_task.await.unwrap();
     }
 }

@@ -943,6 +943,16 @@ pub struct AppState {
     /// Root folders and the unsorted-folder scan cache (`folders.rs`,
     /// `folder_scan.rs`).
     pub folder_repo: Arc<dyn playarr_db::FolderRepo>,
+    /// Shared secret required on `POST /webhooks/{instance_id}`
+    /// (`PLAYARR_WEBHOOK_SECRET`). When `None` or empty, the webhook endpoint
+    /// fails closed with 503.
+    pub webhook_secret: Option<playarr_model::Sensitive<String>>,
+    /// Per-instance rate limiter for webhook-triggered calendar refreshes.
+    pub webhook_refresh_limiter: Arc<webhooks::WebhookRefreshLimiter>,
+    /// Bounded per-IP rate limiter for unauthenticated `POST /api/v1/oauth/device/code`.
+    pub device_code_limiter: Arc<oauth::DeviceCodeRateLimiter>,
+    /// Bounded, TTL-evicted replay cache for signed `/api/v1/peer/*` nonces.
+    pub peer_replay_cache: Arc<peer_extractor::PeerReplayCache>,
 }
 
 impl FromRef<AppState> for ReadinessState {
