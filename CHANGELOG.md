@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fixed `CalendarScreen.test.tsx` in Fire TV to derive the expected month label from the current date instead of hardcoding `Oct 2026`, and isolated `sudo -H` environment paths (`HOME`, `DOTNET_CLI_HOME`, `TMPDIR`, `XDG_*`, `NUGET_PACKAGES`) during Tizen workload installation so root-owned `.dotnet` directories do not block the .NET 8.0.32+ `NuGet-Migrations` mutex (`mo-yiwca0`, `22.10913`).
 - Updated backend lockfile dependencies (`zip`, `url`, `serde_json`, `serde`, `pin-project-lite`, `rustix`, `cookie`, `chacha20`, `quinn-proto`, `quinn-udp`) and documented non-upgradeable advisories in `backend/deny.toml` (`RUSTSEC-2026-0459`, `RUSTSEC-2026-0543`, `RUSTSEC-2026-0555`, `RUSTSEC-2026-0620`) to restore `cargo deny check` (`mo-yiwca0`, `22.10913`).
 - TV web: pressing Left on the right-hand action panel (Filters, Create) of an empty page, such as Playlists with no playlists, now moves focus to the nav rail instead of trapping it.
 - Android phone: agenda entry lines sit at the web's pitch, and the agenda panel reaches the top of the screen.
