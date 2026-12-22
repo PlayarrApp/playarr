@@ -547,7 +547,7 @@ jobs:
           set -euo pipefail
           test -f clients/sailfish/harbour-playarr.pro
           test -f clients/sailfish/tests/tests.pro
-          find clients/sailfish/qml -name '*.qml' -print0 | xargs -0 -r test -n
+          find clients/sailfish/qml -name '*.qml' -print0 | xargs -0 -r -n1 test -s
           if command -v qmllint >/dev/null 2>&1; then
             find clients/sailfish/qml -name '*.qml' -print0 | xargs -0 -r qmllint
           else
