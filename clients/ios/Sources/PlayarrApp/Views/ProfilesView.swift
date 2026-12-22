@@ -36,6 +36,8 @@ private final class ProfilesViewModel {
         do {
             try await environment.switchProfile(profile, pin: pin)
             return true
+        } catch AppEnvironment.ProfileSwitchError.needsSignIn {
+            try? await environment.beginAccountSignIn()
         } catch let error as APIError {
             errorMessage = error.displayMessage
         } catch {
@@ -418,6 +420,8 @@ struct ProfilesView: View {
     private func choose(_ profile: AvailableProfile) {
         if profile.isCurrent {
             onHome()
+        } else if !viewModel.environment.hasSavedSession(for: profile.id) {
+            Task { try? await viewModel.environment.beginAccountSignIn() }
         } else if profile.pinLocked {
             pinProfile = profile
         } else {

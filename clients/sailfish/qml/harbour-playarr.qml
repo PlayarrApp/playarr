@@ -41,5 +41,7 @@ ApplicationWindow {
         target: Api
         // The signed-in profile was removed or its refresh token revoked.
         onSessionChanged: if (!Api.signedIn && pageStack.depth > 0 && pageStack.currentPage.objectName !== "link") app.showStart()
+        // The active profile's PIN unlock lease expired (403 pin_required): open the PIN prompt.
+        onPinRequired: if (!pageStack.currentPage || pageStack.currentPage.objectName !== "pin") pageStack.push(Qt.resolvedUrl("pages/PinPage.qml"), { profile: profile })
     }
 }

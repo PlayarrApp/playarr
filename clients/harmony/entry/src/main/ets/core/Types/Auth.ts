@@ -76,6 +76,16 @@ export interface RefreshRequest {
 }
 
 /**
+ * `POST /api/v1/auth/unlock` request body. Unlocks an idle PIN-locked session
+ * without clearing stored tokens or forcing re-pairing.
+ */
+export interface UnlockRequest {
+  device_id: string;
+  refresh_token: string;
+  pin: string;
+}
+
+/**
  * `POST /api/v1/auth/refresh` success (200) response body. `refresh_token`
  * is ROTATED -- callers must discard the old value and persist this one.
  */

@@ -1090,6 +1090,27 @@ public struct RefreshRequest: Codable, Sendable {
     }
 }
 
+/// Request body for `POST /api/v1/auth/unlock`: redeems a PIN-locked
+/// profile's stored refresh token together with its PIN to obtain an unlock
+/// lease and a rotated token pair.
+public struct UnlockRequest: Codable, Sendable {
+    public var deviceID: UUID
+    public var refreshToken: String
+    public var pin: String
+
+    enum CodingKeys: String, CodingKey {
+        case deviceID = "device_id"
+        case refreshToken = "refresh_token"
+        case pin
+    }
+
+    public init(deviceID: UUID, refreshToken: String, pin: String) {
+        self.deviceID = deviceID
+        self.refreshToken = refreshToken
+        self.pin = pin
+    }
+}
+
 /// Rotated access/refresh pair returned by `POST /api/v1/auth/refresh`.
 public struct RefreshResponse: Codable, Sendable {
     public var accessToken: String

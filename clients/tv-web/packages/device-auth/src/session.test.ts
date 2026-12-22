@@ -76,7 +76,7 @@ describe("ensureAccessToken", () => {
     });
     const store = new TokenStore();
 
-    const token = await ensureAccessToken(client, store, IDENTITY);
+    const token = await ensureAccessToken(client, store, IDENTITY, { allowTransparentLogin: true });
 
     expect(token).toBe("at-1");
     expect(loginCalls).toBe(1);
@@ -304,7 +304,7 @@ describe("ensureAccessToken", () => {
     const store = new TokenStore();
     store.set({ accessToken: "stale", refreshToken: "dead-refresh-token", tokenType: "Bearer", expiresAt: Date.now() - 1 });
 
-    const token = await ensureAccessToken(client, store, IDENTITY);
+    const token = await ensureAccessToken(client, store, IDENTITY, { allowTransparentLogin: true });
 
     expect(token).toBe("fresh-from-login");
     expect(refreshCalls).toBe(1);
@@ -330,9 +330,9 @@ describe("ensureAccessToken", () => {
     const store = new TokenStore();
 
     const [a, b, c] = await Promise.all([
-      ensureAccessToken(client, store, IDENTITY),
-      ensureAccessToken(client, store, IDENTITY),
-      ensureAccessToken(client, store, IDENTITY),
+      ensureAccessToken(client, store, IDENTITY, { allowTransparentLogin: true }),
+      ensureAccessToken(client, store, IDENTITY, { allowTransparentLogin: true }),
+      ensureAccessToken(client, store, IDENTITY, { allowTransparentLogin: true }),
     ]);
 
     expect([a, b, c]).toEqual(["at-concurrent", "at-concurrent", "at-concurrent"]);
@@ -346,7 +346,9 @@ describe("ensureAccessToken", () => {
     });
     const store = new TokenStore();
 
-    await expect(ensureAccessToken(client, store, IDENTITY)).rejects.toBeInstanceOf(ApiError);
+    await expect(
+      ensureAccessToken(client, store, IDENTITY, { allowTransparentLogin: true })
+    ).rejects.toBeInstanceOf(ApiError);
     expect(store.get()).toBeUndefined();
   });
 });
@@ -475,6 +477,7 @@ describe("ensureAccessToken with serverGroup/clientForUrl", () => {
     });
 
     const token = await ensureAccessToken(homeClient, store, IDENTITY, {
+      allowTransparentLogin: true,
       serverGroup: {
         servers: [
           { url: homeUrl, peerNodeId: PEER_HOME },
@@ -535,6 +538,7 @@ describe("ensureAccessToken with serverGroup/clientForUrl", () => {
     const primaryClient = homeFamilyClientFor(homeUrl);
 
     const token = await ensureAccessToken(primaryClient, store, IDENTITY, {
+      allowTransparentLogin: true,
       serverGroup: {
         servers: [
           { url: homeUrl, peerNodeId: PEER_HOME },
@@ -587,6 +591,7 @@ describe("ensureAccessToken with serverGroup/clientForUrl", () => {
     const primaryClient = homeFamilyClientFor("https://home.example.com");
 
     const token = await ensureAccessToken(primaryClient, store, IDENTITY, {
+      allowTransparentLogin: true,
       serverGroup: {
         servers: [
           { url: "https://home.example.com", peerNodeId: PEER_HOME },
@@ -640,6 +645,7 @@ describe("ensureAccessToken with serverGroup/clientForUrl", () => {
     const homeClient = clientFor(homeUrl);
 
     const token = await ensureAccessToken(homeClient, store, IDENTITY, {
+      allowTransparentLogin: true,
       serverGroup: { servers: [{ url: homeUrl }, { url: eastUrl }, { url: westUrl }] },
       clientForUrl: clientFor,
     });
@@ -679,6 +685,7 @@ describe("ensureAccessToken with serverGroup/clientForUrl", () => {
     store.set({ accessToken: "stale", refreshToken: "rt-stale", tokenType: "Bearer", expiresAt: Date.now() - 1 });
 
     const token = await ensureAccessToken(client, store, IDENTITY, {
+      allowTransparentLogin: true,
       serverGroup: { servers: [{ url: "https://east.example.com" }] },
       // clientForUrl deliberately omitted.
     });
@@ -721,6 +728,7 @@ describe("ensureAccessToken with serverGroup/clientForUrl", () => {
     store.set({ accessToken: "stale", refreshToken: "rt-stale", tokenType: "Bearer", expiresAt: Date.now() - 1 });
 
     const token = await ensureAccessToken(client, store, IDENTITY, {
+      allowTransparentLogin: true,
       serverGroup: undefined,
       clientForUrl: () => {
         clientForUrlCalls += 1;
@@ -780,6 +788,7 @@ describe("ensureAccessToken with serverGroup/clientForUrl", () => {
     const homeClient = clientFor(homeUrl);
 
     const token = await ensureAccessToken(homeClient, store, IDENTITY, {
+      allowTransparentLogin: true,
       serverGroup: { servers: [{ url: homeUrl }, { url: eastUrl }] },
       clientForUrl: clientFor,
     });
@@ -936,7 +945,9 @@ describe("session persistence under races and outages", () => {
       baseUrl: BASE_URL,
       fetchImpl: mockFetch(() => new Response("Method not allowed", { status: 405 })),
     });
-    const failure = await ensureAccessToken(client, store, IDENTITY).catch((error: unknown) => error);
+    const failure = await ensureAccessToken(client, store, IDENTITY, {
+      allowTransparentLogin: true,
+    }).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(ApiError);
     expect(isTransientAuthFailure(failure)).toBe(false);
   });
@@ -1000,6 +1011,44 @@ describe("session persistence under races and outages", () => {
 });
 
 describe("ensureAccessToken without transparent login", () => {
+  it("defaults allowTransparentLogin to false when nothing is stored", async () => {
+    const fetchImpl = mockFetch(async () => jsonResponse(200, {}));
+    const client = new ApiClient({ baseUrl: BASE_URL, fetchImpl });
+    await expect(ensureAccessToken(client, new TokenStore(), IDENTITY)).rejects.toMatchObject({ status: 401 });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("does not fall back to credential-less login after a refused refresh by default", async () => {
+    const paths: string[] = [];
+    const store = new TokenStore();
+    store.set({
+      accessToken: "stale",
+      refreshToken: "refused-refresh-token",
+      tokenType: "Bearer",
+      expiresAt: Date.now() - 1,
+    });
+    const client = new ApiClient({
+      baseUrl: BASE_URL,
+      fetchImpl: mockFetch(async (request) => {
+        const pathname = new URL(request.url).pathname;
+        paths.push(pathname);
+        if (pathname === "/api/v1/auth/refresh") {
+          return new Response(null, { status: 401, statusText: "unauthorized" });
+        }
+        return jsonResponse(200, {
+          access_token: "unexpected-admin-token",
+          refresh_token: "unexpected-admin-refresh",
+          token_type: "Bearer",
+          expires_in: 3600,
+          user_id: "00000000-0000-0000-0000-000000000001",
+        });
+      }),
+    });
+
+    await expect(ensureAccessToken(client, store, IDENTITY)).rejects.toBeInstanceOf(ApiError);
+    expect(paths).toEqual(["/api/v1/auth/refresh"]);
+  });
+
   it("rejects with 401 and sends no request when nothing is stored", async () => {
     const fetchImpl = mockFetch(async () => jsonResponse(200, {}));
     const client = new ApiClient({ baseUrl: BASE_URL, fetchImpl });

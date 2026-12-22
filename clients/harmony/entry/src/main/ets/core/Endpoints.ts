@@ -36,6 +36,10 @@ export function refreshUrl(): string {
   return "/api/v1/auth/refresh";
 }
 
+export function unlockUrl(): string {
+  return "/api/v1/auth/unlock";
+}
+
 // -- 4.6 Login ----------------------------------------------------------------
 
 export function loginUrl(): string {

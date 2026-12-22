@@ -127,7 +127,7 @@ final class TVAppEnvironment {
     private let hostedLinkClient: HostedDeviceLinkClient
     /// Session store plugged into `APIClient` so catalog/playback calls send
     /// `Authorization: Bearer …` after pairing.
-    private var tokenStore: TVUserDefaultsTokenStore
+    private var tokenStore: KeychainTokenStore
     /// The remembered *group* of server addresses for this Apple TV —
     /// `docs/architecture/peer-groups.md` §6.4/§7.1, §8 Phase 5. Mirrors
     /// `AppEnvironment.serverGroupStore` on the iOS target exactly (same
@@ -166,10 +166,7 @@ final class TVAppEnvironment {
         }
         deviceID = resolvedDeviceID
 
-        let store = TVUserDefaultsTokenStore(
-            defaults: defaults,
-            account: effectiveURL.absoluteString
-        )
+        let store = Self.makeTokenStore(defaults: defaults, serverURL: effectiveURL)
         tokenStore = store
 
         let configuration = Self.apiConfiguration(serverURL: effectiveURL, deviceID: resolvedDeviceID)
@@ -223,8 +220,7 @@ final class TVAppEnvironment {
         // refresh token on the first request, so the app stays signed in like the web. Only a refresh the server
         // rejects (the store is then cleared) signs the device out.
         if launchToken == nil, hasConfiguredServer {
-            if let data = defaults.data(forKey: "com.playarr.playarr.tvos.session.\(effectiveURL.absoluteString)"),
-               let saved = try? JSONDecoder().decode(StoredAuthSession.self, from: data) {
+            if let saved = store.initialSession {
                 pairingState = .signedIn
                 if saved.expiresAt <= Date().addingTimeInterval(30) {
                     Task { await self.verifyRestoredSession() }
@@ -444,6 +440,10 @@ final class TVAppEnvironment {
             expiresAt: Date().addingTimeInterval(TimeInterval(max(token.expiresIn, 60)))
         )
         try await tokenStore.storeSession(session)
+        if let subjectID = JWTClaims.subject(ofAccessToken: token.accessToken) {
+            currentUserID = subjectID.uuidString
+            try? await profileTokenStore(for: subjectID).storeSession(session)
+        }
         apiClient = APIClient(
             configuration: Self.apiConfiguration(serverURL: serverURL, deviceID: deviceID),
             tokenProvider: tokenStore,
@@ -510,10 +510,7 @@ final class TVAppEnvironment {
         hasConfiguredServer = true
         defaults.set(url.absoluteString, forKey: Self.serverURLKey)
         // Re-key the token store to this server before rebuild.
-        tokenStore = TVUserDefaultsTokenStore(
-            defaults: defaults,
-            account: url.absoluteString
-        )
+        tokenStore = Self.makeTokenStore(defaults: defaults, serverURL: url)
         apiClient = APIClient(
             configuration: Self.apiConfiguration(serverURL: url, deviceID: deviceID),
             tokenProvider: tokenStore,
@@ -564,19 +561,54 @@ final class TVAppEnvironment {
         }
     }
 
-    /// Switch to another household profile (managed-profiles login).
-    func switchToProfile(_ profile: AvailableProfile, pin: String? = nil) async throws {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
-        let response = try await apiClient.login(
-            LoginRequest(
-                deviceID: deviceID,
-                deviceName: "Playarr Apple TV",
-                clientPlatform: .ios,
-                clientVersion: version,
-                pin: pin,
-                profileUserID: profile.id
-            )
+    enum ProfileSwitchError: LocalizedError {
+        case needsPairing
+
+        var errorDescription: String? {
+            switch self {
+            case .needsPairing:
+                return "Link this TV to sign in as this profile."
+            }
+        }
+    }
+
+    private func profileTokenStore(for userID: UUID) -> KeychainTokenStore {
+        KeychainTokenStore(
+            service: Self.profileSessionService,
+            account: "\(serverURL.absoluteString)#\(userID.uuidString.lowercased())",
+            simulatorDefaults: defaults
         )
+    }
+
+    /// Switch to another household profile using its saved per-profile session
+    /// (`/api/v1/auth/refresh` or `/api/v1/auth/unlock`). Throws `ProfileSwitchError.needsPairing`
+    /// when no session is saved on this device for that profile.
+    func switchToProfile(_ profile: AvailableProfile, pin: String? = nil) async throws {
+        if profile.isCurrent || profile.id.uuidString.caseInsensitiveCompare(currentUserID) == .orderedSame {
+            return
+        }
+        let targetStore = profileTokenStore(for: profile.id)
+        guard let saved = await targetStore.currentSession() else {
+            throw ProfileSwitchError.needsPairing
+        }
+        let refreshDeviceID = JWTClaims.deviceID(ofAccessToken: saved.accessToken.exposeSecret()) ?? deviceID
+        let response: RefreshResponse
+        if let pin, !pin.isEmpty {
+            response = try await apiClient.unlock(
+                UnlockRequest(
+                    deviceID: refreshDeviceID,
+                    refreshToken: saved.refreshToken.exposeSecret(),
+                    pin: pin
+                )
+            )
+        } else {
+            response = try await apiClient.refresh(
+                RefreshRequest(
+                    deviceID: refreshDeviceID,
+                    refreshToken: saved.refreshToken.exposeSecret()
+                )
+            )
+        }
         try await applyPairedSession(
             TokenResponse(
                 accessToken: response.accessToken,
@@ -611,11 +643,22 @@ final class TVAppEnvironment {
         return profiles
     }
 
-    private func rebuildClients() {
-        tokenStore = TVUserDefaultsTokenStore(
-            defaults: defaults,
-            account: serverURL.absoluteString
+    private static let sessionService = "com.playarr.playarr.tvos.session"
+    private static let profileSessionService = "com.playarr.playarr.tvos.profile-session"
+
+    private static func makeTokenStore(defaults: UserDefaults, serverURL: URL) -> KeychainTokenStore {
+        let account = serverURL.absoluteString
+        return KeychainTokenStore(
+            service: sessionService,
+            account: account,
+            simulatorDefaults: defaults,
+            legacyDefaults: defaults,
+            legacyDefaultsKey: "com.playarr.playarr.tvos.session.\(account)"
         )
+    }
+
+    private func rebuildClients() {
+        tokenStore = Self.makeTokenStore(defaults: defaults, serverURL: serverURL)
         let configuration = Self.apiConfiguration(serverURL: serverURL, deviceID: deviceID)
         apiClient = APIClient(
             configuration: configuration,
@@ -709,32 +752,3 @@ private actor InjectedSessionProvider: AccessTokenProviding {
     func clearSession() {}
 }
 #endif
-
-/// UserDefaults-backed session store for Apple TV (simulator-safe; no
-/// Keychain entitlement required for unsigned local builds).
-actor TVUserDefaultsTokenStore: AccessTokenProviding {
-    private let defaults: UserDefaults
-    private let key: String
-    private var cached: StoredAuthSession?
-
-    init(defaults: UserDefaults, account: String) {
-        self.defaults = defaults
-        self.key = "com.playarr.playarr.tvos.session.\(account)"
-        if let data = defaults.data(forKey: key) {
-            cached = try? JSONDecoder().decode(StoredAuthSession.self, from: data)
-        }
-    }
-
-    func currentSession() -> StoredAuthSession? { cached }
-
-    func storeSession(_ session: StoredAuthSession) throws {
-        let data = try JSONEncoder().encode(session)
-        defaults.set(data, forKey: key)
-        cached = session
-    }
-
-    func clearSession() {
-        defaults.removeObject(forKey: key)
-        cached = nil
-    }
-}

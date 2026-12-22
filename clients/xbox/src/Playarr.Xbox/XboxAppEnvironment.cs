@@ -123,6 +123,34 @@ namespace Playarr.Xbox
         }
 
         /// <summary>
+        /// Redeems the stored refresh token together with a profile PIN via
+        /// <c>POST /api/v1/auth/unlock</c> after a <c>403 pin_required</c> lease expiry.
+        /// </summary>
+        public async Task UnlockCurrentSessionAsync(string pin, CancellationToken cancellationToken = default)
+        {
+            var existing = await _tokenStore.GetSessionAsync(cancellationToken).ConfigureAwait(false);
+            if (existing is null)
+            {
+                throw new ApiException(ApiErrorKind.Unauthorized, "No stored session to unlock.");
+            }
+
+            var deviceId = JwtClaims.DeviceId(existing.AccessToken.ExposeSecret()) ?? _deviceId;
+            var refreshed = await _apiClient.UnlockAsync(new UnlockRequest
+            {
+                DeviceId = deviceId,
+                RefreshToken = existing.RefreshToken.ExposeSecret(),
+                Pin = pin,
+            }, cancellationToken).ConfigureAwait(false);
+
+            var updated = new StoredAuthSession(
+                refreshed.AccessToken,
+                refreshed.RefreshToken,
+                refreshed.TokenType,
+                DateTimeOffset.UtcNow.AddSeconds(Math.Max(refreshed.ExpiresIn, 60)));
+            await _tokenStore.StoreSessionAsync(updated, cancellationToken).ConfigureAwait(false);
+        }
+
+        /// <summary>
         /// Validates and normalises <paramref name="address"/>, persists it,
         /// rebuilds <see cref="ApiClient"/> and the device-flow client
         /// against it, signs out, and forgets the known-server group -- a
