@@ -22,7 +22,7 @@ dashmap = { workspace = true }
 # genuinely-concurrent callers share one rotation's result. This crate
 # otherwise has no need to depend on tokio directly (its traits are
 # already async via `async-trait`, run by whichever binary hosts them).
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "rt"] }
 # CIDR parsing/matching for the trusted-network trust tier (`login`).
 ipnet = "2"
 # IANA time zones for household schedules and budgets (`household`).

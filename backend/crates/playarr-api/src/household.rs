@@ -11,6 +11,7 @@
 //! client-supplied clock, profile or timezone.
 
 use std::collections::HashSet;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration as StdDuration, Instant};
 
@@ -22,11 +23,11 @@ use dashmap::DashMap;
 use playarr_auth::household::{
     content_decision, local_day, time_decision, ContentDecision, TimeDecision, TimeOverrides,
 };
-use playarr_auth::PasswordVerifier;
 use playarr_catalog::WorkGate;
 use playarr_db::{ApprovalRepo, HouseholdUsageRepo, PinAttemptRepo};
 use playarr_model::{Approval, ApprovalKind, ApprovalStatus, MediaFile, Policy, Work};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -445,6 +446,104 @@ impl HouseholdState {
             tracing::warn!(%error, "failed to reset PIN failures");
         }
     }
+
+    fn login_lock_seconds(failures: u32, threshold: u32) -> Option<i64> {
+        const LOGIN_BASE_LOCK_SECONDS: i64 = 5;
+        const LOGIN_MAX_LOCK_SECONDS: i64 = 15 * 60;
+        (failures >= threshold).then(|| {
+            let doublings = (failures - threshold).min(10);
+            (LOGIN_BASE_LOCK_SECONDS << doublings).min(LOGIN_MAX_LOCK_SECONDS)
+        })
+    }
+
+    fn login_bucket_key(namespace: &str, value: &str) -> Uuid {
+        let mut hasher = Sha256::new();
+        hasher.update(b"playarr:login-throttle:");
+        hasher.update(namespace.as_bytes());
+        hasher.update(b":");
+        hasher.update(value.as_bytes());
+        let digest = hasher.finalize();
+        let mut bytes = [0u8; 16];
+        bytes.copy_from_slice(&digest[..16]);
+        Uuid::from_bytes(bytes)
+    }
+
+    fn login_keys(source_ip: IpAddr, username: &str) -> [(Uuid, Uuid, u32); 3] {
+        const LOGIN_PAIR_THRESHOLD: u32 = 5;
+        const LOGIN_ACCOUNT_THRESHOLD: u32 = 10;
+        const LOGIN_IP_THRESHOLD: u32 = 20;
+        let normalized_user = username.trim().to_ascii_lowercase();
+        let ip_key = Self::login_bucket_key("ip", &source_ip.to_string());
+        let user_key = Self::login_bucket_key("user", &normalized_user);
+        let any_ip = Self::login_bucket_key("any", "ip");
+        let any_user = Self::login_bucket_key("any", "user");
+        [
+            (ip_key, user_key, LOGIN_PAIR_THRESHOLD),
+            (any_ip, user_key, LOGIN_ACCOUNT_THRESHOLD),
+            (ip_key, any_user, LOGIN_IP_THRESHOLD),
+        ]
+    }
+
+    /// Err(429 `too_many_requests`) while the `(source_ip, username)` pair,
+    /// the target account, or the source IP is in exponential backoff.
+    pub async fn ensure_login_not_locked(
+        &self,
+        source_ip: IpAddr,
+        username: &str,
+    ) -> Result<(), ApiError> {
+        let now = self.clock.now();
+        let mut max_locked_until: Option<DateTime<Utc>> = None;
+        for (caller, target, _) in Self::login_keys(source_ip, username) {
+            if let Some(state) = self
+                .pins
+                .find(caller, target)
+                .await
+                .map_err(|e| ApiError::internal(format!("login throttle lookup failed: {e}")))?
+            {
+                if let Some(until) = state.locked_until.filter(|until| *until > now) {
+                    max_locked_until = Some(match max_locked_until {
+                        Some(existing) => existing.max(until),
+                        None => until,
+                    });
+                }
+            }
+        }
+        if let Some(until) = max_locked_until {
+            return Err(login_throttled(until, now));
+        }
+        Ok(())
+    }
+
+    pub async fn record_login_failure(&self, source_ip: IpAddr, username: &str) {
+        let now = self.clock.now();
+        for (caller, target, threshold) in Self::login_keys(source_ip, username) {
+            let lock = move |failures: u32| {
+                Self::login_lock_seconds(failures, threshold).map(|s| now + Duration::seconds(s))
+            };
+            if let Err(error) = self.pins.record_failure(caller, target, now, &lock).await {
+                tracing::warn!(%error, "failed to record login failure");
+            }
+        }
+    }
+
+    pub async fn reset_login_failures(&self, source_ip: IpAddr, username: &str) {
+        let keys = Self::login_keys(source_ip, username);
+        for (caller, target, _) in [keys[0], keys[1]] {
+            if let Err(error) = self.pins.reset(caller, target).await {
+                tracing::warn!(%error, "failed to reset login failures");
+            }
+        }
+    }
+}
+
+fn login_throttled(until: DateTime<Utc>, now: DateTime<Utc>) -> ApiError {
+    let retry = (until - now).num_seconds().max(1);
+    ApiError::new(
+        StatusCode::TOO_MANY_REQUESTS,
+        "too_many_requests",
+        "too many failed login attempts; try again later",
+    )
+    .with_details(serde_json::json!({ "retry_after_seconds": retry, "locked_until": until }))
 }
 
 fn pin_locked(until: DateTime<Utc>, now: DateTime<Utc>) -> ApiError {
@@ -888,10 +987,10 @@ pub async fn decide_approval_handler(
         .household
         .ensure_pin_not_locked(guardian.user_id, guardian.user_id)
         .await?;
-    let verified = body
-        .pin
-        .as_deref()
-        .is_some_and(|pin| playarr_auth::Argon2PasswordVerifier.verify(pin, &pin_hash));
+    let verified = match body.pin.as_deref() {
+        Some(pin) => playarr_auth::verify_password_async(pin, &pin_hash).await,
+        None => false,
+    };
     if !verified {
         state
             .household

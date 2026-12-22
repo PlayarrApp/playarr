@@ -111,10 +111,30 @@ impl ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         // A full node frees a slot within seconds as clients stop or the idle
-        // reaper runs, so tell clients when to come back.
-        let retry_after = (self.body.error == "no_transcode_capacity")
-            .then_some([(axum::http::header::RETRY_AFTER, "5")]);
-        (self.status, retry_after, Json(self.body)).into_response()
+        // reaper runs, so tell clients when to come back. Rate-limited 429
+        // responses carrying `details.retry_after_seconds` also emit a standard
+        // `Retry-After` header.
+        let retry_after_value = if self.body.error == "no_transcode_capacity" {
+            Some("5".to_string())
+        } else if self.status == StatusCode::TOO_MANY_REQUESTS {
+            self.body
+                .details
+                .as_ref()
+                .and_then(|d| d.get("retry_after_seconds"))
+                .and_then(|v| v.as_i64())
+                .map(|secs| secs.max(1).to_string())
+        } else {
+            None
+        };
+        let mut response = (self.status, Json(self.body)).into_response();
+        if let Some(secs) = retry_after_value {
+            if let Ok(val) = axum::http::HeaderValue::from_str(&secs) {
+                response
+                    .headers_mut()
+                    .insert(axum::http::header::RETRY_AFTER, val);
+            }
+        }
+        response
     }
 }
 

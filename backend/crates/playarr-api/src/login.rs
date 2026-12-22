@@ -249,7 +249,8 @@ fn resolve_login_source_ip(
         })),
         (status = 400, description = "credentials_required | pin_required"),
         (status = 401, description = "untrusted_network | invalid_credentials | invalid_pin | account_disabled"),
-        (status = 403, description = "authenticated, but this account has no Playarr streaming access")
+        (status = 403, description = "authenticated, but this account has no Playarr streaming access"),
+        (status = 429, description = "Too many failed login attempts (with Retry-After)")
     )
 )]
 pub async fn login_handler(
@@ -287,6 +288,16 @@ pub async fn login_handler(
         _ => None,
     };
 
+    let full_account_username = matches!(*state.auth_mode, AuthMode::FullAccount)
+        .then_some(body.username.as_deref())
+        .flatten();
+    if let Some(username) = full_account_username {
+        state
+            .household
+            .ensure_login_not_locked(source_ip, username)
+            .await?;
+    }
+
     let ctx = LoginContext {
         source_ip,
         credentials,
@@ -296,7 +307,7 @@ pub async fn login_handler(
     };
 
     let verifier = Argon2PasswordVerifier;
-    let outcome = evaluate_login(
+    let outcome = match evaluate_login(
         &state.auth_mode,
         ctx,
         state.user_directory.as_ref(),
@@ -304,7 +315,28 @@ pub async fn login_handler(
         &state.sessions,
         state.refresh_ttl,
     )
-    .await?;
+    .await
+    {
+        Ok(outcome) => {
+            if let Some(username) = full_account_username {
+                state
+                    .household
+                    .reset_login_failures(source_ip, username)
+                    .await;
+            }
+            outcome
+        }
+        Err(err) => {
+            if let (Some(username), LoginError::InvalidCredentials) = (full_account_username, &err)
+            {
+                state
+                    .household
+                    .record_login_failure(source_ip, username)
+                    .await;
+            }
+            return Err(err.into());
+        }
+    };
 
     // See the module doc comment's "Streaming-access gate" section. Runs
     // after `evaluate_login` (which already minted a real session/refresh
@@ -706,5 +738,180 @@ apiVersion = "1"
         );
         let resp = custom_router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn full_account_login_throttles_repeated_failures_with_429_and_retry_after() {
+        let (_router, state) = test_state().await;
+        let user_id = Uuid::new_v4();
+        let policy_id = Uuid::new_v4();
+        let policy = playarr_model::Policy {
+            id: policy_id,
+            name: "stream".to_string(),
+            library_allow: vec![],
+            group_library_allow: vec![],
+            blocked_folders: vec![],
+            max_rating: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
+            can_stream: true,
+            can_request: false,
+            can_transcode: true,
+            can_download: false,
+            can_delete: false,
+            can_share_public: false,
+            device_allow: vec![],
+            max_concurrent_sessions: None,
+            access_schedule: None,
+            household: Default::default(),
+            is_admin: false,
+        };
+        state.app.policy_repo.upsert(&policy).await.unwrap();
+        let user = playarr_model::User {
+            id: user_id,
+            username: "throttled-user".to_string(),
+            display_name: "Throttled User".to_string(),
+            email: None,
+            password_hash: playarr_model::Sensitive::new(playarr_auth::login::hash_password(
+                "correct-password",
+            )),
+            policy_id,
+            created_at: Utc::now(),
+            disabled: false,
+            preferred_audio_language: playarr_model::DEFAULT_PREFERRED_AUDIO_LANGUAGE.to_string(),
+        };
+        state.app.user_repo.upsert(&user).await.unwrap();
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::FullAccount);
+        let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let peer = SocketAddr::from(([198, 51, 100, 42], 51234));
+        for attempt in 1..=5 {
+            let body = serde_json::json!({
+                "username": "throttled-user",
+                "password": "wrong-password",
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            });
+            let resp = custom_router
+                .clone()
+                .oneshot(request_from(peer, body))
+                .await
+                .unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::UNAUTHORIZED,
+                "attempt {attempt} should return 401 before threshold lockout triggers"
+            );
+        }
+
+        // 6th attempt is throttled with 429 + Retry-After header.
+        let body = serde_json::json!({
+            "username": "throttled-user",
+            "password": "correct-password",
+            "device_id": Uuid::new_v4(),
+            "device_name": "test browser",
+            "client_platform": "web",
+            "client_version": "1.0.0",
+        });
+        let resp = custom_router
+            .clone()
+            .oneshot(request_from(peer, body))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(
+            resp.headers().get(axum::http::header::RETRY_AFTER).is_some(),
+            "429 login throttle response must include Retry-After header"
+        );
+    }
+
+    #[tokio::test]
+    async fn full_account_login_returns_identical_generic_error_for_unknown_wrong_password_and_disabled(
+    ) {
+        let (_router, state) = test_state().await;
+        let policy_id = Uuid::new_v4();
+        let policy = playarr_model::Policy {
+            id: policy_id,
+            name: "stream".to_string(),
+            library_allow: vec![],
+            group_library_allow: vec![],
+            blocked_folders: vec![],
+            max_rating: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
+            can_stream: true,
+            can_request: false,
+            can_transcode: true,
+            can_download: false,
+            can_delete: false,
+            can_share_public: false,
+            device_allow: vec![],
+            max_concurrent_sessions: None,
+            access_schedule: None,
+            household: Default::default(),
+            is_admin: false,
+        };
+        state.app.policy_repo.upsert(&policy).await.unwrap();
+        for (username, disabled) in [("active-user", false), ("disabled-user", true)] {
+            let user = playarr_model::User {
+                id: Uuid::new_v4(),
+                username: username.to_string(),
+                display_name: username.to_string(),
+                email: None,
+                password_hash: playarr_model::Sensitive::new(playarr_auth::login::hash_password(
+                    "shared-secret",
+                )),
+                policy_id,
+                created_at: Utc::now(),
+                disabled,
+                preferred_audio_language: playarr_model::DEFAULT_PREFERRED_AUDIO_LANGUAGE
+                    .to_string(),
+            };
+            state.app.user_repo.upsert(&user).await.unwrap();
+        }
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::FullAccount);
+        let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let mut bodies = Vec::new();
+        for (idx, (username, password)) in [
+            ("unknown-user", "anything"),
+            ("active-user", "wrong-secret"),
+            ("disabled-user", "shared-secret"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let body = serde_json::json!({
+                "username": username,
+                "password": password,
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            });
+            let resp = custom_router
+                .clone()
+                .oneshot(request_from(
+                    SocketAddr::from(([198, 51, 100, 10 + idx as u8], 51234)),
+                    body,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            bodies.push(json);
+        }
+
+        assert_eq!(bodies[0], bodies[1]);
+        assert_eq!(bodies[1], bodies[2]);
     }
 }

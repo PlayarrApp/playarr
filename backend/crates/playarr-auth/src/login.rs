@@ -10,12 +10,14 @@
 //! module only judges it, plus mints the resulting session.
 
 use std::net::IpAddr;
+use std::sync::LazyLock;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use dashmap::DashMap;
 use ipnet::IpNet;
 use playarr_model::{Device, Session, User};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::refresh::{RefreshError, RefreshTokenService};
@@ -114,17 +116,46 @@ pub trait UserDirectory: Send + Sync {
     async fn find_by_id(&self, id: Uuid) -> Result<Option<User>, LoginError>;
 }
 
+/// Bounds concurrent CPU-heavy Argon2id verifications so a burst of login or
+/// PIN attempts cannot saturate every blocking thread on the host.
+static ARGON2_PERMITS: Semaphore = Semaphore::const_new(4);
+
+/// Pre-computed Argon2id PHC hash verified when a login references an unknown
+/// username or profile id, so failed lookups execute the same CPU-bound hash
+/// check as real accounts and do not reveal valid usernames by timing.
+static DUMMY_PASSWORD_HASH: LazyLock<String> =
+    LazyLock::new(|| hash_password("playarr-dummy-login-timing-equalizer"));
+
+/// Verifies an Argon2id PHC hash on Tokio's blocking pool with bounded
+/// concurrency so HTTP handlers never stall async worker threads.
+pub async fn verify_password_async(candidate: &str, phc_hash: &str) -> bool {
+    let Ok(_permit) = ARGON2_PERMITS.acquire().await else {
+        return false;
+    };
+    let candidate = candidate.to_owned();
+    let phc_hash = phc_hash.to_owned();
+    tokio::task::spawn_blocking(move || Argon2PasswordVerifier.verify(&candidate, &phc_hash))
+        .await
+        .unwrap_or(false)
+}
+
 /// Verifies a plaintext secret (a password, or a managed-profile PIN)
 /// against a stored hash. A trait so tests aren't forced to pay Argon2's
 /// deliberately-slow cost and so the hashing algorithm can evolve without
 /// touching `evaluate_login`.
+#[async_trait]
 pub trait PasswordVerifier: Send + Sync {
     fn verify(&self, candidate: &str, phc_hash: &str) -> bool;
+
+    async fn verify_async(&self, candidate: &str, phc_hash: &str) -> bool {
+        self.verify(candidate, phc_hash)
+    }
 }
 
 /// The real verifier: `password_hash`/PIN values are Argon2id PHC strings.
 pub struct Argon2PasswordVerifier;
 
+#[async_trait]
 impl PasswordVerifier for Argon2PasswordVerifier {
     fn verify(&self, candidate: &str, phc_hash: &str) -> bool {
         use argon2::password_hash::PasswordHash;
@@ -136,6 +167,10 @@ impl PasswordVerifier for Argon2PasswordVerifier {
         Argon2::default()
             .verify_password(candidate.as_bytes(), &parsed)
             .is_ok()
+    }
+
+    async fn verify_async(&self, candidate: &str, phc_hash: &str) -> bool {
+        verify_password_async(candidate, phc_hash).await
     }
 }
 
@@ -247,25 +282,41 @@ pub async fn evaluate_login(
         }
         AuthMode::ManagedProfiles => {
             let pin = ctx.pin.ok_or(LoginError::PinRequired)?;
-            let user = directory
-                .find_by_id(pin.profile_user_id)
-                .await?
-                .ok_or(LoginError::InvalidPin)?;
-            if !verifier.verify(pin.pin, user.password_hash.expose_secret()) {
-                return Err(LoginError::InvalidPin);
+            match directory.find_by_id(pin.profile_user_id).await? {
+                Some(user) => {
+                    let valid = verifier
+                        .verify_async(pin.pin, user.password_hash.expose_secret())
+                        .await;
+                    if !valid || user.disabled {
+                        return Err(LoginError::InvalidPin);
+                    }
+                    user
+                }
+                None => {
+                    let _ = verifier.verify_async(pin.pin, &DUMMY_PASSWORD_HASH).await;
+                    return Err(LoginError::InvalidPin);
+                }
             }
-            user
         }
         AuthMode::FullAccount => {
             let credentials = ctx.credentials.ok_or(LoginError::CredentialsRequired)?;
-            let user = directory
-                .find_by_username(credentials.username)
-                .await?
-                .ok_or(LoginError::InvalidCredentials)?;
-            if !verifier.verify(credentials.password, user.password_hash.expose_secret()) {
-                return Err(LoginError::InvalidCredentials);
+            match directory.find_by_username(credentials.username).await? {
+                Some(user) => {
+                    let valid = verifier
+                        .verify_async(credentials.password, user.password_hash.expose_secret())
+                        .await;
+                    if !valid || user.disabled {
+                        return Err(LoginError::InvalidCredentials);
+                    }
+                    user
+                }
+                None => {
+                    let _ = verifier
+                        .verify_async(credentials.password, &DUMMY_PASSWORD_HASH)
+                        .await;
+                    return Err(LoginError::InvalidCredentials);
+                }
             }
-            user
         }
     };
 
@@ -519,7 +570,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn disabled_account_is_denied_even_with_correct_password() {
+    async fn disabled_account_is_denied_with_generic_error_even_with_correct_password() {
         let directory = FakeUserDirectory::default();
         directory.insert(user("suspended", "hunter2", true));
         let sessions = sessions();
@@ -537,7 +588,42 @@ mod tests {
             Duration::days(30),
         )
         .await;
-        assert!(matches!(err, Err(LoginError::AccountDisabled)));
+        // Must return InvalidCredentials (not AccountDisabled) so an attacker
+        // cannot confirm a disabled user's password or enumerate accounts.
+        assert!(matches!(err, Err(LoginError::InvalidCredentials)));
+    }
+
+    #[tokio::test]
+    async fn unknown_username_still_runs_password_verifier_to_prevent_timing_oracle() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingVerifier(AtomicUsize);
+        impl PasswordVerifier for CountingVerifier {
+            fn verify(&self, _candidate: &str, _phc_hash: &str) -> bool {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                false
+            }
+        }
+
+        let directory = FakeUserDirectory::default();
+        let sessions = sessions();
+        let verifier = CountingVerifier(AtomicUsize::new(0));
+        let mut c = ctx("198.51.100.1".parse().unwrap());
+        c.credentials = Some(Credentials {
+            username: "does-not-exist",
+            password: "wrong",
+        });
+        let err = evaluate_login(
+            &AuthMode::FullAccount,
+            c,
+            &directory,
+            &verifier,
+            &sessions,
+            Duration::days(30),
+        )
+        .await;
+        assert!(matches!(err, Err(LoginError::InvalidCredentials)));
+        assert_eq!(verifier.0.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

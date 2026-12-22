@@ -17,7 +17,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
-use playarr_auth::PasswordVerifier;
 use playarr_model::{
     Policy, ProfileAvatarKind, ProfileAvatarPreference, Sensitive, User, UserInvite,
     UserInviteRequest, UserInviteRequestStatus,
@@ -1660,8 +1659,7 @@ pub async fn verify_profile_pin_handler(
         return Ok(Json(VerifyProfilePinResponse { verified: true }));
     };
 
-    let verifier = playarr_auth::Argon2PasswordVerifier;
-    if !verifier.verify(&body.pin, &pin_hash) {
+    if !playarr_auth::verify_password_async(&body.pin, &pin_hash).await {
         state
             .household
             .record_pin_failure(streaming.user_id, id)
