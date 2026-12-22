@@ -21,6 +21,7 @@ import {
   decodeAccessTokenDeviceId,
   decodeAccessTokenUserId,
   ensureAccessToken,
+  isSessionBoundToServer,
   isTransientAuthFailure,
   getOrCreateDeviceId,
   toStoredSession,
@@ -323,7 +324,8 @@ function storedSessionsEqual(left: StoredSession, right: StoredSession): boolean
     left.accessToken === right.accessToken &&
     left.refreshToken === right.refreshToken &&
     left.tokenType === right.tokenType &&
-    left.expiresAt === right.expiresAt
+    left.expiresAt === right.expiresAt &&
+    left.serverUrl === right.serverUrl
   );
 }
 
@@ -623,6 +625,33 @@ const ApiClientContext = createContext<ApiClientContextValue | null>(null);
  * `KnownServerGroup` is remembered at all (§7.3's rollout invariant) --
  * see that function's own doc comment.
  */
+function canonicalServerUrl(url: string): string {
+  return normaliseApiBaseUrl(publicIpv4RelayUrl(url));
+}
+
+function groupContainsServer(
+  group: ReturnType<typeof readKnownServers>,
+  serverUrl: string | undefined
+): boolean {
+  if (!group || !serverUrl) return false;
+  const target = canonicalServerUrl(serverUrl);
+  if (group.lastGoodUrl && canonicalServerUrl(group.lastGoodUrl) === target) return true;
+  return group.servers.some((entry) => canonicalServerUrl(entry.url) === target);
+}
+
+function groupForServer(serverUrl: string): ReturnType<typeof readKnownServers> {
+  const group = readKnownServers();
+  return groupContainsServer(group, serverUrl) ? group : undefined;
+}
+
+function activeSessionServerUrl(): string | undefined {
+  const storedSession = new TokenStore().get();
+  if (storedSession?.serverUrl) return canonicalServerUrl(storedSession.serverUrl);
+  const marker = readActiveProfileMarker();
+  if (marker?.apiBaseUrl) return canonicalServerUrl(marker.apiBaseUrl);
+  return undefined;
+}
+
 function resolveLegacyInitialApiBaseUrl(): string {
   const stored = getStoredApiBaseUrl();
   if (stored) return publicIpv4RelayUrl(stored);
@@ -641,7 +670,7 @@ function resolveLegacyInitialApiBaseUrl(): string {
 
   // A saved sign-in knows its own server. Without this, a hosted page (one that serves no API itself) with a
   // saved session but no stored base address would send sign-in and token calls to its own origin (405).
-  const savedServer = readActiveProfileMarker()?.apiBaseUrl;
+  const savedServer = readActiveProfileMarker()?.apiBaseUrl ?? activeSessionServerUrl();
   if (savedServer) return savedServer;
 
   return window.location.origin;
@@ -652,22 +681,18 @@ function resolveLegacyInitialApiBaseUrl(): string {
  * peer-groups.md` §7.3: group-aware first, before falling back to
  * `resolveLegacyInitialApiBaseUrl`'s chain above. A remembered
  * `KnownServerGroup`'s `lastGoodUrl` (or, absent that, its first `servers[]`
- * entry) wins over the legacy single-key/query-param/origin chain: once a
- * group is known, it is a strictly more specific answer to "which server"
- * than a same-origin guess or a stale legacy key. This is a synchronous
- * *best guess*, deliberately not a network probe -- see the `useEffect`
- * below (`ApiClientProvider`'s body) for the actual `resolveReachableServer`
- * verification/self-heal, which runs in the background so this function
- * stays a plain, synchronous `useState` lazy initializer exactly as it
- * always has (no added render pass for *any* client, grouped or not).
- * Falls through to `resolveLegacyInitialApiBaseUrl` untouched when no group
- * is remembered at all: the rollout invariant -- a client that has never
- * been grouped resolves exactly as it does today, byte for byte.
+ * entry) wins over the legacy single-key/query-param/origin chain only when
+ * there is no active session or the group contains the active session's server.
+ * An unrelated group is ignored so a foreign server cannot hijack an existing
+ * signed-in session.
  */
 export function resolveInitialApiBaseUrl(): string {
   const group = readKnownServers();
   const knownGroupUrl = group?.lastGoodUrl ?? group?.servers[0]?.url;
-  if (knownGroupUrl) return publicIpv4RelayUrl(knownGroupUrl);
+  const activeServer = activeSessionServerUrl();
+  if (knownGroupUrl && (!activeServer || groupContainsServer(group, activeServer))) {
+    return publicIpv4RelayUrl(knownGroupUrl);
+  }
 
   return resolveLegacyInitialApiBaseUrl();
 }
@@ -731,6 +756,142 @@ function buildClientForServerGroupUrl(url: string): ApiClient {
   });
 }
 
+export interface SecondaryServerClientRecord {
+  entry: ConnectedServerClient;
+  profileName: string;
+}
+
+export function reconcileServerClients(params: {
+  client: ApiClient | null | undefined;
+  apiBaseUrl: string;
+  activeProfileKey: string | undefined;
+  storedProfileSessions: readonly StoredProfileSession[];
+  cache: Map<string, SecondaryServerClientRecord>;
+  previous: ConnectedServerClient[];
+  persistProfileSession: (
+    targetApiBaseUrl: string,
+    profileKey: string,
+    userId: string,
+    name: string,
+    deviceId: string,
+    session: StoredSession
+  ) => void;
+  fetchImpl?: typeof fetch;
+}): ConnectedServerClient[] {
+  const {
+    client,
+    apiBaseUrl,
+    activeProfileKey,
+    storedProfileSessions,
+    cache,
+    previous,
+    persistProfileSession,
+    fetchImpl = browserFetch,
+  } = params;
+  if (!client) {
+    cache.clear();
+    return [];
+  }
+  const activeSessions = activeProfileKey
+    ? storedProfileSessions.filter((profile) => profile.profileKey === activeProfileKey)
+    : [];
+  const primary: ConnectedServerClient =
+    previous[0] && previous[0].url === apiBaseUrl && previous[0].client === client
+      ? previous[0]
+      : {
+          url: apiBaseUrl,
+          label: serverLabel(apiBaseUrl),
+          client,
+          getAccessToken: (request) => client.getAccessToken(request),
+        };
+  const activeKeys = new Set<string>();
+  const secondary = activeSessions
+    .filter((profile) => profile.apiBaseUrl !== apiBaseUrl)
+    .map((profile): ConnectedServerClient => {
+      const cacheKey = `${profile.apiBaseUrl}|${profile.profileKey}|${profile.userId}|${profile.deviceId}`;
+      activeKeys.add(cacheKey);
+      const cached = cache.get(cacheKey);
+      if (cached) {
+        cached.profileName = profile.name;
+        return cached.entry;
+      }
+      const record: SecondaryServerClientRecord = {
+        profileName: profile.name,
+        entry: undefined as unknown as ConnectedServerClient,
+      };
+      const store = new ScopedTokenStore(
+        {
+          ...profile.session,
+          serverUrl: profile.session.serverUrl ?? profile.apiBaseUrl,
+        },
+        (session) => {
+          if (!session) return;
+          persistProfileSession(
+            profile.apiBaseUrl,
+            profile.profileKey,
+            profile.userId,
+            record.profileName,
+            profile.deviceId,
+            {
+              ...session,
+              serverUrl: session.serverUrl ?? profile.apiBaseUrl,
+            }
+          );
+        },
+        () => {
+          const latest = readStoredProfileSessions(profile.apiBaseUrl).find(
+            (saved) =>
+              saved.profileKey === profile.profileKey &&
+              saved.apiBaseUrl === profile.apiBaseUrl &&
+              saved.userId === profile.userId
+          )?.session;
+          return latest
+            ? { ...latest, serverUrl: latest.serverUrl ?? profile.apiBaseUrl }
+            : undefined;
+        }
+      );
+      let instance: ApiClient;
+      instance = createManagedApiClient({
+        baseUrl: profile.apiBaseUrl,
+        fetchImpl,
+        defaultHeaders: PLAYARR_PLATFORM_HEADERS,
+        getAccessToken: async (request) =>
+          ensureAccessToken(
+            instance,
+            store,
+            {
+              ...PLAYARR_LOGIN_IDENTITY,
+              deviceId: profile.deviceId,
+            },
+            {
+              ...request,
+              allowTransparentLogin: false,
+              targetServerUrl: profile.apiBaseUrl,
+            }
+          ),
+      });
+      record.entry = {
+        url: profile.apiBaseUrl,
+        label: serverLabel(profile.apiBaseUrl),
+        client: instance,
+        getAccessToken: (request) => instance.getAccessToken(request),
+      };
+      cache.set(cacheKey, record);
+      return record.entry;
+    });
+  for (const key of cache.keys()) {
+    if (!activeKeys.has(key)) cache.delete(key);
+  }
+  const next = [primary, ...secondary];
+  if (
+    previous.length === next.length &&
+    next.every((item, index) => item === previous[index])
+  ) {
+    return previous;
+  }
+  return next;
+}
+
 export function ApiClientProvider({ children }: { children: ReactNode }) {
   const { t } = useLanguage();
   // Resolvable synchronously now that same-origin (rather than an awaited
@@ -753,14 +914,18 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
   const sessionRestoredForRef = useRef<string>();
   if (sessionRestoredForRef.current !== apiBaseUrl) {
     sessionRestoredForRef.current = apiBaseUrl;
-    if (!tokenStoreRef.current.get()) {
+    const currentSession = tokenStoreRef.current.get();
+    if (!currentSession) {
       const restoredProfile = selectRestorableProfileSession(
         readStoredProfileSessions(apiBaseUrl),
         apiBaseUrl,
         readActiveProfileMarker()
       );
       if (restoredProfile) {
-        tokenStoreRef.current.set(restoredProfile.session);
+        tokenStoreRef.current.set({
+          ...restoredProfile.session,
+          serverUrl: restoredProfile.session.serverUrl ?? restoredProfile.apiBaseUrl,
+        });
         writeActiveProfileMarker(restoredProfile);
       }
     }
@@ -771,25 +936,14 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
     setApiBaseUrlState(value);
   }, []);
 
-  // §7.3's group-aware initial resolution, second half: `resolveInitialApiBaseUrl`'s
-  // synchronous lazy initializer above already prefers a remembered group's
-  // `lastGoodUrl`/first server over the legacy chain, but as a best guess,
-  // with no network round trip -- keeping the ungrouped path exactly as
-  // synchronous as it always was (the rollout invariant). This effect is
-  // what actually calls `resolveReachableServer` to verify that guess and
-  // self-heal onto a different address in the same group if it was wrong
-  // (e.g. the previously-good node is down): §8's "survives node A being
-  // down by trying B then C without user action" acceptance criterion for
-  // ordinary reads, which never flow through `ensureAccessToken`'s own
-  // §7.2 retry (that only triggers on an actual token acquisition/refresh).
-  // A no-op when no group is remembered at all: reads straight through to
-  // `return` before ever touching the network. Runs once at mount against
-  // the group captured then -- ongoing mid-session failover during token
-  // acquisition is §7.2's `ensureAccessToken` retry path, not this effect
-  // re-running.
+  // §7.3's group-aware initial resolution, second half: verify the remembered
+  // group and self-heal onto a reachable peer, but never switch onto a group
+  // that does not contain the active session's server.
   useEffect(() => {
     const group = readKnownServers();
     if (!group || group.servers.length === 0) return;
+    const activeServer = activeSessionServerUrl();
+    if (activeServer && !groupContainsServer(group, activeServer)) return;
     let cancelled = false;
 
     void resolveReachableServer(group, probeServerReachable)
@@ -813,11 +967,15 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Seeded synchronously from whatever's already persisted (a page reload
-  // with a still-valid session), then kept in sync by `getAccessToken`
-  // below every time a protected request actually (re)acquires a token.
+  // with a still-valid session bound to this server or its peer group), then
+  // kept in sync by `getAccessToken` below every time a protected request
+  // actually (re)acquires a token.
   const [currentUserId, setCurrentUserId] = useState<string | undefined>(() => {
     const existing = tokenStoreRef.current?.get();
-    return existing ? decodeAccessTokenUserId(existing.accessToken) : undefined;
+    if (!existing || !isSessionBoundToServer(existing, apiBaseUrl, groupForServer(apiBaseUrl))) {
+      return undefined;
+    }
+    return decodeAccessTokenUserId(existing.accessToken);
   });
   const [currentUserName, setCurrentUserName] = useState<string | undefined>(
     readStoredCurrentUserName
@@ -975,6 +1133,7 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
           if (!activeProfile && !tokenStore.get()) {
             throw new ApiError(401, "Unauthorized", { error: "unauthorized" });
           }
+          const matchingGroup = groupForServer(apiBaseUrl);
           const token = await ensureAccessToken(
             instance,
             tokenStore,
@@ -988,12 +1147,12 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
               // account for them, or answer 400 under full-account auth. With no session
               // stored, nothing is sent at all.
               allowTransparentLogin: false,
+              targetServerUrl: apiBaseUrl,
               // §7.2: a refresh failure against `apiBaseUrl` retries the
               // same refresh token across the rest of the remembered
-              // group before falling through to a full login. A no-op
-              // (retry never fires) when nothing is remembered --
-              // `readKnownServers()` reads as `undefined`.
-              serverGroup: readKnownServers(),
+              // group before falling through to a full login, only when
+              // the remembered group actually contains `apiBaseUrl`.
+              serverGroup: matchingGroup,
               clientForUrl: buildClientForServerGroupUrl,
             }
           );
@@ -1019,19 +1178,16 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
               activeSession
             );
           }
-          // If that retry just succeeded against a different address than
-          // `apiBaseUrl` (the current server's own refresh failed, another
-          // group member's didn't), that address is now this group's
-          // `lastGoodUrl` (`withServerSuccessTracking`/`withPeerAddressSelfHealing`,
-          // §7.1) -- switch over for every future request too, not just
-          // this one token, so ordinary reads stop hitting the down peer
-          // without the viewer doing anything (§8's Phase 5 acceptance
-          // criterion). A no-op on the overwhelmingly common path where
-          // `apiBaseUrl`'s own calls are already succeeding: `lastGoodUrl`
-          // then already equals it.
-          const healedUrl = readKnownServers()?.lastGoodUrl;
-          if (healedUrl && healedUrl !== apiBaseUrl) {
-            applyApiBaseUrl(publicIpv4RelayUrl(healedUrl));
+          // If that retry just succeeded against a different address in the
+          // same peer group, switch over for future requests too. Never follow
+          // a remembered group that does not contain `apiBaseUrl`.
+          const currentGroup = groupForServer(apiBaseUrl);
+          const healedUrl = currentGroup?.lastGoodUrl;
+          if (healedUrl) {
+            const normalizedHealed = publicIpv4RelayUrl(healedUrl);
+            if (normalizedHealed !== apiBaseUrl) {
+              applyApiBaseUrl(normalizedHealed);
+            }
           }
           setAuthFailed(false);
           setCurrentUserId(userId);
@@ -1074,60 +1230,25 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
       activeProfileKey && currentUserId ? `${apiBaseUrl}|${activeProfileKey}|${currentUserId}` : undefined
     );
   }
+  // Keep one secondary ApiClient per (server, profile, user, device) key so
+  // token rotations (which update `storedProfileSessions`) never rebuild the
+  // client instance or restart active playback on a joined server.
+  const secondaryClientCacheRef = useRef(
+    new Map<string, SecondaryServerClientRecord>()
+  );
+  const previousServerClientsRef = useRef<ConnectedServerClient[]>([]);
   const serverClients = useMemo<ConnectedServerClient[]>(() => {
-    if (!client) return [];
-    const activeSessions = activeProfileKey
-      ? storedProfileSessions.filter((profile) => profile.profileKey === activeProfileKey)
-      : [];
-    const primary: ConnectedServerClient = {
-      url: apiBaseUrl,
-      label: serverLabel(apiBaseUrl),
+    const next = reconcileServerClients({
       client,
-      getAccessToken: (request) => client.getAccessToken(request),
-    };
-    const secondary = activeSessions
-      .filter((profile) => profile.apiBaseUrl !== apiBaseUrl)
-      .map((profile): ConnectedServerClient => {
-        const store = new ScopedTokenStore(
-          profile.session,
-          (session) => {
-            if (!session) return;
-            persistProfileSession(
-              profile.apiBaseUrl,
-              profile.profileKey,
-              profile.userId,
-              profile.name,
-              profile.deviceId,
-              session
-            );
-          },
-          () =>
-            readStoredProfileSessions(profile.apiBaseUrl).find(
-              (saved) =>
-                saved.profileKey === profile.profileKey &&
-                saved.apiBaseUrl === profile.apiBaseUrl &&
-                saved.userId === profile.userId
-            )?.session
-        );
-        let instance: ApiClient;
-        instance = createManagedApiClient({
-          baseUrl: profile.apiBaseUrl,
-          fetchImpl: browserFetch,
-          defaultHeaders: PLAYARR_PLATFORM_HEADERS,
-          getAccessToken: async (request) =>
-            ensureAccessToken(instance, store, {
-              ...PLAYARR_LOGIN_IDENTITY,
-              deviceId: profile.deviceId,
-            }, { ...request, allowTransparentLogin: false }),
-        });
-        return {
-          url: profile.apiBaseUrl,
-          label: serverLabel(profile.apiBaseUrl),
-          client: instance,
-          getAccessToken: (request) => instance.getAccessToken(request),
-        };
-      });
-    return [primary, ...secondary];
+      apiBaseUrl,
+      activeProfileKey,
+      storedProfileSessions,
+      cache: secondaryClientCacheRef.current,
+      previous: previousServerClientsRef.current,
+      persistProfileSession,
+    });
+    previousServerClientsRef.current = next;
+    return next;
   }, [activeProfileKey, apiBaseUrl, client, persistProfileSession, storedProfileSessions]);
 
   // Session restore: the stored profile name is whatever was typed at login (a username) or the
@@ -1214,7 +1335,7 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
         password,
       };
       const response = await loginClient.login(body);
-      const session = toStoredSession(response);
+      const session = toStoredSession(response, targetApiBaseUrl);
       tokenStore.set(session);
       const userId = decodeAccessTokenUserId(response.access_token);
       const displayName = normalizedUsername;
@@ -1293,7 +1414,7 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
         userId,
         username.trim() || t("lib.apiClientProvider.defaultViewerName"),
         deviceId,
-        toStoredSession(response)
+        toStoredSession(response, targetApiBaseUrl)
       );
       clearJoinedServerRegistry();
       clearProfileDirectory();
@@ -1350,16 +1471,19 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
         throw new Error(t("lib.apiClientProvider.invalidDeviceLoginToken"));
       }
 
-      const session = toStoredSession({
-        access_token: token.accessToken,
-        refresh_token: token.refreshToken,
-        token_type: token.tokenType,
-        expires_in: token.expiresInSeconds,
-      });
       const name = t("lib.apiClientProvider.defaultViewerName");
       const targetApiBaseUrl = target
         ? publicIpv4RelayUrl(normaliseApiBaseUrl(target.serverUrl))
         : apiBaseUrl;
+      const session = toStoredSession(
+        {
+          access_token: token.accessToken,
+          refresh_token: token.refreshToken,
+          token_type: token.tokenType,
+          expires_in: token.expiresInSeconds,
+        },
+        targetApiBaseUrl
+      );
       if (target) {
         const serverUrls = [...new Set([target.serverUrl, ...target.serverUrls])].map(
           (url) => publicIpv4RelayUrl(normaliseApiBaseUrl(url))
@@ -1450,7 +1574,10 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
           // Offline or already signed out: the server-side lease also lapses on its own.
         }
       }
-      tokenStore.set(target.session);
+      tokenStore.set({
+        ...target.session,
+        serverUrl: target.session.serverUrl ?? apiBaseUrl,
+      });
       activeProfileRef.current = {
         profileKey: target.profileKey,
         apiBaseUrl,
@@ -1467,8 +1594,9 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
             deviceId: target.deviceId,
           },
           {
-            serverGroup: readKnownServers(),
+            serverGroup: groupForServer(apiBaseUrl),
             clientForUrl: buildClientForServerGroupUrl,
+            targetServerUrl: apiBaseUrl,
             // A refused saved token asks for that profile's credentials; no blank login.
             allowTransparentLogin: false,
             // Always go to the server on a switch so a PIN-locked profile
@@ -1502,9 +1630,12 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
         // §7.1/§7.2: switch over to whichever address the retry actually
         // succeeded against -- see the primary client's `getAccessToken`
         // for the identical, more fully-commented check.
-        const healedUrl = readKnownServers()?.lastGoodUrl;
-        if (healedUrl && healedUrl !== apiBaseUrl) {
-          applyApiBaseUrl(publicIpv4RelayUrl(healedUrl));
+        const healedUrl = groupForServer(apiBaseUrl)?.lastGoodUrl;
+        if (healedUrl) {
+          const normalizedHealed = publicIpv4RelayUrl(healedUrl);
+          if (normalizedHealed !== apiBaseUrl) {
+            applyApiBaseUrl(normalizedHealed);
+          }
         }
       } catch (error) {
         if (previousSession) {
@@ -1548,7 +1679,7 @@ export function ApiClientProvider({ children }: { children: ReactNode }) {
         refresh_token: target.session.refreshToken,
         pin,
       });
-      const session = toStoredSession(unlocked);
+      const session = toStoredSession(unlocked, apiBaseUrl);
       persistProfileSession(apiBaseUrl, target.profileKey, userId, target.name, target.deviceId, session);
       // Switch with the freshly rotated session: the saved-sessions state
       // has not re-rendered yet and still holds the retired refresh token.

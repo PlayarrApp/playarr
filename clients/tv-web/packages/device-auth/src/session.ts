@@ -129,6 +129,64 @@ export interface EnsureAccessTokenOptions {
   serverGroup?: KnownServerGroupLike;
   /** Builds an `ApiClient` bound to one candidate address, for the retries above. */
   clientForUrl?: (url: string) => ApiClient;
+  /**
+   * Canonical base URL of the server `client` targets. Used to verify that a
+   * stored session belongs to this server (or its attested peer group) before
+   * attaching or refreshing its tokens. Falls back to `client.resolveUrl("")`
+   * when omitted.
+   */
+  targetServerUrl?: string;
+}
+
+/**
+ * Normalises a server base URL for session-origin comparison (trims whitespace
+ * and trailing slashes).
+ */
+function normaliseServerUrl(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  const trimmed = url.trim();
+  if (!trimmed) return undefined;
+  try {
+    return new URL(trimmed).toString().replace(/\/+$/, "");
+  } catch {
+    return trimmed.replace(/\/+$/, "");
+  }
+}
+
+function resolveClientServerUrl(client: ApiClient, explicit?: string): string | undefined {
+  if (explicit) return normaliseServerUrl(explicit);
+  if (typeof client.resolveUrl === "function") {
+    try {
+      return normaliseServerUrl(client.resolveUrl(""));
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * True when `session` is allowed to be attached or refreshed against
+ * `targetServerUrl`: either the session carries no bound server yet (legacy
+ * storage), the server matches, or both the issuing server and target server
+ * belong to `serverGroup.servers`.
+ */
+export function isSessionBoundToServer(
+  session: StoredSession,
+  targetServerUrl: string | undefined,
+  serverGroup?: KnownServerGroupLike
+): boolean {
+  const sessionServer = normaliseServerUrl(session.serverUrl);
+  const target = normaliseServerUrl(targetServerUrl);
+  if (!sessionServer || !target) return true;
+  if (sessionServer === target) return true;
+  if (!serverGroup) return false;
+  const groupUrls = new Set(
+    serverGroup.servers
+      .map((entry) => normaliseServerUrl(entry.url))
+      .filter((value): value is string => value !== undefined)
+  );
+  return groupUrls.has(sessionServer) && groupUrls.has(target);
 }
 
 /**
@@ -140,17 +198,22 @@ export interface EnsureAccessTokenOptions {
  * mapping instead of each reimplementing the `expires_in` -> `expiresAt`
  * epoch-ms conversion.
  */
-export function toStoredSession(response: {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-  expires_in: number;
-}): StoredSession {
+export function toStoredSession(
+  response: {
+    access_token: string;
+    refresh_token: string;
+    token_type: string;
+    expires_in: number;
+  },
+  serverUrl?: string
+): StoredSession {
+  const normalised = normaliseServerUrl(serverUrl);
   return {
     accessToken: response.access_token,
     refreshToken: response.refresh_token,
     tokenType: response.token_type,
     expiresAt: Date.now() + response.expires_in * 1000,
+    ...(normalised ? { serverUrl: normalised } : {}),
   };
 }
 
@@ -233,10 +296,10 @@ async function refreshAcrossServerGroup(
   refreshBody: RefreshRequest,
   candidates: readonly string[],
   clientForUrl: (url: string) => ApiClient
-): Promise<RefreshResponse | undefined> {
+): Promise<{ response: RefreshResponse; url: string } | undefined> {
   for (const url of candidates) {
     try {
-      return await clientForUrl(url).refresh(refreshBody);
+      return { response: await clientForUrl(url).refresh(refreshBody), url };
     } catch {
       // Unreachable, or (should be rare now that candidates are node-
       // scoped) this peer doesn't recognize the token -- try the next
@@ -260,10 +323,10 @@ async function loginAcrossServerGroup(
   loginBody: LoginRequest,
   serverGroup: KnownServerGroupLike,
   clientForUrl: (url: string) => ApiClient
-): Promise<LoginResponse | undefined> {
+): Promise<{ response: LoginResponse; url: string } | undefined> {
   for (const url of serverGroupCandidates(serverGroup)) {
     try {
-      return await clientForUrl(url).login(loginBody);
+      return { response: await clientForUrl(url).login(loginBody), url };
     } catch {
       // Unreachable, or this peer rejected the transparent login (e.g. a
       // non-default AuthMode) -- try the next remembered address before
@@ -414,7 +477,15 @@ export async function ensureAccessToken(
   const pending = inFlightLogins.get(store);
   if (pending) return pending;
 
-  const existing = store.get();
+  const targetServerUrl = resolveClientServerUrl(client, options.targetServerUrl);
+  const rawExisting = store.get();
+  const existing =
+    rawExisting && isSessionBoundToServer(rawExisting, targetServerUrl, options.serverGroup)
+      ? rawExisting
+      : undefined;
+  if (rawExisting && !existing && options.allowTransparentLogin === false) {
+    throw new ApiError(401, "Unauthorized", { error: "session_server_mismatch" });
+  }
   if (
     options.forceRefresh &&
     options.rejectedAccessToken !== undefined &&
@@ -439,7 +510,14 @@ export async function ensureAccessToken(
       let transient: TransientAuthError | undefined;
       if (existing) {
         try {
-          const renewed = await refreshExistingSession(client, store, existing, identity, options);
+          const renewed = await refreshExistingSession(
+            client,
+            store,
+            existing,
+            identity,
+            options,
+            targetServerUrl
+          );
           if (renewed !== undefined) return renewed;
           // Refresh token itself is dead everywhere it could plausibly
           // still be recognized (the server answered and refused it) -- fall
@@ -461,14 +539,14 @@ export async function ensureAccessToken(
       const body = buildLoginBody(identity);
       try {
         const response = await client.login(body);
-        store.set(toStoredSession(response));
+        store.set(toStoredSession(response, targetServerUrl));
         return response.access_token;
       } catch (err) {
         if (options.serverGroup && options.clientForUrl) {
-          const response = await loginAcrossServerGroup(body, options.serverGroup, options.clientForUrl);
-          if (response) {
-            store.set(toStoredSession(response));
-            return response.access_token;
+          const fallback = await loginAcrossServerGroup(body, options.serverGroup, options.clientForUrl);
+          if (fallback) {
+            store.set(toStoredSession(fallback.response, fallback.url));
+            return fallback.response.access_token;
           }
         }
         // The session could not be renewed for an unknown reason and a
@@ -526,7 +604,8 @@ async function refreshExistingSession(
   store: TokenStore,
   existing: StoredSession,
   identity: EnsureAccessTokenIdentity,
-  options: EnsureAccessTokenOptions
+  options: EnsureAccessTokenOptions,
+  targetServerUrl: string | undefined
 ): Promise<string | undefined> {
   // The device the refresh token belongs to is whichever one the access
   // token was minted for; fall back to the caller's identity for opaque tokens.
@@ -535,6 +614,9 @@ async function refreshExistingSession(
 
   return withCrossTabLock(`playarr-refresh:${deviceId}`, async () => {
     const latest = store.get() ?? existing;
+    if (!isSessionBoundToServer(latest, targetServerUrl, options.serverGroup)) {
+      return undefined;
+    }
     if (
       latest.refreshToken !== existing.refreshToken &&
       latest.expiresAt > Date.now() + ACCESS_TOKEN_MINIMUM_VALIDITY_MS
@@ -558,10 +640,11 @@ async function refreshExistingSession(
       device_id: deviceId,
       refresh_token: latest.refreshToken,
     };
+    const sessionServerUrl = latest.serverUrl ?? targetServerUrl;
     try {
       const refreshed = await client.refresh(refreshBody);
       if (!storeStillHolds(store, latest)) return undefined;
-      store.set(toStoredSession(refreshed));
+      store.set(toStoredSession(refreshed, sessionServerUrl));
       return refreshed.access_token;
     } catch (err) {
       // A PIN-locked profile with no unlock lease: the session is fine, it
@@ -582,8 +665,8 @@ async function refreshExistingSession(
           );
           if (refreshed) {
             if (!storeStillHolds(store, latest)) return undefined;
-            store.set(toStoredSession(refreshed));
-            return refreshed.access_token;
+            store.set(toStoredSession(refreshed.response, sessionServerUrl ?? refreshed.url));
+            return refreshed.response.access_token;
           }
         }
       }

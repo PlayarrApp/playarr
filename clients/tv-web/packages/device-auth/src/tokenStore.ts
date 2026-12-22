@@ -19,6 +19,8 @@ export interface StoredSession {
   tokenType: string;
   /** Epoch ms after which `accessToken` should be treated as no longer valid. */
   expiresAt: number;
+  /** Canonical base URL of the server that issued this session. */
+  serverUrl?: string;
 }
 
 const SESSION_STORAGE_KEY = "playarr:session";
@@ -34,7 +36,8 @@ function isStoredSession(value: unknown): value is StoredSession {
     typeof candidate.accessToken === "string" &&
     typeof candidate.refreshToken === "string" &&
     typeof candidate.tokenType === "string" &&
-    typeof candidate.expiresAt === "number"
+    typeof candidate.expiresAt === "number" &&
+    (candidate.serverUrl === undefined || typeof candidate.serverUrl === "string")
   );
 }
 

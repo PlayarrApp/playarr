@@ -71,11 +71,10 @@ export function SignupPage() {
   // per-attempt timeout so one unreachable peer doesn't stall the whole
   // list. First address to answer `getVersion()` wins -- that's both the
   // liveness probe and how the server's display name gets populated, same
-  // as the single-address version of this effect did. On success, the
-  // *whole* list is remembered (not just the winner) as a `KnownServerGroup`
-  // (§7.1) via `rememberGroup`, with the winner promoted to `lastGoodUrl` so
-  // it's tried first on the next resolution -- the invite carries no
-  // `groupId`/`groupName` of its own, so this group starts anonymous.
+  // as the single-address version of this effect did. Do NOT write trusted
+  // server-group state on mount: an unauthenticated invite link must never
+  // redirect an existing signed-in session. The group is remembered only
+  // after sign-up and login succeed in `handleSubmit`.
   useEffect(() => {
     if (!invite) return;
     let cancelled = false;
@@ -90,10 +89,6 @@ export function SignupPage() {
         try {
           const version = await probeClient.getVersion();
           if (cancelled) return;
-          rememberGroup({
-            servers: invite.serverUrls.map((url) => ({ url })),
-            lastGoodUrl: serverUrl,
-          });
           setResolvedServerUrl(serverUrl);
           setServerName(version.instance_name || serverUrl);
           return;
@@ -139,6 +134,10 @@ export function SignupPage() {
         password,
       });
       await login({ serverUrl: resolvedServerUrl, username, password });
+      rememberGroup({
+        servers: invite.serverUrls.map((url) => ({ url })),
+        lastGoodUrl: resolvedServerUrl,
+      });
       navigate("/", { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 410) {

@@ -31,6 +31,7 @@ export { getOrCreateDeviceId } from "./deviceId";
 export { TokenStore, type StoredSession } from "./tokenStore";
 export {
   ensureAccessToken,
+  isSessionBoundToServer,
   isTransientAuthFailure,
   TransientAuthError,
   PinRequiredError,

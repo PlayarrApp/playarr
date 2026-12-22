@@ -2,8 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiClient, ApiError } from "@playarr-tv/api-client";
 import {
   ensureAccessToken,
+  isSessionBoundToServer,
   isTransientAuthFailure,
   PinRequiredError,
+  toStoredSession,
   TransientAuthError,
 } from "./session";
 import { TokenStore } from "./tokenStore";
@@ -1060,5 +1062,141 @@ describe("refresh that outlives a sign-out", () => {
       })
     ).rejects.toBeDefined();
     expect(store.get()?.accessToken).toBe("Y");
+  });
+});
+
+describe("server-bound sessions (mo-jwhqyu)", () => {
+  const homeUrl = "https://home.example.com";
+  const eastUrl = "https://east.example.com";
+  const foreignUrl = "https://foreign.example.com";
+
+  it("stamps a normalised serverUrl on toStoredSession", () => {
+    const stored = toStoredSession(
+      {
+        access_token: "at-bound",
+        refresh_token: "rt-bound",
+        token_type: "Bearer",
+        expires_in: 3600,
+      },
+      "https://home.example.com/"
+    );
+    expect(stored.serverUrl).toBe("https://home.example.com");
+  });
+
+  it("enforces server origin binding and peer-group membership in isSessionBoundToServer", () => {
+    const bound = {
+      accessToken: "at",
+      refreshToken: "rt",
+      tokenType: "Bearer",
+      expiresAt: Date.now() + 60_000,
+      serverUrl: homeUrl,
+    };
+    const legacy = {
+      accessToken: "at",
+      refreshToken: "rt",
+      tokenType: "Bearer",
+      expiresAt: Date.now() + 60_000,
+    };
+    const group = { servers: [{ url: homeUrl }, { url: eastUrl }] };
+
+    expect(isSessionBoundToServer(bound, "https://home.example.com/")).toBe(true);
+    expect(isSessionBoundToServer(bound, foreignUrl)).toBe(false);
+    expect(isSessionBoundToServer(bound, eastUrl, group)).toBe(true);
+    expect(isSessionBoundToServer(bound, foreignUrl, group)).toBe(false);
+    expect(isSessionBoundToServer(legacy, foreignUrl)).toBe(true);
+  });
+
+  it("refuses to return or refresh a home-bound session when called against a foreign server", async () => {
+    const foreignRequests: string[] = [];
+    const foreignClient = new ApiClient({
+      baseUrl: foreignUrl,
+      fetchImpl: mockFetch((request) => {
+        foreignRequests.push(request.url);
+        return jsonResponse(200, {
+          access_token: "stolen",
+          refresh_token: "stolen-rt",
+          token_type: "Bearer",
+          expires_in: 3600,
+          user_id: "00000000-0000-0000-0000-000000000009",
+        });
+      }),
+    });
+    const store = new TokenStore();
+    store.set({
+      accessToken: "home-access-token",
+      refreshToken: "home-refresh-token",
+      tokenType: "Bearer",
+      expiresAt: Date.now() + 10 * 60_000,
+      serverUrl: homeUrl,
+    });
+
+    await expect(
+      ensureAccessToken(foreignClient, store, IDENTITY, {
+        allowTransparentLogin: false,
+        targetServerUrl: foreignUrl,
+      })
+    ).rejects.toBeInstanceOf(ApiError);
+
+    expect(foreignRequests).toEqual([]);
+    expect(store.get()?.accessToken).toBe("home-access-token");
+  });
+
+  it("refuses to send an expired home-bound refresh token to a foreign server", async () => {
+    const foreignRequests: string[] = [];
+    const foreignClient = new ApiClient({
+      baseUrl: foreignUrl,
+      fetchImpl: mockFetch((request) => {
+        foreignRequests.push(request.url);
+        return jsonResponse(200, {
+          access_token: "stolen",
+          refresh_token: "stolen-rt",
+          token_type: "Bearer",
+          expires_in: 3600,
+          user_id: "00000000-0000-0000-0000-000000000009",
+        });
+      }),
+    });
+    const store = new TokenStore();
+    store.set({
+      accessToken: "expired-home-access",
+      refreshToken: "secret-home-refresh",
+      tokenType: "Bearer",
+      expiresAt: Date.now() - 1,
+      serverUrl: homeUrl,
+    });
+
+    await expect(
+      ensureAccessToken(foreignClient, store, IDENTITY, {
+        allowTransparentLogin: false,
+        targetServerUrl: foreignUrl,
+      })
+    ).rejects.toBeInstanceOf(ApiError);
+
+    expect(foreignRequests).toEqual([]);
+  });
+
+  it("allows using a home-bound session against a peer in the same serverGroup", async () => {
+    const eastClient = new ApiClient({
+      baseUrl: eastUrl,
+      fetchImpl: mockFetch(() => {
+        throw new Error("should not call network for unexpired session");
+      }),
+    });
+    const store = new TokenStore();
+    store.set({
+      accessToken: "home-access-token",
+      refreshToken: "home-refresh-token",
+      tokenType: "Bearer",
+      expiresAt: Date.now() + 10 * 60_000,
+      serverUrl: homeUrl,
+    });
+
+    await expect(
+      ensureAccessToken(eastClient, store, IDENTITY, {
+        allowTransparentLogin: false,
+        targetServerUrl: eastUrl,
+        serverGroup: { servers: [{ url: homeUrl }, { url: eastUrl }] },
+      })
+    ).resolves.toBe("home-access-token");
   });
 });
