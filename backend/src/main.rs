@@ -1093,7 +1093,7 @@ fn device_verification_base_uri(configured: Option<String>, tv_client_mounted: b
 /// for its real security tradeoff -- but it now requires the operator to
 /// explicitly opt in with `PLAYARR_AUTH_MODE=trusted-network` rather than
 /// being handed out to anyone who reaches the socket by default.
-fn auth_mode_from_env(admin_user_id: uuid::Uuid) -> playarr_auth::AuthMode {
+fn auth_mode_from_env(admin_user_id: uuid::Uuid) -> anyhow::Result<playarr_auth::AuthMode> {
     use playarr_auth::AuthMode;
 
     match std::env::var("PLAYARR_AUTH_MODE") {
@@ -1104,7 +1104,7 @@ fn auth_mode_from_env(admin_user_id: uuid::Uuid) -> playarr_auth::AuthMode {
                  username/password for every login -- see bootstrap_admin_if_needed's doc \
                  comment for how this deployment's first admin account gets provisioned."
             );
-            AuthMode::FullAccount
+            Ok(AuthMode::FullAccount)
         }
         Ok(other) => {
             tracing::warn!(
@@ -1112,7 +1112,7 @@ fn auth_mode_from_env(admin_user_id: uuid::Uuid) -> playarr_auth::AuthMode {
                 "unrecognized PLAYARR_AUTH_MODE (expected full-account or trusted-network); \
                  falling back to full-account, the default"
             );
-            AuthMode::FullAccount
+            Ok(AuthMode::FullAccount)
         }
         Err(_) => {
             tracing::info!(
@@ -1121,7 +1121,7 @@ fn auth_mode_from_env(admin_user_id: uuid::Uuid) -> playarr_auth::AuthMode {
                  auto-admin instead (see trusted_network_auth_mode's doc comment for the \
                  tradeoff before doing so)."
             );
-            AuthMode::FullAccount
+            Ok(AuthMode::FullAccount)
         }
     }
 }
@@ -1164,64 +1164,87 @@ const DEFAULT_TRUSTED_NETWORK_CIDRS: &[&str] = &[
 /// the actual trusted subnet, switch to `PLAYARR_AUTH_MODE=full-account`
 /// (see that mode's own documented gap above), or put a real authenticating
 /// reverse proxy in front of it.
-fn trusted_network_auth_mode(admin_user_id: uuid::Uuid) -> playarr_auth::AuthMode {
+fn parse_cidr_list(var_name: &str, raw: &str) -> anyhow::Result<Vec<playarr_auth::IpNet>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        anyhow::bail!("{var_name} is set but empty; provide one or more comma-separated CIDRs");
+    }
+    let mut nets = Vec::new();
+    for token in trimmed.split(',') {
+        let entry = token.trim();
+        if entry.is_empty() {
+            anyhow::bail!("{var_name} contains an empty CIDR entry in `{raw}`");
+        }
+        let net = entry
+            .parse::<playarr_auth::IpNet>()
+            .map_err(|err| anyhow::anyhow!("invalid CIDR `{entry}` in {var_name}: {err}"))?;
+        nets.push(net);
+    }
+    Ok(nets)
+}
+
+fn trusted_network_auth_mode_from_values(
+    admin_user_id: uuid::Uuid,
+    configured_cidr: Option<&str>,
+    configured_proxies: Option<&str>,
+) -> anyhow::Result<playarr_auth::AuthMode> {
     use playarr_auth::{AuthMode, TrustedNetwork};
 
-    let configured_cidr = std::env::var("PLAYARR_TRUSTED_NETWORK_CIDR").ok();
-    let cidrs: Vec<String> = match &configured_cidr {
-        Some(cidr) => vec![cidr.clone()],
+    let networks = match configured_cidr {
+        Some(raw) => parse_cidr_list("PLAYARR_TRUSTED_NETWORK_CIDR", raw)?,
         None => DEFAULT_TRUSTED_NETWORK_CIDRS
             .iter()
-            .map(|s| s.to_string())
+            .map(|cidr| {
+                cidr.parse::<playarr_auth::IpNet>()
+                    .expect("DEFAULT_TRUSTED_NETWORK_CIDRS entries are valid CIDRs")
+            })
             .collect(),
     };
 
-    let allowlist: Vec<TrustedNetwork> = cidrs
-        .iter()
-        .filter_map(|cidr| match cidr.parse() {
-            Ok(network) => Some(TrustedNetwork {
-                network,
-                auto_login_user_id: admin_user_id,
-            }),
-            Err(_) => {
-                tracing::warn!(cidr = %cidr, "invalid CIDR in trusted-network allowlist; skipping it");
-                None
-            }
+    let trusted_proxies = match configured_proxies {
+        Some(raw) if !raw.trim().is_empty() => parse_cidr_list("PLAYARR_TRUSTED_PROXY_CIDRS", raw)?,
+        Some(_) => {
+            anyhow::bail!(
+                "PLAYARR_TRUSTED_PROXY_CIDRS is set but empty; unset it or provide comma-separated CIDRs"
+            );
+        }
+        None => Vec::new(),
+    };
+
+    let cidrs: Vec<String> = networks.iter().map(ToString::to_string).collect();
+    let proxy_cidrs: Vec<String> = trusted_proxies.iter().map(ToString::to_string).collect();
+    let allowlist: Vec<TrustedNetwork> = networks
+        .into_iter()
+        .map(|network| TrustedNetwork {
+            network,
+            auto_login_user_id: admin_user_id,
         })
         .collect();
 
-    // An empty allowlist (every configured/default CIDR failed to parse)
-    // would deny every login attempt outright, including the operator's
-    // own -- fail open to the same private-range default rather than
-    // leaving a fresh deployment silently unreachable.
-    let allowlist = if allowlist.is_empty() {
-        tracing::warn!(
-            "trusted-network allowlist ended up empty after parsing; falling back to the \
-             private-range default so the deployment stays reachable"
-        );
-        DEFAULT_TRUSTED_NETWORK_CIDRS
-            .iter()
-            .map(|cidr| TrustedNetwork {
-                network: cidr
-                    .parse()
-                    .expect("DEFAULT_TRUSTED_NETWORK_CIDRS entries are valid CIDRs"),
-                auto_login_user_id: admin_user_id,
-            })
-            .collect()
-    } else {
-        allowlist
-    };
-
     tracing::warn!(
         cidrs = ?cidrs,
+        trusted_proxies = ?proxy_cidrs,
         admin_user_id = %admin_user_id,
         "PLAYARR_AUTH_MODE=trusted-network (explicitly opted into): every request whose \
-         source IP falls inside this allowlist auto-logs in as the default admin user with \
-         zero credentials -- see trusted_network_auth_mode's doc comment for the real security \
-         implications before exposing this server beyond a genuinely trusted network"
+         effective client IP falls inside this allowlist auto-logs in as the default admin user \
+         with zero credentials -- see trusted_network_auth_mode's doc comment for the real \
+         security implications before exposing this server beyond a genuinely trusted network"
     );
 
-    AuthMode::TrustedNetwork { allowlist }
+    Ok(AuthMode::TrustedNetwork {
+        allowlist,
+        trusted_proxies,
+    })
+}
+
+fn trusted_network_auth_mode(admin_user_id: uuid::Uuid) -> anyhow::Result<playarr_auth::AuthMode> {
+    let configured_cidr = std::env::var("PLAYARR_TRUSTED_NETWORK_CIDR").ok();
+    let configured_proxies = std::env::var("PLAYARR_TRUSTED_PROXY_CIDRS").ok();
+    trusted_network_auth_mode_from_values(
+        admin_user_id,
+        configured_cidr.as_deref(),
+        configured_proxies.as_deref(),
+    )
 }
 
 /// The bootstrap admin username used when `PLAYARR_BOOTSTRAP_ADMIN_USERNAME`
@@ -1809,7 +1832,7 @@ async fn boot_api(
     // `auth_extractor::AdminUser` no longer reads it -- see that field's own
     // doc comment on `AppState` for why it's left in place for now.
     let admin_registry = Arc::new(InMemoryAdminRegistry::from_ids([admin_user_id]));
-    let auth_mode = Arc::new(auth_mode_from_env(admin_user_id));
+    let auth_mode = Arc::new(auth_mode_from_env(admin_user_id)?);
 
     // TODO: `_webhook_rx` should be handed to the reconciliation pollers
     // `boot_worker` spawns per `SourceInstance`, so a webhook received by
@@ -3965,5 +3988,68 @@ mod bootstrap_tests {
                 assert!(response.ends_with("tok-1"));
             }
         }
+    }
+
+    #[test]
+    fn trusted_network_config_fails_closed_on_invalid_or_empty_cidr() {
+        let admin_id = uuid::Uuid::new_v4();
+
+        // Completely invalid CIDR must fail startup rather than falling back to RFC 1918.
+        let err = trusted_network_auth_mode_from_values(admin_id, Some("not-a-cidr"), None)
+            .expect_err("invalid CIDR must fail closed");
+        assert!(err.to_string().contains("PLAYARR_TRUSTED_NETWORK_CIDR"));
+
+        // Empty CIDR value must fail startup.
+        assert!(trusted_network_auth_mode_from_values(admin_id, Some("   "), None).is_err());
+
+        // Partially invalid comma-separated list must fail startup.
+        assert!(trusted_network_auth_mode_from_values(
+            admin_id,
+            Some("192.168.10.0/24, bad-cidr"),
+            None
+        )
+        .is_err());
+
+        // Empty token in comma-separated list must fail startup.
+        assert!(
+            trusted_network_auth_mode_from_values(admin_id, Some("192.168.10.0/24,"), None)
+                .is_err()
+        );
+
+        // Valid comma-separated CIDRs and trusted proxies both parse.
+        let mode = trusted_network_auth_mode_from_values(
+            admin_id,
+            Some("192.168.10.0/24, 10.20.0.0/16"),
+            Some("127.0.0.1/32, ::1/128"),
+        )
+        .expect("valid comma-separated CIDRs must parse");
+        match mode {
+            playarr_auth::AuthMode::TrustedNetwork {
+                allowlist,
+                trusted_proxies,
+            } => {
+                assert_eq!(allowlist.len(), 2);
+                assert_eq!(allowlist[0].network.to_string(), "192.168.10.0/24");
+                assert_eq!(allowlist[1].network.to_string(), "10.20.0.0/16");
+                assert_eq!(trusted_proxies.len(), 2);
+                assert_eq!(trusted_proxies[0].to_string(), "127.0.0.1/32");
+                assert_eq!(trusted_proxies[1].to_string(), "::1/128");
+            }
+            other => panic!("expected TrustedNetwork, got {other:?}"),
+        }
+
+        // Invalid proxy CIDR must fail startup.
+        assert!(trusted_network_auth_mode_from_values(
+            admin_id,
+            Some("192.168.10.0/24"),
+            Some("invalid-proxy")
+        )
+        .is_err());
+        assert!(trusted_network_auth_mode_from_values(
+            admin_id,
+            Some("192.168.10.0/24"),
+            Some("   ")
+        )
+        .is_err());
     }
 }

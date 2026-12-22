@@ -31,11 +31,12 @@ pub use device_flow::{
     DeviceAuthorizationStore, DeviceCodeResponse, DeviceFlowConfig, DeviceFlowError,
     DeviceFlowHandler, InMemoryDeviceAuthorizationStore, TokenError, TokenResponse,
 };
+pub use ipnet::IpNet;
 pub use jwt::{AccessTokenClaims, JwtError, JwtIssuer};
 pub use login::{
-    evaluate_login, Argon2PasswordVerifier, AuthMode, Credentials, InMemoryUserDirectory,
-    LoginContext, LoginError, LoginOutcome, PasswordVerifier, PinAttempt, TrustedNetwork,
-    UserDirectory,
+    evaluate_login, normalize_ip, resolve_trusted_client_ip, Argon2PasswordVerifier, AuthMode,
+    Credentials, InMemoryUserDirectory, LoginContext, LoginError, LoginOutcome, PasswordVerifier,
+    PinAttempt, TrustedNetwork, UserDirectory,
 };
 pub use policy::{
     AccessContext, DefaultPolicyEvaluator, DenyReason, PolicyDecision, PolicyEvaluator,

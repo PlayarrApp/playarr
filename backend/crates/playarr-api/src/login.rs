@@ -33,9 +33,13 @@
 use std::net::SocketAddr;
 
 use axum::extract::{ConnectInfo, State};
+use axum::http::HeaderMap;
 use axum::Json;
 use chrono::Utc;
-use playarr_auth::{evaluate_login, Argon2PasswordVerifier, Credentials, LoginContext, PinAttempt};
+use playarr_auth::{
+    evaluate_login, normalize_ip, resolve_trusted_client_ip, Argon2PasswordVerifier, AuthMode,
+    Credentials, LoginContext, LoginError, PinAttempt,
+};
 use playarr_model::{ClientPlatform, Device};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -81,6 +85,20 @@ pub struct LoginResponse {
     pub peer_addresses: Option<PeerAddressBundle>,
 }
 
+fn collect_header_values<'a>(
+    headers: &'a HeaderMap,
+    names: &[&str],
+) -> Result<Vec<&'a str>, LoginError> {
+    let mut values = Vec::new();
+    for name in names {
+        for value in headers.get_all(*name) {
+            let text = value.to_str().map_err(|_| LoginError::UntrustedNetwork)?;
+            values.push(text);
+        }
+    }
+    Ok(values)
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/auth/login",
@@ -112,9 +130,31 @@ pub struct LoginResponse {
 pub async fn login_handler(
     State(state): State<AppState>,
     ConnectInfo(remote_addr): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
     let client_platform = body.client_platform;
+    let source_ip = match state.auth_mode.as_ref() {
+        AuthMode::TrustedNetwork {
+            trusted_proxies, ..
+        } => {
+            let xff = collect_header_values(&headers, &["x-forwarded-for"])?;
+            let forwarded = collect_header_values(&headers, &["forwarded"])?;
+            let single_ip = collect_header_values(
+                &headers,
+                &["x-real-ip", "cf-connecting-ip", "true-client-ip"],
+            )?;
+            resolve_trusted_client_ip(
+                remote_addr.ip(),
+                trusted_proxies,
+                &xff,
+                &forwarded,
+                &single_ip,
+            )?
+        }
+        _ => normalize_ip(remote_addr.ip()),
+    };
+
     let device = Device {
         id: body.device_id,
         user_id: Uuid::nil(),
@@ -138,7 +178,7 @@ pub async fn login_handler(
     };
 
     let ctx = LoginContext {
-        source_ip: remote_addr.ip(),
+        source_ip,
         credentials,
         pin,
         device,
@@ -396,6 +436,7 @@ apiVersion = "1"
                 network: "0.0.0.0/0".parse().unwrap(),
                 auto_login_user_id: admin_id,
             }],
+            trusted_proxies: Vec::new(),
         });
         let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
 
@@ -445,6 +486,7 @@ apiVersion = "1"
                 network: "0.0.0.0/0".parse().unwrap(),
                 auto_login_user_id: user_id,
             }],
+            trusted_proxies: Vec::new(),
         });
         let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
 
@@ -462,5 +504,88 @@ apiVersion = "1"
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn trusted_network_rejects_forwarded_request_without_trusted_proxy() {
+        let (router, _state) = test_state().await;
+        for (header_name, header_val) in [
+            ("x-forwarded-for", "203.0.113.10"),
+            ("forwarded", "for=203.0.113.10"),
+            ("x-real-ip", "203.0.113.10"),
+            ("cf-connecting-ip", "203.0.113.10"),
+            ("true-client-ip", "203.0.113.10"),
+        ] {
+            let body = serde_json::json!({
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            });
+            let mut request = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), body);
+            request
+                .headers_mut()
+                .insert(header_name, header_val.parse().unwrap());
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "forwarded header `{header_name}: {header_val}` must not auto-login without trusted proxy"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn trusted_network_derives_client_ip_from_trusted_proxy_and_rejects_external_client() {
+        let (_router, state) = test_state().await;
+        let user_id = Uuid::new_v4();
+        seed_streaming_user(&state, user_id).await;
+
+        let mut app = state.app.clone();
+        app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::TrustedNetwork {
+            allowlist: vec![playarr_auth::TrustedNetwork {
+                network: "192.168.1.0/24".parse().unwrap(),
+                auto_login_user_id: user_id,
+            }],
+            trusted_proxies: vec![
+                "127.0.0.1/32".parse().unwrap(),
+                "10.0.0.0/24".parse().unwrap(),
+            ],
+        });
+        let (custom_router, _api) = crate::build_router(app, test_version_gate(), None);
+
+        let make_body = || {
+            serde_json::json!({
+                "device_id": Uuid::new_v4(),
+                "device_name": "test browser",
+                "client_platform": "web",
+                "client_version": "1.0.0",
+            })
+        };
+
+        // External client arriving via trusted proxy is rejected even if spoofed left hop is LAN.
+        let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), make_body());
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            "192.168.1.15, 203.0.113.10".parse().unwrap(),
+        );
+        let resp = custom_router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+
+        // LAN client arriving through two trusted proxies is allowed.
+        let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), make_body());
+        req.headers_mut()
+            .insert("x-forwarded-for", "192.168.1.15, 10.0.0.5".parse().unwrap());
+        let resp = custom_router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        // Non-UTF-8 forwarding header fails closed.
+        let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), make_body());
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_bytes(&[0xff, 0xfe]).unwrap(),
+        );
+        let resp = custom_router.oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
     }
 }

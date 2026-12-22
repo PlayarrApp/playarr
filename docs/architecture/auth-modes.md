@@ -31,7 +31,7 @@ configurations.
 
 | Variant | Login required? | Typical deployment |
 |---|---|---|
-| `AuthMode::TrustedNetwork { allowlist }` | No credentials; auto-login by source IP | Tier 1 systemd install, LAN-only, single household, opt-in |
+| `AuthMode::TrustedNetwork { allowlist, trusted_proxies }` | No credentials; auto-login by source IP | Tier 1 systemd install, LAN-only, single household, opt-in |
 | `AuthMode::ManagedProfiles` | PIN only | Multiple people in one household, "who's watching" style |
 | `AuthMode::FullAccount` — **the default** | Username + password | Remote access, shared with people outside the household |
 
@@ -58,13 +58,22 @@ Every request whose source IP falls inside a configured CIDR range
 auto-logs-in as that range's single bound user id, with zero credentials
 required; a source IP outside every range is denied outright (`401
 untrusted_network`) — this mode never falls back to a password prompt.
-Unless `PLAYARR_TRUSTED_NETWORK_CIDR` is set (which replaces the whole
-list with that one custom range), the default allowlist is the RFC 1918
+Unless `PLAYARR_TRUSTED_NETWORK_CIDR` is set (comma-separated CIDR ranges;
+startup fails closed if any configured entry is empty or invalid instead of
+falling back to the default allowlist), the default allowlist is the RFC 1918
 private-address ranges plus loopback:
 
 ```
 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.1/32, ::1/128
 ```
+
+When a request arrives with proxy forwarding headers (`X-Forwarded-For`,
+`Forwarded`, `X-Real-IP`, `CF-Connecting-IP`, or `True-Client-IP`),
+trusted-network login rejects the request (`401 untrusted_network`) unless the
+TCP peer IP belongs to `PLAYARR_TRUSTED_PROXY_CIDRS` (comma-separated CIDRs;
+startup fails closed if empty or invalid). When the peer is a configured
+trusted proxy, the effective client IP is derived from the right-most untrusted
+hop and checked against the allowlist.
 
 — **not** `0.0.0.0/0`. This is a deliberate choice: anyone who can reach the
 server from inside the household/office network becomes an authenticated

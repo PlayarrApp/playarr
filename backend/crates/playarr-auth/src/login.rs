@@ -39,7 +39,16 @@ pub enum AuthMode {
     /// `allowlist`'s ranges is auto-logged-in as that range's bound user,
     /// no credentials required. A source IP outside every range is denied
     /// outright -- this mode does not fall back to a password prompt.
-    TrustedNetwork { allowlist: Vec<TrustedNetwork> },
+    ///
+    /// `trusted_proxies` lists the CIDR ranges of reverse proxies whose
+    /// forwarding headers may be inspected to recover the real client IP.
+    /// When a request carries forwarding headers from a peer outside
+    /// `trusted_proxies` (including when `trusted_proxies` is empty),
+    /// trusted-network login fails closed with `UntrustedNetwork`.
+    TrustedNetwork {
+        allowlist: Vec<TrustedNetwork>,
+        trusted_proxies: Vec<IpNet>,
+    },
     /// Tier 2: a fixed set of "managed" profiles, switched between with a
     /// short PIN rather than a password (a "who's watching" style flow).
     /// `User` has no separate PIN field -- a managed profile's PIN *is*
@@ -208,6 +217,151 @@ pub fn hash_password(password: &str) -> String {
         .to_string()
 }
 
+/// Normalises IPv4-mapped IPv6 addresses (e.g. `::ffff:192.168.1.5`) to their
+/// IPv4 form so IPv4 CIDR checks behave consistently on dual-stack sockets.
+pub fn normalize_ip(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => v6
+            .to_ipv4_mapped()
+            .map(IpAddr::V4)
+            .unwrap_or(IpAddr::V6(v6)),
+        IpAddr::V4(v4) => IpAddr::V4(v4),
+    }
+}
+
+fn ip_in_nets(ip: IpAddr, nets: &[IpNet]) -> bool {
+    let normalized = normalize_ip(ip);
+    nets.iter().any(|net| net.contains(&normalized))
+}
+
+fn parse_forwarded_for_token(raw: &str) -> Option<IpAddr> {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let (addr_part, _) = rest.split_once(']')?;
+        return addr_part.parse::<IpAddr>().ok().map(normalize_ip);
+    }
+    if let Ok(ip) = trimmed.parse::<IpAddr>() {
+        return Some(normalize_ip(ip));
+    }
+    // IPv4 with optional :port (e.g. `203.0.113.10:443`).
+    if let Some((host, port)) = trimmed.rsplit_once(':') {
+        if port.chars().all(|c| c.is_ascii_digit()) && !port.is_empty() {
+            return host.parse::<IpAddr>().ok().map(normalize_ip);
+        }
+    }
+    None
+}
+
+fn extract_from_xff(values: &[&str], trusted_proxies: &[IpNet]) -> Result<IpAddr, LoginError> {
+    let mut hops = Vec::new();
+    for value in values {
+        for part in value.split(',') {
+            let token = part.trim();
+            if token.is_empty() {
+                return Err(LoginError::UntrustedNetwork);
+            }
+            let ip = token
+                .parse::<IpAddr>()
+                .map(normalize_ip)
+                .map_err(|_| LoginError::UntrustedNetwork)?;
+            hops.push(ip);
+        }
+    }
+    if hops.is_empty() {
+        return Err(LoginError::UntrustedNetwork);
+    }
+    // Walk right-to-left skipping trusted proxy hops so client-injected
+    // left-most entries cannot spoof an internal LAN address.
+    for ip in hops.into_iter().rev() {
+        if !ip_in_nets(ip, trusted_proxies) {
+            return Ok(ip);
+        }
+    }
+    Err(LoginError::UntrustedNetwork)
+}
+
+fn extract_from_forwarded(
+    values: &[&str],
+    trusted_proxies: &[IpNet],
+) -> Result<IpAddr, LoginError> {
+    let mut hops = Vec::new();
+    for value in values {
+        for element in value.split(',') {
+            let mut found_for = None;
+            for param in element.split(';') {
+                let param = param.trim();
+                if let Some((key, val)) = param.split_once('=') {
+                    if key.trim().eq_ignore_ascii_case("for") {
+                        found_for = Some(val);
+                        break;
+                    }
+                }
+            }
+            let raw_for = found_for.ok_or(LoginError::UntrustedNetwork)?;
+            let ip = parse_forwarded_for_token(raw_for).ok_or(LoginError::UntrustedNetwork)?;
+            hops.push(ip);
+        }
+    }
+    if hops.is_empty() {
+        return Err(LoginError::UntrustedNetwork);
+    }
+    for ip in hops.into_iter().rev() {
+        if !ip_in_nets(ip, trusted_proxies) {
+            return Ok(ip);
+        }
+    }
+    Err(LoginError::UntrustedNetwork)
+}
+
+/// Resolves the effective client IP for `AuthMode::TrustedNetwork`.
+///
+/// If no forwarding headers are present, returns the normalised TCP peer IP.
+/// If any forwarding header is present:
+/// - Rejects with [`LoginError::UntrustedNetwork`] unless `peer_ip` falls
+///   inside `trusted_proxies`.
+/// - When `peer_ip` is a trusted proxy, derives the client IP from the
+///   right-most untrusted hop in `X-Forwarded-For`, or `Forwarded`, or a
+///   single-IP proxy header (`X-Real-IP`, `CF-Connecting-IP`, `True-Client-IP`).
+///   Malformed or ambiguous headers fail closed with `UntrustedNetwork`.
+pub fn resolve_trusted_client_ip(
+    peer_ip: IpAddr,
+    trusted_proxies: &[IpNet],
+    x_forwarded_for: &[&str],
+    forwarded: &[&str],
+    single_ip_headers: &[&str],
+) -> Result<IpAddr, LoginError> {
+    let peer = normalize_ip(peer_ip);
+    let has_forwarding =
+        !x_forwarded_for.is_empty() || !forwarded.is_empty() || !single_ip_headers.is_empty();
+    if !has_forwarding {
+        return Ok(peer);
+    }
+    if !ip_in_nets(peer, trusted_proxies) {
+        tracing::warn!(
+            peer_ip = %peer,
+            "trusted-network login rejected: forwarding headers received from an untrusted peer"
+        );
+        return Err(LoginError::UntrustedNetwork);
+    }
+    if !x_forwarded_for.is_empty() {
+        return extract_from_xff(x_forwarded_for, trusted_proxies);
+    }
+    if !forwarded.is_empty() {
+        return extract_from_forwarded(forwarded, trusted_proxies);
+    }
+    if single_ip_headers.len() != 1 {
+        return Err(LoginError::UntrustedNetwork);
+    }
+    single_ip_headers[0]
+        .trim()
+        .parse::<IpAddr>()
+        .map(normalize_ip)
+        .map_err(|_| LoginError::UntrustedNetwork)
+}
+
 /// Resolves one login attempt: picks the trust tier from `mode`, verifies
 /// whatever that tier requires, and -- on success -- mints a real session
 /// via `sessions` (the same [`RefreshTokenService`] shared with the
@@ -223,13 +377,14 @@ pub async fn evaluate_login(
     refresh_ttl: Duration,
 ) -> Result<LoginOutcome, LoginError> {
     let user = match mode {
-        AuthMode::TrustedNetwork { allowlist } => {
+        AuthMode::TrustedNetwork { allowlist, .. } => {
+            let source_ip = normalize_ip(ctx.source_ip);
             let entry = allowlist
                 .iter()
-                .find(|network| network.network.contains(&ctx.source_ip))
+                .find(|network| network.network.contains(&source_ip))
                 .ok_or_else(|| {
                     tracing::warn!(
-                        source_ip = %ctx.source_ip,
+                        source_ip = %source_ip,
                         allowlist = ?allowlist.iter().map(|n| n.network.to_string()).collect::<Vec<_>>(),
                         "login rejected: source ip is not within any trusted network"
                     );
@@ -355,6 +510,7 @@ mod tests {
                 network: "10.0.0.0/8".parse().unwrap(),
                 auto_login_user_id: auto_user_id,
             }],
+            trusted_proxies: Vec::new(),
         };
 
         let sessions = sessions();
@@ -381,6 +537,7 @@ mod tests {
                 network: "10.0.0.0/8".parse().unwrap(),
                 auto_login_user_id: Uuid::new_v4(),
             }],
+            trusted_proxies: Vec::new(),
         };
 
         let sessions = sessions();
@@ -565,5 +722,73 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(directory.find_by_username("ghost").await.unwrap().is_none());
+    }
+
+    #[test]
+    fn resolve_trusted_client_ip_handles_proxies_ipv4_mapped_and_malformed_headers() {
+        let proxies: Vec<IpNet> = vec![
+            "127.0.0.1/32".parse().unwrap(),
+            "10.0.0.0/8".parse().unwrap(),
+        ];
+
+        // Direct request normalises IPv4-mapped IPv6 to IPv4.
+        let direct =
+            resolve_trusted_client_ip("::ffff:192.168.1.42".parse().unwrap(), &[], &[], &[], &[])
+                .unwrap();
+        assert_eq!(direct, "192.168.1.42".parse::<IpAddr>().unwrap());
+
+        // Forwarded header from untrusted peer fails closed.
+        assert!(matches!(
+            resolve_trusted_client_ip(
+                "192.168.1.50".parse().unwrap(),
+                &proxies,
+                &["192.168.1.10"],
+                &[],
+                &[],
+            ),
+            Err(LoginError::UntrustedNetwork)
+        ));
+
+        // RFC 7239 Forwarded with port and IPv6 brackets from trusted proxy.
+        let from_fwd = resolve_trusted_client_ip(
+            "127.0.0.1".parse().unwrap(),
+            &proxies,
+            &[],
+            &["for=\"[2001:db8::5]:443\", for=10.1.2.3"],
+            &[],
+        )
+        .unwrap();
+        assert_eq!(from_fwd, "2001:db8::5".parse::<IpAddr>().unwrap());
+
+        // Single-IP header from trusted proxy works; malformed or conflicting fails closed.
+        let from_single = resolve_trusted_client_ip(
+            "127.0.0.1".parse().unwrap(),
+            &proxies,
+            &[],
+            &[],
+            &["203.0.113.25"],
+        )
+        .unwrap();
+        assert_eq!(from_single, "203.0.113.25".parse::<IpAddr>().unwrap());
+        assert!(matches!(
+            resolve_trusted_client_ip(
+                "127.0.0.1".parse().unwrap(),
+                &proxies,
+                &["not-an-ip"],
+                &[],
+                &[],
+            ),
+            Err(LoginError::UntrustedNetwork)
+        ));
+        assert!(matches!(
+            resolve_trusted_client_ip(
+                "127.0.0.1".parse().unwrap(),
+                &proxies,
+                &[],
+                &[],
+                &["192.168.1.1", "203.0.113.25"],
+            ),
+            Err(LoginError::UntrustedNetwork)
+        ));
     }
 }

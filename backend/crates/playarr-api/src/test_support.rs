@@ -773,6 +773,7 @@ pub async fn test_state_with_probe(
             network: "0.0.0.0/0".parse().expect("0.0.0.0/0 is a valid CIDR"),
             auto_login_user_id: default_user_id,
         }],
+        trusted_proxies: Vec::new(),
     });
 
     let (trigger_tx, trigger_rx) = tokio::sync::mpsc::channel(16);
