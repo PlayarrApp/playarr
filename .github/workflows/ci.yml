@@ -521,6 +521,10 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    env:
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+      DOTNET_NOLOGO: "1"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
     defaults:
       run:
         working-directory: clients/tizen-native
@@ -529,8 +533,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          # 8.0.426 (released 14 Oct) fails to create .NET's named NuGet-Migrations mutex on the runners (IOException before any test runs); 8.0.425 is fine
-          dotnet-version: '8.0.425'
+          dotnet-version: '8.0.x'
 
       - uses: actions/cache@v4
         with:
@@ -543,11 +546,30 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/Samsung/Tizen.NET/6ab8cb41e7ccab90a3ba838e7f6d6b38a9c4ec08/workload/scripts/workload-install.sh -o "$RUNNER_TEMP/wi.sh"
           echo "b6a8bbd3aefbcca452e05abce8272c82362c83da2cfaca2470cbb7fd07ac5158  $RUNNER_TEMP/wi.sh" | sha256sum -c -
           dotnet --version
+          # Isolate root's HOME, TMPDIR, and XDG paths during sudo workload install.
+          # .NET 8.0.32+ (SDK 8.0.426+) stores user-scoped named mutexes (such as
+          # NuGet-Migrations) under $HOME/.dotnet with mode 0700; running sudo
+          # without -H leaves root-owned directories under the runner's $HOME/.dotnet
+          # and causes non-root dotnet commands to fail with IOException.
+          sudo mkdir -p /root/.tizen-wi-tmp && sudo chmod 700 /root/.tizen-wi-tmp
           for attempt in 1 2 3; do
-            sudo bash "$RUNNER_TEMP/wi.sh" -v 10.0.126 -t 8.0.400 --dotnet-install-dir "$(dirname "$(readlink -f "$(command -v dotnet)")")" && break
+            sudo -H env \
+              -u XDG_RUNTIME_DIR \
+              HOME=/root \
+              DOTNET_CLI_HOME=/root \
+              TMPDIR=/root/.tizen-wi-tmp \
+              XDG_CONFIG_HOME=/root/.config \
+              XDG_DATA_HOME=/root/.local/share \
+              XDG_CACHE_HOME=/root/.cache \
+              NUGET_PACKAGES=/root/.nuget/packages \
+              DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+              DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+              DOTNET_NOLOGO=1 \
+              bash "$RUNNER_TEMP/wi.sh" -v 10.0.126 -t 8.0.400 --dotnet-install-dir "$(dirname "$(readlink -f "$(command -v dotnet)")")" && break
             [ "$attempt" = 3 ] && exit 1
             echo "workload install failed (attempt $attempt), retrying"; sleep $((attempt * 15))
           done
+          sudo rm -rf /root/.tizen-wi-tmp /tmp/.dotnet
 
       - name: dotnet test (Playarr.Tizen.Logic.Tests)
         run: dotnet test tests/Playarr.Tizen.Logic.Tests/Playarr.Tizen.Logic.Tests.csproj

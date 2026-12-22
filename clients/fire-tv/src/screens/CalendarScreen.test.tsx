@@ -106,6 +106,7 @@ describe('CalendarScreen', () => {
 
   it('opens the filters drawer from its tile and switches to the week and month views', async () => {
     const renderer = await mount();
+    const expectedMonth = new Date().toLocaleString('en-US', {month: 'short', year: 'numeric'});
     expect(allText(renderer)).not.toContain('Agenda');
     press(renderer, 'Filters');
     const drawer = allText(renderer);
@@ -117,7 +118,7 @@ describe('CalendarScreen', () => {
       await Promise.resolve();
     });
     // The month grid names the weekdays (the text is upper-cased by style, not in the string).
-    expect(allText(renderer)).toContain('Oct 2026');
+    expect(allText(renderer)).toContain(expectedMonth);
     expect(allText(renderer)).toContain('Mon | Tue | Wed');
   });
 
