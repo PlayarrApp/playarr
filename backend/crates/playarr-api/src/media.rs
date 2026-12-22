@@ -137,6 +137,7 @@ pub struct UpdateMediaPlaybackPreferencesRequest {
     pub subtitle_track_id: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeChapterList {
     #[serde(default)]
@@ -159,6 +160,7 @@ struct FfprobeChapterTags {
     title: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeDurationOutput {
     #[serde(default)]
@@ -173,12 +175,14 @@ struct FfprobeDuration {
     duration: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeStreamList {
     #[serde(default)]
     streams: Vec<FfprobeMediaStream>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeMediaStream {
     index: u32,
@@ -657,6 +661,7 @@ fn seconds_string_to_ms(raw: &str) -> Option<u64> {
     Some((seconds * 1000.0).round() as u64)
 }
 
+#[cfg(test)]
 fn parse_ffprobe_chapters(stdout: &[u8]) -> Result<Vec<MediaChapter>, ApiError> {
     let parsed: FfprobeChapterList = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe chapter output: {error}")))?;
@@ -688,6 +693,7 @@ fn parse_ffprobe_chapters(stdout: &[u8]) -> Result<Vec<MediaChapter>, ApiError> 
         .collect())
 }
 
+#[cfg(test)]
 fn parse_ffprobe_duration_ms(stdout: &[u8]) -> Result<u64, ApiError> {
     let parsed: FfprobeDurationOutput = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe duration output: {error}")))?;
@@ -727,6 +733,7 @@ pub(crate) async fn probe_media_duration_ms(path: &FsPath) -> Result<u64, ApiErr
         .ok_or_else(|| ApiError::internal("ffprobe did not report a positive source duration"))
 }
 
+#[cfg(test)]
 fn parse_ffprobe_audio_tracks(stdout: &[u8]) -> Result<Vec<SourceAudioTrack>, ApiError> {
     let parsed: FfprobeStreamList = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe stream output: {error}")))?;
@@ -791,6 +798,7 @@ pub(crate) async fn probe_media_audio_tracks(
     Ok(probe_media_metadata(path).await?.audio_tracks)
 }
 
+#[cfg(test)]
 fn parse_ffprobe_subtitle_tracks(stdout: &[u8]) -> Result<Vec<SourceSubtitleTrack>, ApiError> {
     let parsed: FfprobeStreamList = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe stream output: {error}")))?;
