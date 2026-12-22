@@ -133,6 +133,7 @@ jobs:
           TEST_PASSWORD: ${{ env.PARITY_PASSWORD }}
         run: python scripts/xbox-wall/pair.py
       - name: Run the suite part
+        id: suite
         env:
           SERVER_URL: ${{ env.PARITY_SERVER_URL }}
           PLAYARR_SERVER_URL: ${{ env.PARITY_SERVER_URL }}
@@ -150,6 +151,7 @@ jobs:
         run: |
           set -o pipefail
           OUT="$GITHUB_WORKSPACE/out"; mkdir -p "$OUT"
+          SUITE_RC=0
           case "$PART" in
             screens-*)
               T=${PART#screens-}
@@ -157,36 +159,38 @@ jobs:
               if [[ ",$SCREENS," == *",home,"* ]]; then
                 node suite-run.mjs --driver ./drivers/web.mjs --reference --only screens --screens home --themes "$T" --via route --out "$OUT/web-home" --expected "$OUT/web-home/expected.json"
               fi
-              node suite-run.mjs --driver ./xbox/driver.mjs --only screens --screens "$SCREENS" --themes "$T" --via route --out "$OUT/run" --expected "$OUT/none.json"
+              node suite-run.mjs --driver ./xbox/driver.mjs --only screens --screens "$SCREENS" --themes "$T" --via route --out "$OUT/run" --expected "$OUT/none.json" || SUITE_RC=$?
               mkdir -p "$OUT/dev/light"
-              if [ "$T" = light ]; then cp "$OUT"/run/light/*.png "$OUT/dev/light/"; else cp "$OUT"/run/dark/*.png "$OUT/dev/"; fi
+              if [ "$T" = light ]; then cp "$OUT"/run/light/*.png "$OUT/dev/light/" 2>/dev/null || true; else cp "$OUT"/run/dark/*.png "$OUT/dev/" 2>/dev/null || true; fi
               # Filters List view and language flyout (suite crops, paired with the web crops in out/web-home).
-              mkdir -p "$OUT/dev/crops/$T"; cp "$OUT"/run/"$T"/crops/*.png "$OUT/dev/crops/$T/" || true ;;
+              mkdir -p "$OUT/dev/crops/$T"; cp "$OUT"/run/"$T"/crops/*.png "$OUT/dev/crops/$T/" 2>/dev/null || true ;;
             dpad)
               node suite-run.mjs --driver ./drivers/web.mjs --reference --only dpad --out "$OUT/web"
-              node suite-run.mjs --driver ./xbox/driver.mjs --only dpad --via keys --out "$OUT/run" --expected "$OUT/web/expected.json"
-              mkdir -p "$OUT/dev"; cp "$OUT/run/dpad.json" "$OUT/dev/" ;;
+              node suite-run.mjs --driver ./xbox/driver.mjs --only dpad --via keys --out "$OUT/run" --expected "$OUT/web/expected.json" || SUITE_RC=$?
+              mkdir -p "$OUT/dev"; cp "$OUT/run/dpad.json" "$OUT/dev/" 2>/dev/null || true ;;
             playback)
-              echo '{"suite":1,"dpad":{},"playback":{"a":{"state":"playing"},"b":{"state":"playing"},"c":{"state":"playing"}}}' > "$OUT/exp.json"
-              node suite-run.mjs --driver ./xbox/driver.mjs --only playback --out "$OUT/run" --expected "$OUT/exp.json" || true
-              for f in b9a68b2c-8382-4c34-a6f0-c4dd58f55093 c9a9f905-3037-4bd7-9c73-2250e8aa347d; do node ../xbox-wall/reset-progress.mjs "$f"; done
-              mkdir -p "$OUT/dev"; cp "$OUT/run/playback.json" "$OUT/dev/" ;;
+              echo '{"suite":1,"dpad":{},"performance":{"a":{"state":"playing"},"b":{"state":"playing"},"c":{"state":"playing"}}}' > "$OUT/exp.json"
+              node suite-run.mjs --driver ./xbox/driver.mjs --only performance --out "$OUT/run" --expected "$OUT/exp.json" || SUITE_RC=$?
+              for f in $(node -e 'const s = JSON.parse(require("fs").readFileSync("suite.json","utf8")); for (const p of s.performance) console.log(p.file);'); do node ../xbox-wall/reset-progress.mjs "$f"; done
+              mkdir -p "$OUT/dev"; cp "$OUT/run/performance.json" "$OUT/dev/" 2>/dev/null || true ;;
           esac
+          echo "suite_rc=$SUITE_RC" >> "$GITHUB_OUTPUT"
       - name: Record the build
-        if: success()
+        if: always() && steps.suite.outcome != 'skipped'
         env:
           CHECKOUT_REF: ${{ inputs.ref || github.ref_name }}
         run: |
+          mkdir -p out/dev
           SHA=$(git rev-parse HEAD)
           BRANCH=$CHECKOUT_REF
           printf '{"branch":"%s","sha":"%s","pr":null,"captured_at":"%s"}\n' "$BRANCH" "$SHA" "$(date -u +%FT%TZ)" > out/dev/build.json
       - name: Upload the results
-        if: success()
+        if: always() && steps.suite.outcome != 'skipped'
         uses: actions/upload-artifact@v4
         with:
           name: xbox-wall-${{ matrix.part }}-${{ github.run_id }}
           path: out/dev
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
       - name: Upload the paired web Home reference
         if: always()
@@ -206,3 +210,6 @@ jobs:
             out/debug
           if-no-files-found: ignore
           retention-days: 3
+      - name: Fail if the suite part failed
+        if: always() && steps.suite.outputs.suite_rc != '' && steps.suite.outputs.suite_rc != '0'
+        run: exit "${{ steps.suite.outputs.suite_rc }}"

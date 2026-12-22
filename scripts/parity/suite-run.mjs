@@ -258,6 +258,17 @@ if (only.includes("screens")) {
     mkdirSync(out, { recursive: true });
     writeFileSync(join(out, "readiness.json"), `${JSON.stringify({ suite: suite.version, clock: fixedNow, state: captureSnapshot?.hash ?? "unisolated", readiness, captures: captureRows.map(({ id, theme, path }) => ({ id, theme, path })) }, null, 2)}\n`, { flag: "wx" });
   }
+  if (!deterministic) {
+    const calendarScreens = [...new Set(captureRows.map((c) => c.id).filter((id) => id === "calendar" || id.startsWith("calendar-")))];
+    if (calendarScreens.length) {
+      mkdirSync(out, { recursive: true });
+      writeFileSync(
+        join(out, "calendar-invalid.json"),
+        `${JSON.stringify({ clock: "unpinned", pinnedClock: FIXTURE_CLOCK, reason: "PARITY_STABLE=0 uses wall-clock date against fixed-clock calendar references", screens: calendarScreens }, null, 2)}\n`,
+      );
+      console.log(`note: unpinned run (PARITY_STABLE=0) marks calendar screens unscored/invalid: ${calendarScreens.join(", ")}`);
+    }
+  }
   if (reference && referenceBuildBeforeCapture && summary.failed.length === 0) {
     const referenceBuildAfterCapture = await driver.captureBuildIdentity?.();
     if (!sameCaptureBuildIdentity(referenceBuildBeforeCapture, referenceBuildAfterCapture)) throw new Error("deployed build changed during reference capture");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CALENDAR, CLIP, CLOCK, MOVIES, ON_DECK, PINNED, SERIES, uid } from "./catalogue.mjs";
+import { CALENDAR, CLIP, CLOCK, MOVIES, ON_DECK, PINNED, SERIES, calendarForClock, calendarMonthsForClock, uid } from "./catalogue.mjs";
 
 test("catalogue is deterministic and sized for every screen", () => {
   assert.equal(MOVIES.length, 30);
@@ -26,4 +26,12 @@ test("suite.json pinned ids exist in the catalogue", () => {
 test("the seeded clip is mp4, which Apple clients direct-play", () => {
   assert.equal(CLIP.container, "mp4");
   assert.ok(CLIP.file.endsWith(".mp4"));
+});
+
+test("calendarForClock and calendarMonthsForClock anchor relative entries to any clock", () => {
+  assert.deepEqual(calendarMonthsForClock(CLOCK), ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]);
+  const entries = calendarForClock("2027-02-15T12:00:00Z");
+  assert.equal(entries.length, CALENDAR.length);
+  assert.ok(entries.some((e) => e.date === "2027-02-15"));
+  assert.deepEqual(calendarMonthsForClock("2027-02-15T12:00:00Z"), ["2026-11", "2026-12", "2027-01", "2027-02", "2027-03", "2027-04"]);
 });

@@ -227,6 +227,18 @@ const cliMasks = args.flatMap((a, i) => (a === "--mask-rect" && args[i + 1] ? [a
   const [x, y, w, h, screen] = v.split(",");
   return { rect: [x, y, w, h].map(Number), screen };
 });
+const calendarInvalid = (() => {
+  for (const candidate of [join(cand, layout, "calendar-invalid.json"), join(cand, "calendar-invalid.json")]) {
+    if (!existsSync(candidate)) continue;
+    try {
+      const parsed = JSON.parse(readFileSync(candidate, "utf8"));
+      return { screens: new Set(parsed.screens ?? []), reason: parsed.reason ?? "unpinned clock" };
+    } catch {
+      return { screens: new Set(), reason: "unpinned clock" };
+    }
+  }
+  return { screens: new Set(), reason: null };
+})();
 const refManifest = (() => {
   if (args.includes("--no-manifest-masks")) return [];
   try {
@@ -286,6 +298,10 @@ for (const theme of themes) {
     const rp = find(ref, theme, s.id);
     const cp = find(cand, theme, s.id);
     const row = { id: s.id, title: s.title };
+    if (calendarInvalid.screens.has(s.id)) {
+      rows.push({ ...row, status: "unpinned-invalid", scored: false, mismatchPercent: null, reason: calendarInvalid.reason });
+      continue;
+    }
     if (!existsSync(rp) || !existsSync(cp)) {
       rows.push({ ...row, status: existsSync(rp) ? "missing-candidate" : "missing-reference", mismatchPercent: null });
       continue;
