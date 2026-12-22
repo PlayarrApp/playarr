@@ -46,22 +46,21 @@
  * the device needs no source patch and an unset variable keeps this default. A plain `http://` origin is
  * accepted (the clients must reach servers the user enters over http).
  */
+import packageJson from '../../package.json';
+
 export const DEFAULT_HOSTED_LINK_ORIGIN = 'https://playarr.app';
 const HOSTED_LINK_ORIGIN: string = process.env.PLAYARR_HOSTED_LINK_ORIGIN || DEFAULT_HOSTED_LINK_ORIGIN;
+const CLIENT_VERSION: string = process.env.PLAYARR_CLIENT_VERSION || packageJson.version;
 
 export const APP_CONFIG = {
   /** Human-readable product name, for anywhere it's shown rather than sent on the wire. */
   clientName: 'Playarr for Fire TV',
   /**
-   * Kept in lockstep by hand with `package.json`'s `"version"`,
-   * `manifest.toml`'s `[package] version`, and
-   * `backend/config/client-compatibility.toml`'s `[tv-fire]` section --
-   * `scripts/prepare-package.mjs` gates the first two against each other on
-   * every build; the third lives in a different repo area entirely and is
-   * not machine-checked, so bumping this value means also bumping that
-   * TOML section by hand.
+   * Derived from `PLAYARR_CLIENT_VERSION` (when stamped at release build time)
+   * or `package.json`'s `"version"`, which `scripts/prepare-package.mjs` gates
+   * against `manifest.toml`'s `[package] version`.
    */
-  clientVersion: '0.1.0',
+  clientVersion: CLIENT_VERSION,
   /** Sent as `EnsureAccessTokenIdentity.deviceName` and shown as this install's name if the server ever lists connected devices. */
   deviceName: 'Playarr for Fire TV',
   /** See this file's top comment -- a real, first-class `ClientPlatform` variant, not a compatibility stand-in. */

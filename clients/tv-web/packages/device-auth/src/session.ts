@@ -94,9 +94,10 @@ export interface EnsureAccessTokenOptions {
   /** Refresh even when the stored access token has not reached its renewal window. */
   forceRefresh?: boolean;
   /**
-   * False when the viewer has signed-in accounts or has just signed out: a credential-less
-   * login would pick an account for them (or answer 400 under full-account auth), so a missing
-   * or refused session rejects with a 401 instead. Defaults to true.
+   * When true, allows a credential-less `POST /api/v1/auth/login` fallback on
+   * trusted-network servers when no usable session exists. Defaults to false
+   * so a revoked or missing session never silently signs a device into the
+   * household administrator account.
    */
   allowTransparentLogin?: boolean;
   /**
@@ -451,7 +452,7 @@ export async function ensureAccessToken(
         }
       }
 
-      if (options.allowTransparentLogin === false) {
+      if (options.allowTransparentLogin !== true) {
         throw transient ?? new ApiError(401, "Unauthorized", { error: "unauthorized" });
       }
 
