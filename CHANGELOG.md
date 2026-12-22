@@ -13,6 +13,13 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Clamp future `occurred_at` timestamps on watch progress updates, return the stored row, and repair existing future-dated progress rows on upsert (`mo-q1mzia`).
+- Allow final watch progress writes and terminal playback stop/error events when a child profile reaches its daily watch limit or schedule boundary while keeping playback starts and non-terminal events blocked (`mo-yj3vl5`).
+- Combine and cache `ffprobe` metadata (duration, audio tracks, subtitle tracks, chapters) by `(path, size, mtime)` with a bounded LRU/TTL cache and run independent playback-start probes concurrently (`mo-k1c8fb`).
+- Batch-load media file, household grant, and work metadata for watch-progress and download listings to eliminate N+1 database queries for non-admin users (`mo-5n6w85`).
+- Quantise and clamp thumbnail timestamps, shift WebVTT subtitles in memory without writing per-offset files to disk, clean up unused subtitle lock entries, and enforce bounded LRU disk cache eviction (`mo-j12g3r`).
+- Enforce configured semver and Android `versionCode` floors in the client version gate middleware while passing missing headers, unknown/unconfigured platforms, and `/api/system/version` (`mo-rgjwca`).
+- Sanitise 500 internal API errors and proxied stream 502 errors so filesystem paths, `ffmpeg`/`ffprobe` output, database errors, and internal peer addresses are logged server-side instead of returned to clients (`mo-9ztyye`).
 - Fix parity pixel diff scoring (`scripts/parity/diff.mjs`) to divide mismatch by compared pixels only, enforce per-region mismatch limits and connected mismatch cluster caps, and report compared coverage and fallback status (`mo-k8kk68`).
 - Fix `scripts/parity/suite-run.mjs` to exit non-zero and print failure summaries when download or performance checks fail (`mo-u4reyk`).
 - Tighten D-pad scoring in `scripts/parity/suite-run.mjs` and `scripts/parity/suite-lib.mjs` (exact state/panel matching, no substring label matching, fail on missing start position) and align committed references (`expected.web.json`, `expected.static.json`, `suite.json`) with placeholder catalogue titles and player check expectations (`mo-76l8z0`, `mo-gb6vnz`).
