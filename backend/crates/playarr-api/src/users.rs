@@ -17,7 +17,6 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
 use chrono::{DateTime, Duration, Utc};
-use playarr_auth::PasswordVerifier;
 use playarr_model::{
     Policy, ProfileAvatarKind, ProfileAvatarPreference, Sensitive, User, UserInvite,
     UserInviteRequest, UserInviteRequestStatus,
@@ -1660,8 +1659,7 @@ pub async fn verify_profile_pin_handler(
         return Ok(Json(VerifyProfilePinResponse { verified: true }));
     };
 
-    let verifier = playarr_auth::Argon2PasswordVerifier;
-    if !verifier.verify(&body.pin, &pin_hash) {
+    if !playarr_auth::verify_password_async(&body.pin, &pin_hash).await {
         state
             .household
             .record_pin_failure(streaming.user_id, id)
@@ -1728,6 +1726,7 @@ pub async fn update_user_handler(
     if let Some(email) = body.email {
         user.email = Some(email);
     }
+    let should_revoke_sessions = body.password.is_some() || matches!(body.disabled, Some(true));
     if let Some(password) = body.password {
         user.password_hash = Sensitive::new(playarr_auth::login::hash_password(&password));
     }
@@ -1821,6 +1820,21 @@ pub async fn update_user_handler(
         .upsert(&user)
         .await
         .map_err(|err| ApiError::internal(format!("failed to persist updated user {id}: {err}")))?;
+
+    if should_revoke_sessions {
+        let revoked = state
+            .sessions
+            .revoke_all_for_user(id)
+            .await
+            .map_err(|err| {
+                ApiError::internal(format!("failed to revoke sessions of user {id}: {err}"))
+            })?;
+        tracing::info!(
+            user_id = %id,
+            revoked_families = revoked,
+            "revoked sessions after account security update"
+        );
+    }
 
     tracing::info!(user_id = %user.id, "updated user account");
     crate::events::publish_to_users(

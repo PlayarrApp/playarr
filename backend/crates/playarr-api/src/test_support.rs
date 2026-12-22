@@ -818,6 +818,7 @@ pub async fn test_state_with_probe(
         jwt,
         admin_registry: admin_registry.clone(),
         auth_mode,
+        trusted_proxies: Arc::new(Vec::new()),
         user_directory,
         user_repo: user_repo.clone(),
         user_invite_repo,

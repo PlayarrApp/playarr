@@ -309,7 +309,17 @@ pub async fn work_artwork_handler(
     let width = parse_width(query.w)?;
     let immutable = valid_version(query.v.as_deref());
     let allowed = viewer.allowed_libraries();
-    let detail = state.catalog.get_by_id(work_id, allowed.as_deref()).await?;
+    let gate = state
+        .household
+        .gate_for(&viewer.policy, viewer.user_id)
+        .await;
+    let detail = state
+        .catalog
+        .get_by_id_with(
+            work_id,
+            crate::household::access(allowed.as_deref(), gate.as_deref()),
+        )
+        .await?;
     let source = artwork_source_from_images(
         &state,
         &detail.work.images,
@@ -370,9 +380,16 @@ pub async fn album_artwork_handler(
     let width = parse_width(query.w)?;
     let immutable = valid_version(query.v.as_deref());
     let allowed = viewer.allowed_libraries();
+    let gate = state
+        .household
+        .gate_for(&viewer.policy, viewer.user_id)
+        .await;
     let detail = state
         .catalog
-        .get_by_id(artist_work_id, allowed.as_deref())
+        .get_by_id_with(
+            artist_work_id,
+            crate::household::access(allowed.as_deref(), gate.as_deref()),
+        )
         .await?;
     let WorkChildren::Artist(albums) = detail.children else {
         return Err(ApiError::not_found(format!(
@@ -455,9 +472,16 @@ pub async fn episode_artwork_handler(
     let width = parse_width(query.w)?;
     let immutable = valid_version(query.v.as_deref());
     let allowed = viewer.allowed_libraries();
+    let gate = state
+        .household
+        .gate_for(&viewer.policy, viewer.user_id)
+        .await;
     let detail = state
         .catalog
-        .get_by_id(series_work_id, allowed.as_deref())
+        .get_by_id_with(
+            series_work_id,
+            crate::household::access(allowed.as_deref(), gate.as_deref()),
+        )
         .await?;
     let WorkChildren::Series(seasons) = detail.children else {
         return Err(ApiError::not_found(format!(

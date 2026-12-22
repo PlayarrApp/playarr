@@ -1246,26 +1246,122 @@ pub(crate) async fn serve_file(
 /// stream. This keeps a playback session's byte total aligned with the
 /// ranges delivered to the player instead of guessing from runtime or the
 /// source file's full size.
+struct StreamHouseholdMeter {
+    household: Arc<crate::household::HouseholdState>,
+    policy: playarr_model::Policy,
+    user_id: Uuid,
+}
+
+fn meter_and_track_stream(
+    response: Response,
+    session_registry: Arc<dyn playarr_telemetry::analytics::SessionRegistry>,
+    session_id: Option<Uuid>,
+    meter: Option<StreamHouseholdMeter>,
+) -> Response {
+    if !response.status().is_success() {
+        return response;
+    }
+    if session_id.is_none() && meter.is_none() {
+        return response;
+    }
+
+    let (parts, body) = response.into_parts();
+    let initial_tick = meter.as_ref().map(|m| m.household.now());
+    let data_stream = body.into_data_stream();
+
+    let stream = futures::stream::unfold(
+        (
+            data_stream,
+            session_registry,
+            session_id,
+            meter,
+            initial_tick,
+            false,
+        ),
+        |(mut data_stream, session_registry, session_id, meter, mut last_tick, terminated)| async move {
+            if terminated {
+                return None;
+            }
+            let item = data_stream.next().await?;
+            match item {
+                Ok(chunk) => {
+                    if let Some(sid) = session_id {
+                        let chunk_len = chunk.len() as u64;
+                        session_registry.update(sid, &|session| {
+                            session.bytes_streamed =
+                                session.bytes_streamed.saturating_add(chunk_len);
+                        });
+                    }
+                    if let Some(ref m) = meter {
+                        let now = m.household.now();
+                        if let Some(prev) = last_tick {
+                            let elapsed = (now - prev).num_seconds();
+                            if elapsed > 0 {
+                                last_tick = Some(now);
+                                m.household
+                                    .record_stream_seconds(&m.policy, m.user_id, elapsed)
+                                    .await;
+                                if m.household
+                                    .ensure_time_allowed(&m.policy, m.user_id)
+                                    .await
+                                    .is_err()
+                                {
+                                    let err = axum::Error::new(std::io::Error::new(
+                                        std::io::ErrorKind::PermissionDenied,
+                                        "household watch budget or schedule exceeded",
+                                    ));
+                                    return Some((
+                                        Err(err),
+                                        (
+                                            data_stream,
+                                            session_registry,
+                                            session_id,
+                                            meter,
+                                            last_tick,
+                                            true,
+                                        ),
+                                    ));
+                                }
+                            }
+                        } else {
+                            last_tick = Some(now);
+                        }
+                    }
+                    Some((
+                        Ok(chunk),
+                        (
+                            data_stream,
+                            session_registry,
+                            session_id,
+                            meter,
+                            last_tick,
+                            false,
+                        ),
+                    ))
+                }
+                Err(err) => Some((
+                    Err(err),
+                    (
+                        data_stream,
+                        session_registry,
+                        session_id,
+                        meter,
+                        last_tick,
+                        true,
+                    ),
+                )),
+            }
+        },
+    );
+    Response::from_parts(parts, axum::body::Body::from_stream(stream))
+}
+
 fn track_streamed_bytes(
     response: Response,
     session_registry: Arc<dyn playarr_telemetry::analytics::SessionRegistry>,
     session_id: Uuid,
 ) -> Response {
-    if !response.status().is_success() {
-        return response;
-    }
-
-    let (parts, body) = response.into_parts();
-    let stream = body.into_data_stream().map(move |result| {
-        if let Ok(chunk) = &result {
-            let chunk_len = chunk.len() as u64;
-            session_registry.update(session_id, &|session| {
-                session.bytes_streamed = session.bytes_streamed.saturating_add(chunk_len);
-            });
-        }
-        result
-    });
-    Response::from_parts(parts, axum::body::Body::from_stream(stream))
+    meter_and_track_stream(response, session_registry, Some(session_id), None)
 }
 
 const PLAYBACK_SESSION_COOKIE_NAME: &str = "playarr_playback_session";
@@ -1403,63 +1499,78 @@ pub async fn stream_media_handler(
     let candidate_session = query
         .playback_session_id
         .and_then(|session_id| state.session_registry.get(session_id));
-    let tracking_session_id = if let Some(streaming) = streaming {
-        crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file).await?;
-        state
-            .household
-            .record_served(&streaming.policy, streaming.user_id)
-            .await;
+    let (tracking_session_id, stream_meter) =
+        if let Some(streaming) = streaming {
+            crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file).await?;
+            state
+                .household
+                .record_served(&streaming.policy, streaming.user_id)
+                .await;
 
-        candidate_session
-            .filter(|session| {
-                session.user_id == streaming.user_id && session.media_file_id == media_file_id
-            })
-            .map(|session| session.id)
-    } else {
-        let session_id = query.playback_session_id.ok_or_else(|| {
-            ApiError::new(
-                axum::http::StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "missing playback authorisation",
+            let meter = crate::household::HouseholdState::needs_time_metering(&streaming.policy)
+                .then(|| StreamHouseholdMeter {
+                    household: state.household.clone(),
+                    policy: streaming.policy.clone(),
+                    user_id: streaming.user_id,
+                });
+            let sid = candidate_session
+                .filter(|session| {
+                    session.user_id == streaming.user_id && session.media_file_id == media_file_id
+                })
+                .map(|session| session.id);
+            (sid, meter)
+        } else {
+            let session_id = query.playback_session_id.ok_or_else(|| {
+                ApiError::new(
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    "unauthorized",
+                    "missing playback authorisation",
+                )
+            })?;
+            let session = candidate_session.ok_or_else(|| {
+                ApiError::new(
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    "unauthorized",
+                    "invalid or expired playback session",
+                )
+            })?;
+            if session.media_file_id != media_file_id {
+                return Err(ApiError::new(
+                    axum::http::StatusCode::UNAUTHORIZED,
+                    "unauthorized",
+                    "playback session does not authorise this media file",
+                ));
+            }
+            // The capability URL carries no bearer: re-resolve the session
+            // owner's current policy (schedule, budget, rating, library).
+            let policy = crate::auth_extractor::ensure_session_media_access(
+                &state,
+                session.user_id,
+                &media_file,
             )
-        })?;
-        let session = candidate_session.ok_or_else(|| {
-            ApiError::new(
-                axum::http::StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "invalid or expired playback session",
-            )
-        })?;
-        if session.media_file_id != media_file_id {
-            return Err(ApiError::new(
-                axum::http::StatusCode::UNAUTHORIZED,
-                "unauthorized",
-                "playback session does not authorise this media file",
-            ));
-        }
-        // The capability URL carries no bearer: re-resolve the session
-        // owner's current policy (schedule, budget, rating, library).
-        let policy = crate::auth_extractor::ensure_session_media_access(
-            &state,
-            session.user_id,
-            &media_file,
-        )
-        .await?;
-        state
-            .household
-            .record_served(&policy, session.user_id)
-            .await;
-        Some(session_id)
-    };
+            .await?;
+            state
+                .household
+                .record_served(&policy, session.user_id)
+                .await;
+            let meter = crate::household::HouseholdState::needs_time_metering(&policy).then(|| {
+                StreamHouseholdMeter {
+                    household: state.household.clone(),
+                    policy,
+                    user_id: session.user_id,
+                }
+            });
+            (Some(session_id), meter)
+        };
 
     let resolved_path = playarr_model::resolve_media_path(&media_file.path);
     let response = serve_file(&resolved_path, request).await?;
-    Ok(match tracking_session_id {
-        Some(session_id) => {
-            track_streamed_bytes(response, state.session_registry.clone(), session_id)
-        }
-        None => response,
-    })
+    Ok(meter_and_track_stream(
+        response,
+        state.session_registry.clone(),
+        tracking_session_id,
+        stream_meter,
+    ))
 }
 
 // ---------------------------------------------------------------------
@@ -2103,10 +2214,18 @@ pub async fn peer_stream_media_handler(
         })?;
 
     let response = serve_file(&resolved_path, synthetic_request).await?;
-    Ok(track_streamed_bytes(
+    let stream_meter = crate::household::HouseholdState::needs_time_metering(&policy).then(|| {
+        StreamHouseholdMeter {
+            household: state.household.clone(),
+            policy,
+            user_id: session.user_id,
+        }
+    });
+    Ok(meter_and_track_stream(
         response,
         state.session_registry.clone(),
-        session.id,
+        Some(session.id),
+        stream_meter,
     ))
 }
 

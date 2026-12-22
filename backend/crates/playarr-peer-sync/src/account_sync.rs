@@ -161,26 +161,93 @@ pub struct LibrariesResponse {
 /// design's origin-gating rule applies to (every field the design doc names
 /// as privilege-bearing, §3.5, lives on `Policy`), so `User` sync is plain
 /// LWW with no per-field gating.
+/// Maximum allowed future clock skew for synced `updated_at` timestamps.
+/// Rows claiming a timestamp further in the future than this are rejected for
+/// admin review so a compromised peer cannot poison LWW state against future
+/// local edits.
+pub const MAX_SYNC_CLOCK_SKEW_SECS: i64 = 300;
+
+fn is_future_skewed(incoming_updated_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    incoming_updated_at > now + chrono::Duration::seconds(MAX_SYNC_CLOCK_SKEW_SECS)
+}
+
+/// What to do with one incoming `User` row. `password_hash`, `disabled`, and
+/// `policy_id` are privilege-bearing and only auto-apply when the row's
+/// `origin_peer_id` matches the authenticated sending peer (`peer_node_id`)
+/// and any already-recorded local origin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserResolution {
-    /// No local row exists yet -- apply unconditionally, nothing to log.
+    /// No local row exists yet and the authenticated sender is the origin --
+    /// apply unconditionally, nothing to log.
     Insert,
-    /// A local row exists and the incoming write is strictly newer --
-    /// apply, nothing to log (ordinary forward progress, not a conflict).
-    Apply,
+    /// A local row exists, the incoming write is strictly newer, and the
+    /// authenticated sender is the origin -- apply the whole row.
+    ApplyWhole,
+    /// A local row exists and the incoming write is strictly newer, but the
+    /// authenticated sender is not the row's origin -- apply non-privileged
+    /// fields only, keep `password_hash`/`disabled`/`policy_id` and local
+    /// `origin_peer_id`, and log for admin review.
+    ApplyNonPrivilegedOnly,
     /// A local row exists and is at least as new -- the incoming write
-    /// loses; log it, do not apply.
+    /// loses; log it (`requires_admin_review = false`), do not apply.
     Reject,
+    /// Rejected due to future clock skew or unauthenticated relayed insert --
+    /// do not apply; log with `requires_admin_review = true`.
+    RejectForReview,
 }
 
 pub fn resolve_user(
     local: Option<SyncMetadata>,
     incoming_updated_at: DateTime<Utc>,
+    incoming_origin_peer_id: Option<Uuid>,
+    authenticated_peer_id: Uuid,
+    now: DateTime<Utc>,
 ) -> UserResolution {
-    match local {
-        None => UserResolution::Insert,
-        Some(local_meta) if incoming_updated_at > local_meta.updated_at => UserResolution::Apply,
-        Some(_) => UserResolution::Reject,
+    if is_future_skewed(incoming_updated_at, now) {
+        return UserResolution::RejectForReview;
+    }
+    // Direct-origin rows from a peer whose local DB still has `origin_peer_id = NULL`
+    // (for example pre-group or directly seeded rows) default to the authenticated
+    // sender; any explicit claim of a *different* peer is relayed or spoofed and
+    // must not satisfy `authenticated_origin`.
+    let authenticated_origin =
+        incoming_origin_peer_id.unwrap_or(authenticated_peer_id) == authenticated_peer_id;
+    let Some(local_meta) = local else {
+        return if authenticated_origin {
+            UserResolution::Insert
+        } else {
+            UserResolution::RejectForReview
+        };
+    };
+    if incoming_updated_at <= local_meta.updated_at {
+        return UserResolution::Reject;
+    }
+    let origin_ok = authenticated_origin
+        && match local_meta.origin_peer_id {
+            None => true,
+            Some(local_origin) => local_origin == authenticated_peer_id,
+        };
+    if origin_ok {
+        UserResolution::ApplyWhole
+    } else {
+        UserResolution::ApplyNonPrivilegedOnly
+    }
+}
+
+/// Builds the merged `User` for [`UserResolution::ApplyNonPrivilegedOnly`]:
+/// security-critical fields (`password_hash`, `disabled`, `policy_id`) stay
+/// `local`'s; non-privileged profile fields take `incoming`'s values.
+pub fn merge_non_privileged_user_fields(local: &User, incoming: &User) -> User {
+    User {
+        id: local.id,
+        username: incoming.username.clone(),
+        display_name: incoming.display_name.clone(),
+        email: incoming.email.clone(),
+        password_hash: local.password_hash.clone(),
+        policy_id: local.policy_id,
+        created_at: local.created_at,
+        disabled: local.disabled,
+        preferred_audio_language: incoming.preferred_audio_language.clone(),
     }
 }
 
@@ -188,44 +255,92 @@ pub fn resolve_user(
 /// comment for the full origin-gating rationale (§3.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyResolution {
-    /// No local row exists yet -- apply the whole incoming row.
+    /// No local row exists yet and the authenticated sender is the origin --
+    /// apply the whole incoming row.
     Insert,
-    /// Incoming is newer, and either the local row has no known origin yet
-    /// or the incoming write's claimed origin matches it -- apply the whole
-    /// row.
-    ApplyWhole,
-    /// Incoming is newer, but its claimed `origin_peer_id` does not match
-    /// the local row's already-known origin -- apply only the
-    /// non-privileged fields (see [`merge_non_privileged_policy_fields`]),
-    /// keep every privileged field and the local `origin_peer_id`
-    /// unchanged, and log the incoming row's privileged values for admin
+    /// No local row exists yet, but the row was relayed through a non-origin
+    /// peer -- insert with all privileged fields stripped and log for admin
     /// review (`requires_admin_review = true`).
+    InsertNonPrivilegedOnly,
+    /// Incoming is newer, and the authenticated sender is the row's origin --
+    /// apply the whole row.
+    ApplyWhole,
+    /// Incoming is newer, but the authenticated sender is not the row's
+    /// origin -- apply only the non-privileged fields (see
+    /// [`merge_non_privileged_policy_fields`]), keep every privileged field
+    /// and the local `origin_peer_id` unchanged, and log the incoming row's
+    /// privileged values for admin review (`requires_admin_review = true`).
     ApplyNonPrivilegedOnly,
     /// The local row is at least as new -- the incoming write loses
     /// entirely; log it (`requires_admin_review = false`, plain LWW), do
     /// not apply.
     Reject,
+    /// Rejected due to future clock skew -- do not apply; log with
+    /// `requires_admin_review = true`.
+    RejectForReview,
 }
 
 pub fn resolve_policy(
     local: Option<SyncMetadata>,
     incoming_updated_at: DateTime<Utc>,
     incoming_origin_peer_id: Option<Uuid>,
+    authenticated_peer_id: Uuid,
+    now: DateTime<Utc>,
 ) -> PolicyResolution {
+    if is_future_skewed(incoming_updated_at, now) {
+        return PolicyResolution::RejectForReview;
+    }
+    // Direct-origin rows from a peer whose local DB still has `origin_peer_id = NULL`
+    // (for example pre-group or directly seeded rows) default to the authenticated
+    // sender; any explicit claim of a *different* peer is relayed or spoofed and
+    // must not satisfy `authenticated_origin`.
+    let authenticated_origin =
+        incoming_origin_peer_id.unwrap_or(authenticated_peer_id) == authenticated_peer_id;
     let Some(local_meta) = local else {
-        return PolicyResolution::Insert;
+        return if authenticated_origin {
+            PolicyResolution::Insert
+        } else {
+            PolicyResolution::InsertNonPrivilegedOnly
+        };
     };
     if incoming_updated_at <= local_meta.updated_at {
         return PolicyResolution::Reject;
     }
-    let origin_ok = match local_meta.origin_peer_id {
-        None => true,
-        Some(local_origin) => Some(local_origin) == incoming_origin_peer_id,
-    };
+    let origin_ok = authenticated_origin
+        && match local_meta.origin_peer_id {
+            None => true,
+            Some(local_origin) => local_origin == authenticated_peer_id,
+        };
     if origin_ok {
         PolicyResolution::ApplyWhole
     } else {
         PolicyResolution::ApplyNonPrivilegedOnly
+    }
+}
+
+/// Strips every privilege-bearing field from an incoming `Policy` before
+/// inserting a relayed row whose sender is not the row's origin.
+pub fn strip_privileged_policy_fields(incoming: &Policy) -> Policy {
+    Policy {
+        id: incoming.id,
+        name: incoming.name.clone(),
+        library_allow: Vec::new(),
+        group_library_allow: Vec::new(),
+        blocked_folders: incoming.blocked_folders.clone(),
+        max_rating: incoming.max_rating.clone(),
+        blocked_tags: incoming.blocked_tags.clone(),
+        allowed_tags: incoming.allowed_tags.clone(),
+        can_transcode: incoming.can_transcode,
+        can_download: false,
+        can_delete: false,
+        can_share_public: false,
+        can_request: false,
+        device_allow: Vec::new(),
+        max_concurrent_sessions: incoming.max_concurrent_sessions,
+        access_schedule: None,
+        can_stream: false,
+        is_admin: false,
+        household: Default::default(),
     }
 }
 
@@ -411,16 +526,23 @@ pub async fn apply_accounts_response(
     // codebase never sets `PRAGMA foreign_keys = ON`), which is exactly
     // why it went unnoticed until traced end to end against a real second
     // node.
+    let now = Utc::now();
     for row in &response.policies {
         let local_meta = policy_repo.get_sync_metadata(row.policy.id).await?;
-        match resolve_policy(local_meta, row.updated_at, row.origin_peer_id) {
+        match resolve_policy(
+            local_meta,
+            row.updated_at,
+            row.origin_peer_id,
+            peer_node_id,
+            now,
+        ) {
             PolicyResolution::Insert | PolicyResolution::ApplyWhole => {
                 let apply_result = policy_repo
                     .apply_synced(
                         &row.policy,
                         SyncMetadata {
                             updated_at: row.updated_at,
-                            origin_peer_id: row.origin_peer_id,
+                            origin_peer_id: Some(peer_node_id),
                             deleted_at: row.deleted_at,
                         },
                     )
@@ -434,7 +556,50 @@ pub async fn apply_accounts_response(
                             "policy",
                             row.policy.id,
                             self_peer_id,
-                            row.origin_peer_id.unwrap_or(peer_node_id),
+                            peer_node_id,
+                            row,
+                            &err,
+                        )
+                        .await?;
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            PolicyResolution::InsertNonPrivilegedOnly => {
+                let stripped = strip_privileged_policy_fields(&row.policy);
+                let apply_result = policy_repo
+                    .apply_synced(
+                        &stripped,
+                        SyncMetadata {
+                            updated_at: row.updated_at,
+                            origin_peer_id: None,
+                            deleted_at: row.deleted_at,
+                        },
+                    )
+                    .await;
+                match apply_result {
+                    Ok(()) => {
+                        outcome.policies_applied += 1;
+                        conflict_log_repo
+                            .create(&conflict_log(
+                                "policy",
+                                row.policy.id,
+                                self_peer_id,
+                                peer_node_id,
+                                serde_json::to_string(row)?,
+                                true,
+                            ))
+                            .await?;
+                        outcome.conflicts_logged += 1;
+                    }
+                    Err(err) if err.is_constraint_violation() => {
+                        log_apply_failure(
+                            conflict_log_repo,
+                            &mut outcome,
+                            "policy",
+                            row.policy.id,
+                            self_peer_id,
+                            peer_node_id,
                             row,
                             &err,
                         )
@@ -471,7 +636,7 @@ pub async fn apply_accounts_response(
                                 "policy",
                                 row.policy.id,
                                 local_meta.origin_peer_id.unwrap_or(self_peer_id),
-                                row.origin_peer_id.unwrap_or(peer_node_id),
+                                peer_node_id,
                                 serde_json::to_string(row)?,
                                 true,
                             ))
@@ -489,7 +654,7 @@ pub async fn apply_accounts_response(
                             "policy",
                             row.policy.id,
                             local_meta.origin_peer_id.unwrap_or(self_peer_id),
-                            row.origin_peer_id.unwrap_or(peer_node_id),
+                            peer_node_id,
                             row,
                             &err,
                         )
@@ -505,9 +670,24 @@ pub async fn apply_accounts_response(
                         "policy",
                         row.policy.id,
                         local_meta.origin_peer_id.unwrap_or(self_peer_id),
-                        row.origin_peer_id.unwrap_or(peer_node_id),
+                        peer_node_id,
                         serde_json::to_string(row)?,
                         false,
+                    ))
+                    .await?;
+                outcome.conflicts_logged += 1;
+            }
+            PolicyResolution::RejectForReview => {
+                conflict_log_repo
+                    .create(&conflict_log(
+                        "policy",
+                        row.policy.id,
+                        local_meta
+                            .and_then(|m| m.origin_peer_id)
+                            .unwrap_or(self_peer_id),
+                        peer_node_id,
+                        serde_json::to_string(row)?,
+                        true,
                     ))
                     .await?;
                 outcome.conflicts_logged += 1;
@@ -517,14 +697,20 @@ pub async fn apply_accounts_response(
 
     for row in &response.users {
         let local_meta = user_repo.get_sync_metadata(row.user.id).await?;
-        match resolve_user(local_meta, row.updated_at) {
-            UserResolution::Insert | UserResolution::Apply => {
+        match resolve_user(
+            local_meta,
+            row.updated_at,
+            row.origin_peer_id,
+            peer_node_id,
+            now,
+        ) {
+            UserResolution::Insert | UserResolution::ApplyWhole => {
                 let apply_result = user_repo
                     .apply_synced(
                         &row.user,
                         SyncMetadata {
                             updated_at: row.updated_at,
-                            origin_peer_id: row.origin_peer_id,
+                            origin_peer_id: Some(peer_node_id),
                             deleted_at: row.deleted_at,
                         },
                     )
@@ -544,7 +730,56 @@ pub async fn apply_accounts_response(
                             "user",
                             row.user.id,
                             self_peer_id,
-                            row.origin_peer_id.unwrap_or(peer_node_id),
+                            peer_node_id,
+                            row,
+                            &err,
+                        )
+                        .await?;
+                    }
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            UserResolution::ApplyNonPrivilegedOnly => {
+                let local_meta =
+                    local_meta.expect("this arm only returned when a local row exists");
+                let local_user = user_repo
+                    .find_by_id(row.user.id)
+                    .await?
+                    .expect("get_sync_metadata found a row, so find_by_id must too");
+                let merged = merge_non_privileged_user_fields(&local_user, &row.user);
+                let apply_result = user_repo
+                    .apply_synced(
+                        &merged,
+                        SyncMetadata {
+                            updated_at: row.updated_at,
+                            origin_peer_id: local_meta.origin_peer_id,
+                            deleted_at: row.deleted_at,
+                        },
+                    )
+                    .await;
+                match apply_result {
+                    Ok(()) => {
+                        outcome.users_applied += 1;
+                        conflict_log_repo
+                            .create(&conflict_log(
+                                "user",
+                                row.user.id,
+                                local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                                peer_node_id,
+                                serde_json::to_string(row)?,
+                                true,
+                            ))
+                            .await?;
+                        outcome.conflicts_logged += 1;
+                    }
+                    Err(err) if err.is_constraint_violation() => {
+                        log_apply_failure(
+                            conflict_log_repo,
+                            &mut outcome,
+                            "user",
+                            row.user.id,
+                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                            peer_node_id,
                             row,
                             &err,
                         )
@@ -560,9 +795,24 @@ pub async fn apply_accounts_response(
                         "user",
                         row.user.id,
                         local_meta.origin_peer_id.unwrap_or(self_peer_id),
-                        row.origin_peer_id.unwrap_or(peer_node_id),
+                        peer_node_id,
                         serde_json::to_string(row)?,
                         false,
+                    ))
+                    .await?;
+                outcome.conflicts_logged += 1;
+            }
+            UserResolution::RejectForReview => {
+                conflict_log_repo
+                    .create(&conflict_log(
+                        "user",
+                        row.user.id,
+                        local_meta
+                            .and_then(|m| m.origin_peer_id)
+                            .unwrap_or(self_peer_id),
+                        peer_node_id,
+                        serde_json::to_string(row)?,
+                        true,
                     ))
                     .await?;
                 outcome.conflicts_logged += 1;
@@ -861,66 +1111,165 @@ mod tests {
     // ---- resolve_user ----
 
     #[test]
-    fn resolve_user_inserts_when_no_local_row_exists() {
-        assert_eq!(resolve_user(None, Utc::now()), UserResolution::Insert);
+    fn resolve_user_inserts_when_no_local_row_exists_and_sender_is_origin() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
+        assert_eq!(
+            resolve_user(None, now, Some(peer), peer, now),
+            UserResolution::Insert
+        );
     }
 
     #[test]
-    fn resolve_user_applies_a_strictly_newer_incoming_write() {
+    fn resolve_user_inserts_when_no_local_row_exists_and_origin_is_unset_direct_from_sender() {
         let now = Utc::now();
+        let peer = Uuid::new_v4();
+        assert_eq!(
+            resolve_user(None, now, None, peer, now),
+            UserResolution::Insert
+        );
+    }
+
+    #[test]
+    fn resolve_user_rejects_relayed_insert_for_admin_review() {
+        let now = Utc::now();
+        let peer_a = Uuid::new_v4();
+        let peer_b = Uuid::new_v4();
+        assert_eq!(
+            resolve_user(None, now, Some(peer_a), peer_b, now),
+            UserResolution::RejectForReview
+        );
+    }
+
+    #[test]
+    fn resolve_user_applies_whole_when_newer_and_sender_is_origin() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now - Duration::minutes(5),
             origin_peer_id: None,
             deleted_at: None,
         };
-        assert_eq!(resolve_user(Some(local), now), UserResolution::Apply);
+        assert_eq!(
+            resolve_user(Some(local), now, Some(peer), peer, now),
+            UserResolution::ApplyWhole
+        );
+    }
+
+    #[test]
+    fn resolve_user_gates_privileged_fields_when_sender_claims_other_origin() {
+        let now = Utc::now();
+        let peer_a = Uuid::new_v4();
+        let peer_b = Uuid::new_v4();
+        let local = SyncMetadata {
+            updated_at: now - Duration::minutes(5),
+            origin_peer_id: Some(peer_a),
+            deleted_at: None,
+        };
+        // Peer B claims peer A's origin_peer_id: must NOT apply password_hash/disabled.
+        assert_eq!(
+            resolve_user(Some(local), now, Some(peer_a), peer_b, now),
+            UserResolution::ApplyNonPrivilegedOnly
+        );
+        // Peer B omits origin_peer_id (`None`): still must NOT bypass peer A's origin binding.
+        assert_eq!(
+            resolve_user(Some(local), now, None, peer_b, now),
+            UserResolution::ApplyNonPrivilegedOnly
+        );
     }
 
     #[test]
     fn resolve_user_rejects_a_stale_or_equal_incoming_write() {
         let now = Utc::now();
+        let peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now,
             origin_peer_id: None,
             deleted_at: None,
         };
-        assert_eq!(resolve_user(Some(local), now), UserResolution::Reject);
         assert_eq!(
-            resolve_user(Some(local), now - Duration::seconds(1)),
+            resolve_user(Some(local), now, Some(peer), peer, now),
             UserResolution::Reject
+        );
+        assert_eq!(
+            resolve_user(
+                Some(local),
+                now - Duration::seconds(1),
+                Some(peer),
+                peer,
+                now
+            ),
+            UserResolution::Reject
+        );
+    }
+
+    #[test]
+    fn resolve_user_rejects_future_clock_skew_for_review() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
+        let far_future = now + Duration::seconds(MAX_SYNC_CLOCK_SKEW_SECS + 60);
+        assert_eq!(
+            resolve_user(None, far_future, Some(peer), peer, now),
+            UserResolution::RejectForReview
         );
     }
 
     // ---- resolve_policy ----
 
     #[test]
-    fn resolve_policy_inserts_when_no_local_row_exists() {
+    fn resolve_policy_inserts_when_no_local_row_exists_and_sender_is_origin() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
         assert_eq!(
-            resolve_policy(None, Utc::now(), Some(Uuid::new_v4())),
+            resolve_policy(None, now, Some(peer), peer, now),
             PolicyResolution::Insert
+        );
+    }
+
+    #[test]
+    fn resolve_policy_inserts_when_no_local_row_exists_and_origin_is_unset_direct_from_sender() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
+        assert_eq!(
+            resolve_policy(None, now, None, peer, now),
+            PolicyResolution::Insert
+        );
+    }
+
+    #[test]
+    fn resolve_policy_strips_privileges_on_relayed_insert() {
+        let now = Utc::now();
+        let peer_a = Uuid::new_v4();
+        let peer_b = Uuid::new_v4();
+        assert_eq!(
+            resolve_policy(None, now, Some(peer_a), peer_b, now),
+            PolicyResolution::InsertNonPrivilegedOnly
         );
     }
 
     #[test]
     fn resolve_policy_rejects_a_stale_incoming_write_regardless_of_origin() {
         let now = Utc::now();
+        let origin = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now,
-            origin_peer_id: Some(Uuid::new_v4()),
+            origin_peer_id: Some(origin),
             deleted_at: None,
         };
         assert_eq!(
             resolve_policy(
                 Some(local),
                 now - Duration::seconds(1),
-                local.origin_peer_id
+                Some(origin),
+                origin,
+                now
             ),
             PolicyResolution::Reject
         );
     }
 
     #[test]
-    fn resolve_policy_applies_whole_row_when_origin_matches() {
+    fn resolve_policy_applies_whole_row_when_origin_and_sender_match() {
         let now = Utc::now();
         let origin = Uuid::new_v4();
         let local = SyncMetadata {
@@ -929,21 +1278,22 @@ mod tests {
             deleted_at: None,
         };
         assert_eq!(
-            resolve_policy(Some(local), now, Some(origin)),
+            resolve_policy(Some(local), now, Some(origin), origin, now),
             PolicyResolution::ApplyWhole
         );
     }
 
     #[test]
-    fn resolve_policy_applies_whole_row_when_local_has_no_known_origin_yet() {
+    fn resolve_policy_applies_whole_row_when_local_has_no_known_origin_yet_and_sender_is_origin() {
         let now = Utc::now();
+        let peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now - Duration::minutes(1),
             origin_peer_id: None,
             deleted_at: None,
         };
         assert_eq!(
-            resolve_policy(Some(local), now, Some(Uuid::new_v4())),
+            resolve_policy(Some(local), now, Some(peer), peer, now),
             PolicyResolution::ApplyWhole
         );
     }
@@ -951,16 +1301,38 @@ mod tests {
     #[test]
     fn resolve_policy_gates_privileged_fields_on_an_origin_mismatch() {
         let now = Utc::now();
+        let peer_a = Uuid::new_v4();
+        let peer_b = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now - Duration::minutes(1),
-            origin_peer_id: Some(Uuid::new_v4()),
+            origin_peer_id: Some(peer_a),
             deleted_at: None,
         };
-        // A different, non-origin peer's write is newer but must not
-        // auto-apply its privileged fields -- the core §3.5 defense.
+        // Peer B claims its own origin: mismatch with peer A.
         assert_eq!(
-            resolve_policy(Some(local), now, Some(Uuid::new_v4())),
+            resolve_policy(Some(local), now, Some(peer_b), peer_b, now),
             PolicyResolution::ApplyNonPrivilegedOnly
+        );
+        // Peer B spoofs peer A's origin_peer_id: still rejected for privileged fields!
+        assert_eq!(
+            resolve_policy(Some(local), now, Some(peer_a), peer_b, now),
+            PolicyResolution::ApplyNonPrivilegedOnly
+        );
+        // Peer B omits origin_peer_id (`None`): still rejected for privileged fields!
+        assert_eq!(
+            resolve_policy(Some(local), now, None, peer_b, now),
+            PolicyResolution::ApplyNonPrivilegedOnly
+        );
+    }
+
+    #[test]
+    fn resolve_policy_rejects_future_clock_skew_for_review() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
+        let far_future = now + Duration::seconds(MAX_SYNC_CLOCK_SKEW_SECS + 60);
+        assert_eq!(
+            resolve_policy(None, far_future, Some(peer), peer, now),
+            PolicyResolution::RejectForReview
         );
     }
 
@@ -1127,8 +1499,8 @@ mod tests {
         let self_peer_id = Uuid::new_v4();
         let policy_id = seed_policy(&harness.pool).await;
         let user = sample_user(Uuid::new_v4(), policy_id);
-        let origin = Uuid::new_v4();
-        let first_updated_at = Utc::now();
+        let origin = peer_node_id;
+        let first_updated_at = Utc::now() - Duration::minutes(20);
 
         Mock::given(method("GET"))
             .and(path("/api/v1/peer/accounts"))
@@ -1405,7 +1777,7 @@ mod tests {
         let policy = sample_policy(Uuid::new_v4());
         let user = sample_user(Uuid::new_v4(), policy.id);
         let now = Utc::now();
-        let origin = Uuid::new_v4();
+        let origin = peer_node_id;
 
         let user_row = UserSyncRow {
             user: user.clone(),
@@ -1530,7 +1902,7 @@ mod tests {
         let mut good_user = sample_user(Uuid::new_v4(), good_policy.id);
         good_user.username = "someone-else".to_string();
         let now = Utc::now();
-        let origin = Uuid::new_v4();
+        let origin = peer_node_id;
 
         let colliding_user_row = UserSyncRow {
             user: colliding_user.clone(),
@@ -1903,5 +2275,152 @@ mod tests {
             .await
             .unwrap();
         assert!(fetched_request.is_some());
+    }
+
+    #[tokio::test]
+    async fn spoofed_origin_peer_cannot_escalate_admin_or_overwrite_password() {
+        let harness = harness().await;
+        let peer_a = Uuid::new_v4();
+        let peer_b = Uuid::new_v4();
+        let self_peer_id = peer_a;
+        let now = Utc::now();
+
+        // Seed a local non-admin policy and active user owned by peer A.
+        let mut local_policy = sample_policy(Uuid::new_v4());
+        local_policy.is_admin = false;
+        local_policy.can_stream = true;
+        harness
+            .policy_repo
+            .apply_synced(
+                &local_policy,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(peer_a),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut local_user = sample_user(Uuid::new_v4(), local_policy.id);
+        local_user.password_hash = playarr_model::Sensitive::new("original-hash".to_string());
+        local_user.disabled = false;
+        harness
+            .user_repo
+            .apply_synced(
+                &local_user,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(peer_a),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Peer B returns:
+        // 1. Existing policy with spoofed `origin_peer_id = Some(peer_a)` and `is_admin = true`.
+        // 2. Brand-new unknown policy with spoofed `origin_peer_id = Some(peer_a)` and `is_admin = true`.
+        // 3. Existing user with spoofed `origin_peer_id = Some(peer_a)`, new password_hash, and `disabled = true`.
+        // 4. Far-future policy update (clock skew poisoning).
+        let mut escalated_policy = local_policy.clone();
+        escalated_policy.name = "Renamed".to_string();
+        escalated_policy.is_admin = true;
+
+        let mut relayed_admin_policy = sample_policy(Uuid::new_v4());
+        relayed_admin_policy.is_admin = true;
+        relayed_admin_policy.can_stream = true;
+
+        let mut hijacked_user = local_user.clone();
+        hijacked_user.display_name = "Updated Display".to_string();
+        hijacked_user.password_hash = playarr_model::Sensitive::new("attacker-hash".to_string());
+        hijacked_user.disabled = true;
+
+        let mut skewed_policy = sample_policy(Uuid::new_v4());
+        skewed_policy.is_admin = true;
+
+        let response = AccountsResponse {
+            policies: vec![
+                PolicySyncRow {
+                    policy: escalated_policy,
+                    updated_at: now - Duration::minutes(1),
+                    origin_peer_id: Some(peer_a),
+                    deleted_at: None,
+                },
+                PolicySyncRow {
+                    policy: relayed_admin_policy.clone(),
+                    updated_at: now - Duration::minutes(1),
+                    origin_peer_id: Some(peer_a),
+                    deleted_at: None,
+                },
+                PolicySyncRow {
+                    policy: skewed_policy.clone(),
+                    updated_at: now + Duration::hours(2),
+                    origin_peer_id: Some(peer_b),
+                    deleted_at: None,
+                },
+            ],
+            users: vec![UserSyncRow {
+                user: hijacked_user,
+                updated_at: now - Duration::minutes(1),
+                origin_peer_id: Some(peer_a),
+                deleted_at: None,
+            }],
+            server_time: "cursor-attack".to_string(),
+        };
+
+        let outcome = apply_accounts_response(
+            response,
+            peer_b,
+            self_peer_id,
+            &harness.user_repo,
+            &harness.policy_repo,
+            &harness.sync_state_repo,
+            &harness.conflict_log_repo,
+        )
+        .await
+        .expect("apply succeeds while gating privileges");
+
+        // 1. Existing policy: non-privileged name updated, is_admin stayed false.
+        let stored_policy = harness
+            .policy_repo
+            .find_by_id(local_policy.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored_policy.name, "Renamed");
+        assert!(!stored_policy.is_admin);
+
+        // 2. Unknown relayed policy: inserted with all privileged fields stripped.
+        let stored_relayed = harness
+            .policy_repo
+            .find_by_id(relayed_admin_policy.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!stored_relayed.is_admin);
+        assert!(!stored_relayed.can_stream);
+
+        // 3. Far-future policy: completely rejected, not inserted.
+        assert!(harness
+            .policy_repo
+            .find_by_id(skewed_policy.id)
+            .await
+            .unwrap()
+            .is_none());
+
+        // 4. Existing user: display_name updated, password_hash & disabled unchanged.
+        let stored_user = harness
+            .user_repo
+            .find_by_id(local_user.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored_user.display_name, "Updated Display");
+        assert_eq!(stored_user.password_hash.expose_secret(), "original-hash");
+        assert!(!stored_user.disabled);
+
+        // All 4 rows logged conflicts requiring admin review.
+        assert_eq!(outcome.conflicts_logged, 4);
     }
 }

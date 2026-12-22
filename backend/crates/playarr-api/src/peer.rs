@@ -419,7 +419,7 @@ pub struct PeerUserRow {
 }
 
 impl PeerUserRow {
-    fn new(user: User, meta: SyncMetadata) -> Self {
+    fn new(user: User, meta: SyncMetadata, self_peer_id: Uuid) -> Self {
         Self {
             id: user.id,
             username: user.username,
@@ -431,7 +431,7 @@ impl PeerUserRow {
             disabled: user.disabled,
             preferred_audio_language: user.preferred_audio_language,
             updated_at: meta.updated_at,
-            origin_peer_id: meta.origin_peer_id,
+            origin_peer_id: meta.origin_peer_id.or(Some(self_peer_id)),
             deleted_at: meta.deleted_at,
         }
     }
@@ -484,6 +484,7 @@ pub async fn accounts_handler(
 ) -> Result<Json<AccountsResponse>, ApiError> {
     let since = parse_since(params.since.as_deref())?;
     let now = Utc::now();
+    let self_peer_id = this_node_peer_id(&state).await?;
 
     let users = state
         .user_repo
@@ -491,7 +492,7 @@ pub async fn accounts_handler(
         .await
         .map_err(|err| ApiError::internal(format!("failed to list users for peer sync: {err}")))?
         .into_iter()
-        .map(|(user, meta)| PeerUserRow::new(user, meta))
+        .map(|(user, meta)| PeerUserRow::new(user, meta, self_peer_id))
         .collect();
 
     let policies = state
@@ -503,7 +504,7 @@ pub async fn accounts_handler(
         .map(|(policy, meta)| PeerPolicyRow {
             policy,
             updated_at: meta.updated_at,
-            origin_peer_id: meta.origin_peer_id,
+            origin_peer_id: meta.origin_peer_id.or(Some(self_peer_id)),
             deleted_at: meta.deleted_at,
         })
         .collect();
@@ -1251,7 +1252,7 @@ async fn build_push_request(
             .map(|(user, metadata)| account_sync::UserSyncRow {
                 user,
                 updated_at: metadata.updated_at,
-                origin_peer_id: metadata.origin_peer_id,
+                origin_peer_id: metadata.origin_peer_id.or(Some(self_peer_id)),
                 deleted_at: metadata.deleted_at,
             })
             .collect(),
@@ -1264,7 +1265,7 @@ async fn build_push_request(
             .map(|(policy, metadata)| account_sync::PolicySyncRow {
                 policy,
                 updated_at: metadata.updated_at,
-                origin_peer_id: metadata.origin_peer_id,
+                origin_peer_id: metadata.origin_peer_id.or(Some(self_peer_id)),
                 deleted_at: metadata.deleted_at,
             })
             .collect(),

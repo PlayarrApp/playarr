@@ -58,15 +58,27 @@ Every request whose source IP falls inside a configured CIDR range
 auto-logs-in as that range's single bound user id, with zero credentials
 required; a source IP outside every range is denied outright (`401
 untrusted_network`) — this mode never falls back to a password prompt.
-Unless `PLAYARR_TRUSTED_NETWORK_CIDR` is set (which replaces the whole
-list with that one custom range), the default allowlist is the RFC 1918
-private-address ranges plus loopback:
+Unless `PLAYARR_TRUSTED_NETWORK_CIDR` is set (a comma-separated list of
+CIDR ranges that replaces the default allowlist; startup fails closed if
+any entry is invalid or the value is empty), the default allowlist is the
+RFC 1918 private-address ranges plus loopback:
 
 ```
 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.1/32, ::1/128
 ```
 
-— **not** `0.0.0.0/0`. This is a deliberate choice: anyone who can reach the
+— **not** `0.0.0.0/0`.
+
+**Reverse proxies and forwarding headers:** Under `AuthMode::TrustedNetwork`,
+if a login request carries `X-Forwarded-For`, `Forwarded`, or `X-Real-IP`,
+Playarr refuses to trust the local TCP peer address (for example loopback or a
+container bridge) unless the TCP peer falls inside `PLAYARR_TRUSTED_PROXY_CIDRS`
+(comma-separated CIDRs, also fail-closed on startup if invalid). When the peer
+is a configured trusted proxy, Playarr resolves the client IP from the
+right-most hop outside `PLAYARR_TRUSTED_PROXY_CIDRS` and checks that client IP
+against the allowlist; otherwise it rejects the login with `401
+untrusted_network`. This prevents an unauthenticated reverse proxy on localhost
+or Docker from silently granting admin access to public internet callers. This is a deliberate choice: anyone who can reach the
 server from inside the household/office network becomes an authenticated
 admin with zero credentials, which is the correct, zero-setup default for
 the box-under-your-TV single-node deployment this project is primarily
