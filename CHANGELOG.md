@@ -13,6 +13,14 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fixed household PIN lockout so successful verification resets the shared target counter, stale failures decay after one hour, and cross-profile failures cannot lock a guardian's own approval check (`mo-hd221y`).
+- Fixed refresh-token reuse grace so only the immediately-preceding token is accepted without extending the grace window, and bounded the retained `used_hashes` set per device family (`mo-h9buni`).
+- Enforced `Policy::device_allow` and `Policy::max_concurrent_sessions` on login, device-flow authorization, and token refresh, and aligned `DefaultPolicyEvaluator` unknown-rating handling with household controls (`mo-hfl596`).
+- Required constant-time webhook secret verification (`PLAYARR_WEBHOOK_SECRET`, failing closed with 503 when unconfigured) and per-instance refresh rate limiting on `POST /webhooks/{instance_id}` (`mo-f4up2h`).
+- Wired graceful HTTP shutdown (`with_graceful_shutdown` and `axum_server::Handle`) and readiness drain on `SIGTERM`/`SIGINT` so in-flight HTTP requests complete before exit (`mo-jjihmn`).
+- Added expiry eviction, bounded capacity, and per-IP rate limiting (429) to unauthenticated `POST /api/v1/oauth/device/code` requests (`mo-fh06vg`).
+- Required `current_pin` or account `password` verification (with lockout protection) when replacing or removing an existing profile PIN on `PATCH /api/v1/users/me/profile-pin` (`mo-6541hu`).
+- Added a bounded, TTL-evicted `(peer_id, nonce)` replay cache and route-aware body size limits to signed peer requests, and updated the stale module documentation (`mo-lzp55o`).
 - Clamp future `occurred_at` timestamps on watch progress updates, return the stored row, and repair existing future-dated progress rows on upsert (`mo-q1mzia`).
 - Allow final watch progress writes and terminal playback stop/error events when a child profile reaches its daily watch limit or schedule boundary while keeping playback starts and non-terminal events blocked (`mo-yj3vl5`).
 - Combine and cache `ffprobe` metadata (duration, audio tracks, subtitle tracks, chapters) by `(path, size, mtime)` with a bounded LRU/TTL cache and run independent playback-start probes concurrently (`mo-k1c8fb`).
