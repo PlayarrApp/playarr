@@ -108,7 +108,11 @@ impl WatchProgressRepo for SqlxWatchProgressRepo {
     /// only accepts a row newer than the stored one, so applying the older
     /// ones first would change nothing. Returns after the write has committed.
     async fn upsert(&self, user_id: Uuid, progress: &WatchProgress) -> Result<(), DbError> {
-        let updated_at = progress.updated_at.unwrap_or_else(chrono::Utc::now);
+        let now = chrono::Utc::now();
+        let updated_at = progress.updated_at.unwrap_or(now);
+        // Any stored row more than 60 seconds in the future is a corrupt
+        // timestamp from a fast client clock; allow a valid update to repair it.
+        let future_repair_cutoff = format_datetime(now + chrono::Duration::seconds(60));
         let user = user_id.to_string();
         let media_file = progress.media_file_id.to_string();
         let position_ms = progress.position_ms as i64;
@@ -122,8 +126,12 @@ impl WatchProgressRepo for SqlxWatchProgressRepo {
             key,
             updated_at.timestamp_millis(),
             move |conn| {
-                let (user, media_file, updated) =
-                    (user.clone(), media_file.clone(), updated.clone());
+                let (user, media_file, updated, future_repair_cutoff) = (
+                    user.clone(),
+                    media_file.clone(),
+                    updated.clone(),
+                    future_repair_cutoff.clone(),
+                );
                 Box::pin(async move {
                     let sql = "INSERT INTO watch_progress \
                          (user_id, media_file_id, position_ms, duration_ms, state, updated_at) \
@@ -131,7 +139,8 @@ impl WatchProgressRepo for SqlxWatchProgressRepo {
                          ON CONFLICT (user_id, media_file_id) DO UPDATE SET \
                          position_ms = excluded.position_ms, duration_ms = excluded.duration_ms, \
                          state = excluded.state, updated_at = excluded.updated_at \
-                         WHERE excluded.updated_at > watch_progress.updated_at";
+                         WHERE excluded.updated_at > watch_progress.updated_at \
+                         OR watch_progress.updated_at > ?";
                     sqlx::query(sql)
                         .bind(user)
                         .bind(media_file)
@@ -139,6 +148,7 @@ impl WatchProgressRepo for SqlxWatchProgressRepo {
                         .bind(duration_ms)
                         .bind(state)
                         .bind(updated)
+                        .bind(future_repair_cutoff)
                         .execute(&mut *conn)
                         .await?;
                     Ok(())
@@ -363,6 +373,28 @@ mod tests {
         let stored = repo.get(seed.users[0], file.0).await.unwrap().unwrap();
         assert_eq!(stored.position_ms, 20_000);
         queue.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn upsert_repairs_corrupt_future_updated_at_row() {
+        let seed = seed(1, 1).await;
+        let repo = SqlxWatchProgressRepo::new(seed.pool.clone());
+        let now = Utc::now();
+        let file = seed.files[0];
+        // Simulate a legacy corrupt row written with a far-future client clock.
+        repo.upsert(
+            seed.users[0],
+            &heartbeat(file, 1_000, now + ChronoDuration::days(365)),
+        )
+        .await
+        .unwrap();
+        // A normal update at server time must repair the frozen row.
+        repo.upsert(seed.users[0], &heartbeat(file, 600_000, now))
+            .await
+            .unwrap();
+        let stored = repo.get(seed.users[0], file.0).await.unwrap().unwrap();
+        assert_eq!(stored.position_ms, 600_000);
+        assert!(stored.updated_at.unwrap() <= now + ChronoDuration::seconds(1));
     }
 
     /// Evidence for the queue (run with `--ignored --nocapture`): 500 progress

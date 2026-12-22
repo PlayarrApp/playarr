@@ -181,6 +181,71 @@ pub(crate) async fn ensure_media_access(
         .await
 }
 
+/// Batch counterpart to [`ensure_media_access`]: returns the subset of ids in
+/// `media_files` that `streaming` may access, loading household content grants
+/// and work metadata in at most one batch per request instead of per row.
+pub(crate) async fn filter_accessible_media_files(
+    state: &AppState,
+    streaming: &StreamingUser,
+    media_files: &std::collections::HashMap<Uuid, playarr_model::MediaFile>,
+) -> Result<std::collections::HashSet<Uuid>, ApiError> {
+    use playarr_catalog::WorkGate;
+
+    let allowed = streaming.allowed_libraries();
+    let mut candidates: Vec<&playarr_model::MediaFile> = media_files
+        .values()
+        .filter(|mf| ensure_library_allowed(mf.source_instance_id, allowed.as_deref()).is_ok())
+        .filter(|mf| {
+            streaming.policy.is_admin
+                || !streaming
+                    .policy
+                    .blocked_folders
+                    .iter()
+                    .any(|folder| mf.path.starts_with(folder))
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+
+    if let Some(gate) = state
+        .household
+        .gate_for(&streaming.policy, streaming.user_id)
+        .await
+    {
+        let work_ids: Vec<Uuid> = candidates
+            .iter()
+            .map(|mf| mf.work_id)
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+        let works = state.work_repo.get_many(&work_ids).await?;
+        let empty_work = |work_id: Uuid| playarr_model::Work {
+            id: work_id,
+            kind: playarr_model::WorkKind::Movie,
+            title: String::new(),
+            sort_title: String::new(),
+            overview: None,
+            images: Default::default(),
+            genres: Vec::new(),
+            tags: Vec::new(),
+            external_refs: Vec::new(),
+            added_at: chrono::Utc::now(),
+            release_date: None,
+            end_date: None,
+            monitored: false,
+            availability: playarr_model::Availability::Available,
+        };
+        candidates.retain(|mf| match works.get(&mf.work_id) {
+            Some(work) => gate.permits(work),
+            None => gate.permits(&empty_work(mf.work_id)),
+        });
+    }
+
+    Ok(candidates.into_iter().map(|mf| mf.id).collect())
+}
+
 /// The capability-URL counterpart of [`ensure_media_access`]: a playback
 /// session id (cookie or query) stands in for a bearer, so the session
 /// owner's *current* account state is re-resolved on every request --

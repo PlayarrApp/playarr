@@ -137,6 +137,7 @@ pub struct UpdateMediaPlaybackPreferencesRequest {
     pub subtitle_track_id: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeChapterList {
     #[serde(default)]
@@ -159,6 +160,7 @@ struct FfprobeChapterTags {
     title: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeDurationOutput {
     #[serde(default)]
@@ -173,12 +175,14 @@ struct FfprobeDuration {
     duration: Option<String>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeStreamList {
     #[serde(default)]
     streams: Vec<FfprobeMediaStream>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Deserialize)]
 struct FfprobeMediaStream {
     index: u32,
@@ -237,6 +241,348 @@ pub(crate) struct SourceSubtitleTrack {
     /// Set for external `<video>.<lang>.srt/.ass/.vtt` sidecars; `None` for
     /// streams embedded in the container.
     pub sidecar_path: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct MediaProbeMetadata {
+    pub duration_ms: Option<u64>,
+    pub audio_tracks: Vec<SourceAudioTrack>,
+    pub subtitle_tracks: Vec<SourceSubtitleTrack>,
+    pub chapters: Vec<MediaChapter>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeCombinedOutput {
+    #[serde(default)]
+    format: Option<FfprobeDuration>,
+    #[serde(default)]
+    streams: Vec<FfprobeCombinedStream>,
+    #[serde(default)]
+    chapters: Vec<FfprobeChapter>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FfprobeCombinedStream {
+    index: u32,
+    codec_type: String,
+    #[serde(default)]
+    codec_name: Option<String>,
+    #[serde(default)]
+    channels: Option<u32>,
+    #[serde(default)]
+    profile: Option<String>,
+    #[serde(default)]
+    duration: Option<String>,
+    #[serde(default)]
+    tags: FfprobeStreamTags,
+    #[serde(default)]
+    disposition: FfprobeStreamDisposition,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ProbeCacheKey {
+    path: std::path::PathBuf,
+    file_size: u64,
+    mtime_nanos: Option<u128>,
+    binary: String,
+}
+
+struct ProbeCacheEntry {
+    inserted_at: std::time::Instant,
+    last_used_at: std::time::Instant,
+    metadata: MediaProbeMetadata,
+}
+
+const PROBE_CACHE_MAX_ENTRIES: usize = 512;
+const PROBE_CACHE_TTL: Duration = Duration::from_secs(600);
+
+fn probe_metadata_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<ProbeCacheKey, ProbeCacheEntry>> {
+    static CACHE: OnceLock<
+        std::sync::Mutex<std::collections::HashMap<ProbeCacheKey, ProbeCacheEntry>>,
+    > = OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn probe_inflight_locks() -> &'static DashMap<ProbeCacheKey, Arc<Mutex<()>>> {
+    static LOCKS: OnceLock<DashMap<ProbeCacheKey, Arc<Mutex<()>>>> = OnceLock::new();
+    LOCKS.get_or_init(DashMap::new)
+}
+
+fn cache_get_probe(key: &ProbeCacheKey) -> Option<MediaProbeMetadata> {
+    let mut guard = probe_metadata_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = std::time::Instant::now();
+    if let Some(entry) = guard.get_mut(key) {
+        if now.duration_since(entry.inserted_at) <= PROBE_CACHE_TTL {
+            entry.last_used_at = now;
+            return Some(entry.metadata.clone());
+        }
+        guard.remove(key);
+    }
+    None
+}
+
+fn cache_insert_probe(key: ProbeCacheKey, metadata: MediaProbeMetadata) {
+    let mut guard = probe_metadata_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let now = std::time::Instant::now();
+    guard.retain(|_, entry| now.duration_since(entry.inserted_at) <= PROBE_CACHE_TTL);
+    if guard.len() >= PROBE_CACHE_MAX_ENTRIES && !guard.contains_key(&key) {
+        if let Some(oldest_key) = guard
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used_at)
+            .map(|(k, _)| k.clone())
+        {
+            guard.remove(&oldest_key);
+        }
+    }
+    guard.insert(
+        key,
+        ProbeCacheEntry {
+            inserted_at: now,
+            last_used_at: now,
+            metadata,
+        },
+    );
+}
+
+fn parse_ffprobe_combined_metadata(stdout: &[u8]) -> Result<MediaProbeMetadata, ApiError> {
+    let parsed: FfprobeCombinedOutput = serde_json::from_slice(stdout)
+        .map_err(|error| ApiError::internal(format!("invalid ffprobe metadata output: {error}")))?;
+
+    let format_duration_ms = parsed.format.and_then(|entry| {
+        entry
+            .duration
+            .as_deref()
+            .and_then(seconds_string_to_ms)
+            .filter(|duration_ms| *duration_ms > 0)
+    });
+    let stream_duration_ms = parsed
+        .streams
+        .iter()
+        .filter_map(|stream| {
+            stream
+                .duration
+                .as_deref()
+                .and_then(seconds_string_to_ms)
+                .filter(|duration_ms| *duration_ms > 0)
+        })
+        .max();
+    let duration_ms = format_duration_ms.or(stream_duration_ms);
+
+    let audio_tracks = parsed
+        .streams
+        .iter()
+        .filter(|stream| stream.codec_type == "audio")
+        .enumerate()
+        .map(|(position, stream)| {
+            let language = stream
+                .tags
+                .language
+                .as_deref()
+                .map(|language| language.trim().to_string())
+                .filter(|language| !language.is_empty() && language != "und");
+            let label = stream
+                .tags
+                .title
+                .as_deref()
+                .map(|title| title.trim().to_string())
+                .filter(|title| !title.is_empty())
+                .or_else(|| {
+                    let codec_label =
+                        audio_codec_label(stream.codec_name.as_deref(), stream.profile.as_deref());
+                    let layout = stream.channels.and_then(channel_layout);
+                    let detail = match (codec_label.as_deref(), layout) {
+                        (Some(codec), Some(layout)) => Some(format!("{codec} {layout}")),
+                        (Some(codec), None) => Some(codec.to_string()),
+                        (None, _) => None,
+                    };
+                    match (language.as_deref(), detail) {
+                        (Some(lang), Some(detail)) => Some(format!("{lang} \u{b7} {detail}")),
+                        (Some(lang), None) => Some(lang.to_string()),
+                        (None, Some(detail)) => Some(detail),
+                        (None, None) => None,
+                    }
+                })
+                .unwrap_or_else(|| format!("Audio {}", position + 1));
+            SourceAudioTrack {
+                stream_index: stream.index,
+                label,
+                language,
+                codec_label: audio_codec_label(
+                    stream.codec_name.as_deref(),
+                    stream.profile.as_deref(),
+                ),
+                profile: stream.profile.clone(),
+                codec: stream.codec_name.clone(),
+                channels: stream.channels,
+                is_default: stream.disposition.default == 1,
+            }
+        })
+        .collect();
+
+    let subtitle_tracks = parsed
+        .streams
+        .iter()
+        .filter(|stream| stream.codec_type == "subtitle")
+        .filter_map(|stream| {
+            let codec = stream.codec_name.clone()?;
+            if !is_webvtt_compatible_subtitle_codec(&codec) {
+                return None;
+            }
+            let language = stream
+                .tags
+                .language
+                .as_deref()
+                .map(str::trim)
+                .filter(|language| !language.is_empty() && *language != "und")
+                .map(str::to_string);
+            let label = stream
+                .tags
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+                .map(str::to_string)
+                .or_else(|| language.clone())
+                .unwrap_or_else(|| format!("Subtitles {}", stream.index));
+            Some(SourceSubtitleTrack {
+                stream_index: stream.index,
+                label,
+                language,
+                codec,
+                is_default: stream.disposition.default == 1,
+                forced: stream.disposition.forced == 1,
+                sidecar_path: None,
+            })
+        })
+        .collect();
+
+    let chapters = parsed
+        .chapters
+        .into_iter()
+        .filter_map(|chapter| {
+            let start_ms = seconds_string_to_ms(chapter.start_time.as_deref()?)?;
+            let end_ms = chapter
+                .end_time
+                .as_deref()
+                .and_then(seconds_string_to_ms)
+                .filter(|end_ms| *end_ms > start_ms);
+            let title = chapter
+                .tags
+                .title
+                .map(|title| title.trim().to_string())
+                .filter(|title| !title.is_empty());
+            Some((title, start_ms, end_ms))
+        })
+        .enumerate()
+        .map(|(index, (title, start_ms, end_ms))| MediaChapter {
+            index: index as u32,
+            title,
+            start_ms,
+            end_ms,
+        })
+        .collect();
+
+    Ok(MediaProbeMetadata {
+        duration_ms,
+        audio_tracks,
+        subtitle_tracks,
+        chapters,
+    })
+}
+
+async fn run_ffprobe_combined(path: &FsPath, binary: &str) -> Result<MediaProbeMetadata, ApiError> {
+    let output = tokio::time::timeout(
+        Duration::from_secs(15),
+        Command::new(binary)
+            .args([
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-show_chapters",
+                "-of",
+                "json",
+                "-i",
+            ])
+            .arg(path)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| ApiError::internal("ffprobe metadata scan timed out"))?
+    .map_err(|error| ApiError::internal(format!("could not start {binary}: {error}")))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(ApiError::internal(format!(
+            "ffprobe metadata scan failed for {}: {}",
+            path.display(),
+            stderr.trim()
+        )));
+    }
+
+    parse_ffprobe_combined_metadata(&output.stdout)
+}
+
+async fn probe_media_metadata_with_binary(
+    path: &FsPath,
+    binary: &str,
+) -> Result<MediaProbeMetadata, ApiError> {
+    let cache_key = match tokio::fs::metadata(path).await {
+        Ok(meta) if meta.is_file() => {
+            let mtime_nanos = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos());
+            Some(ProbeCacheKey {
+                path: path.to_path_buf(),
+                file_size: meta.len(),
+                mtime_nanos,
+                binary: binary.to_string(),
+            })
+        }
+        _ => None,
+    };
+
+    let Some(key) = cache_key else {
+        return run_ffprobe_combined(path, binary).await;
+    };
+
+    if let Some(hit) = cache_get_probe(&key) {
+        return Ok(hit);
+    }
+
+    let lock = probe_inflight_locks()
+        .entry(key.clone())
+        .or_insert_with(|| Arc::new(Mutex::new(())))
+        .clone();
+    let result = {
+        let _guard = lock.lock().await;
+        if let Some(hit) = cache_get_probe(&key) {
+            Ok(hit)
+        } else {
+            let metadata = run_ffprobe_combined(path, binary).await?;
+            cache_insert_probe(key.clone(), metadata.clone());
+            Ok(metadata)
+        }
+    };
+    probe_inflight_locks().remove_if(&key, |_, entry| {
+        Arc::ptr_eq(entry, &lock) && Arc::strong_count(entry) == 2
+    });
+    result
+}
+
+/// Runs a single combined `ffprobe` for format, streams, and chapters, cached
+/// by `(path, file_size, mtime)` with a bounded LRU/TTL cache.
+pub(crate) async fn probe_media_metadata(path: &FsPath) -> Result<MediaProbeMetadata, ApiError> {
+    let binary = std::env::var("PLAYARR_FFPROBE_BINARY").unwrap_or_else(|_| "ffprobe".to_string());
+    probe_media_metadata_with_binary(path, &binary).await
 }
 
 /// Refines a bare ffprobe codec name with its `profile` so clients can say
@@ -315,6 +661,7 @@ fn seconds_string_to_ms(raw: &str) -> Option<u64> {
     Some((seconds * 1000.0).round() as u64)
 }
 
+#[cfg(test)]
 fn parse_ffprobe_chapters(stdout: &[u8]) -> Result<Vec<MediaChapter>, ApiError> {
     let parsed: FfprobeChapterList = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe chapter output: {error}")))?;
@@ -346,6 +693,7 @@ fn parse_ffprobe_chapters(stdout: &[u8]) -> Result<Vec<MediaChapter>, ApiError> 
         .collect())
 }
 
+#[cfg(test)]
 fn parse_ffprobe_duration_ms(stdout: &[u8]) -> Result<u64, ApiError> {
     let parsed: FfprobeDurationOutput = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe duration output: {error}")))?;
@@ -379,37 +727,13 @@ fn parse_ffprobe_duration_ms(stdout: &[u8]) -> Result<u64, ApiError> {
 /// manifests grow while ffmpeg is encoding, so their current seekable edge
 /// must never be presented to the player as the title's total duration.
 pub(crate) async fn probe_media_duration_ms(path: &FsPath) -> Result<u64, ApiError> {
-    let binary = std::env::var("PLAYARR_FFPROBE_BINARY").unwrap_or_else(|_| "ffprobe".to_string());
-    let output = tokio::time::timeout(
-        Duration::from_secs(5),
-        Command::new(&binary)
-            .args([
-                "-v",
-                "error",
-                "-show_entries",
-                "format=duration:stream=duration",
-                "-of",
-                "json",
-                "-i",
-            ])
-            .arg(path)
-            .output(),
-    )
-    .await
-    .map_err(|_| ApiError::internal("ffprobe duration scan timed out"))?
-    .map_err(|error| ApiError::internal(format!("could not start {binary}: {error}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(ApiError::internal(format!(
-            "ffprobe duration scan failed: {}",
-            stderr.trim()
-        )));
-    }
-
-    parse_ffprobe_duration_ms(&output.stdout)
+    probe_media_metadata(path)
+        .await?
+        .duration_ms
+        .ok_or_else(|| ApiError::internal("ffprobe did not report a positive source duration"))
 }
 
+#[cfg(test)]
 fn parse_ffprobe_audio_tracks(stdout: &[u8]) -> Result<Vec<SourceAudioTrack>, ApiError> {
     let parsed: FfprobeStreamList = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe stream output: {error}")))?;
@@ -471,39 +795,10 @@ fn parse_ffprobe_audio_tracks(stdout: &[u8]) -> Result<Vec<SourceAudioTrack>, Ap
 pub(crate) async fn probe_media_audio_tracks(
     path: &FsPath,
 ) -> Result<Vec<SourceAudioTrack>, ApiError> {
-    let binary = std::env::var("PLAYARR_FFPROBE_BINARY").unwrap_or_else(|_| "ffprobe".to_string());
-    let output = tokio::time::timeout(
-        Duration::from_secs(5),
-        Command::new(&binary)
-            .args([
-                "-v",
-                "error",
-                "-select_streams",
-                "a",
-                "-show_entries",
-                "stream=index,codec_type,codec_name,profile,channels:stream_tags=language,title:stream_disposition=default",
-                "-of",
-                "json",
-                "-i",
-            ])
-            .arg(path)
-            .output(),
-    )
-    .await
-    .map_err(|_| ApiError::internal("ffprobe audio stream scan timed out"))?
-    .map_err(|error| ApiError::internal(format!("could not start {binary}: {error}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(ApiError::internal(format!(
-            "ffprobe audio stream scan failed: {}",
-            stderr.trim()
-        )));
-    }
-
-    parse_ffprobe_audio_tracks(&output.stdout)
+    Ok(probe_media_metadata(path).await?.audio_tracks)
 }
 
+#[cfg(test)]
 fn parse_ffprobe_subtitle_tracks(stdout: &[u8]) -> Result<Vec<SourceSubtitleTrack>, ApiError> {
     let parsed: FfprobeStreamList = serde_json::from_slice(stdout)
         .map_err(|error| ApiError::internal(format!("invalid ffprobe stream output: {error}")))?;
@@ -549,37 +844,7 @@ fn parse_ffprobe_subtitle_tracks(stdout: &[u8]) -> Result<Vec<SourceSubtitleTrac
 pub(crate) async fn probe_media_subtitle_tracks(
     path: &FsPath,
 ) -> Result<Vec<SourceSubtitleTrack>, ApiError> {
-    let binary = std::env::var("PLAYARR_FFPROBE_BINARY").unwrap_or_else(|_| "ffprobe".to_string());
-    let output = tokio::time::timeout(
-        Duration::from_secs(5),
-        Command::new(&binary)
-            .args([
-                "-v",
-                "error",
-                "-select_streams",
-                "s",
-                "-show_entries",
-                "stream=index,codec_type,codec_name:stream_tags=language,title:stream_disposition=default,forced",
-                "-of",
-                "json",
-                "-i",
-            ])
-            .arg(path)
-            .output(),
-    )
-    .await
-    .map_err(|_| ApiError::internal("ffprobe subtitle stream scan timed out"))?
-    .map_err(|error| ApiError::internal(format!("could not start {binary}: {error}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(ApiError::internal(format!(
-            "ffprobe subtitle stream scan failed: {}",
-            stderr.trim()
-        )));
-    }
-
-    parse_ffprobe_subtitle_tracks(&output.stdout)
+    Ok(probe_media_metadata(path).await?.subtitle_tracks)
 }
 
 /// Embedded text subtitle streams plus `<video>.<lang>[.forced|.sdh].srt/
@@ -602,27 +867,7 @@ pub(crate) async fn probe_all_subtitle_tracks(
 }
 
 async fn probe_media_chapters(path: &FsPath) -> Result<Vec<MediaChapter>, ApiError> {
-    let binary = std::env::var("PLAYARR_FFPROBE_BINARY").unwrap_or_else(|_| "ffprobe".to_string());
-    let output = tokio::time::timeout(
-        Duration::from_secs(15),
-        Command::new(&binary)
-            .args(["-v", "error", "-show_chapters", "-of", "json", "-i"])
-            .arg(path)
-            .output(),
-    )
-    .await
-    .map_err(|_| ApiError::internal("ffprobe chapter scan timed out"))?
-    .map_err(|error| ApiError::internal(format!("could not start {binary}: {error}")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(ApiError::internal(format!(
-            "ffprobe chapter scan failed: {}",
-            stderr.trim()
-        )));
-    }
-
-    parse_ffprobe_chapters(&output.stdout)
+    Ok(probe_media_metadata(path).await?.chapters)
 }
 
 #[derive(Debug, Default, Deserialize, utoipa::IntoParams)]
@@ -632,8 +877,87 @@ pub struct MediaThumbnailQuery {
     pub position_ms: Option<u64>,
 }
 
-fn thumbnail_position_ms(requested: Option<u64>) -> u64 {
-    requested.unwrap_or(30_000)
+/// Grid step for thumbnail timestamps so arbitrary millisecond requests cannot
+/// create unbounded cache files on disk.
+const THUMBNAIL_QUANTISE_MS: u64 = 1_000;
+const DEFAULT_THUMBNAIL_CACHE_MAX_BYTES: u64 = 256 * 1024 * 1024;
+const DEFAULT_SUBTITLE_CACHE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+fn thumbnail_cache_max_bytes() -> u64 {
+    std::env::var("PLAYARR_THUMBNAIL_CACHE_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(DEFAULT_THUMBNAIL_CACHE_MAX_BYTES)
+}
+
+fn subtitle_cache_max_bytes() -> u64 {
+    std::env::var("PLAYARR_SUBTITLE_CACHE_MAX_BYTES")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .unwrap_or(DEFAULT_SUBTITLE_CACHE_MAX_BYTES)
+}
+
+/// Evicts oldest cached files (by modification time) in `dir` until total
+/// size is at or below `max_bytes`, skipping temporary files and `keep_path`.
+async fn enforce_cache_dir_limit(dir: &FsPath, max_bytes: u64, keep_path: Option<&FsPath>) {
+    let Ok(mut entries) = tokio::fs::read_dir(dir).await else {
+        return;
+    };
+    let mut files: Vec<(std::path::PathBuf, u64, std::time::SystemTime)> = Vec::new();
+    let mut total_bytes: u64 = 0;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.contains(".tmp."))
+        {
+            continue;
+        }
+        let Ok(meta) = entry.metadata().await else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let len = meta.len();
+        total_bytes = total_bytes.saturating_add(len);
+        let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+        files.push((path, len, mtime));
+    }
+    if total_bytes <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, mtime)| *mtime);
+    for (path, len, _) in files {
+        if total_bytes <= max_bytes {
+            break;
+        }
+        if keep_path.is_some_and(|keep| keep == path.as_path()) {
+            continue;
+        }
+        if tokio::fs::remove_file(&path).await.is_ok() {
+            total_bytes = total_bytes.saturating_sub(len);
+        }
+    }
+}
+
+fn thumbnail_position_ms(requested: Option<u64>, duration_ms: Option<u64>) -> u64 {
+    let raw = requested.unwrap_or(30_000);
+    let clamped = match duration_ms.filter(|d| *d > 0) {
+        Some(duration) => raw.min(duration),
+        None => raw,
+    };
+    let rounded = (clamped.saturating_add(THUMBNAIL_QUANTISE_MS / 2) / THUMBNAIL_QUANTISE_MS)
+        * THUMBNAIL_QUANTISE_MS;
+    match duration_ms.filter(|d| *d > 0) {
+        Some(duration) if rounded > duration => {
+            (duration / THUMBNAIL_QUANTISE_MS) * THUMBNAIL_QUANTISE_MS
+        }
+        _ => rounded,
+    }
 }
 
 fn thumbnail_cache_file_name(media_file_id: Uuid, position_ms: u64) -> String {
@@ -725,13 +1049,18 @@ async fn is_nonempty_file(path: &FsPath) -> bool {
         .unwrap_or(false)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SubtitlePayload {
+    File(std::path::PathBuf),
+    Memory(String),
+}
+
 async fn ensure_media_subtitle(
     media_file_id: Uuid,
     source_path: &FsPath,
     stream_index: u32,
     source_offset_ms: u64,
-) -> Result<std::path::PathBuf, ApiError> {
-    let output_path = subtitle_cache_path(media_file_id, stream_index, source_offset_ms);
+) -> Result<SubtitlePayload, ApiError> {
     let base_path = subtitle_cache_path(media_file_id, stream_index, 0);
     let binary = std::env::var("PLAYARR_FFMPEG_BINARY").unwrap_or_else(|_| "ffmpeg".to_string());
     ensure_media_subtitle_at(
@@ -740,7 +1069,6 @@ async fn ensure_media_subtitle(
         stream_index,
         source_offset_ms,
         base_path,
-        output_path,
         &binary,
     )
     .await
@@ -752,13 +1080,8 @@ async fn ensure_media_subtitle_at(
     stream_index: u32,
     source_offset_ms: u64,
     base_path: std::path::PathBuf,
-    output_path: std::path::PathBuf,
     binary: &str,
-) -> Result<std::path::PathBuf, ApiError> {
-    if is_nonempty_file(&output_path).await {
-        return Ok(output_path);
-    }
-
+) -> Result<SubtitlePayload, ApiError> {
     ensure_base_media_subtitle(
         media_file_id,
         source_path,
@@ -768,24 +1091,15 @@ async fn ensure_media_subtitle_at(
     )
     .await?;
     if source_offset_ms == 0 {
-        return Ok(base_path);
+        return Ok(SubtitlePayload::File(base_path));
     }
 
-    let lock = subtitle_generation_locks()
-        .entry(output_path.clone())
-        .or_insert_with(|| Arc::new(Mutex::new(())))
-        .clone();
-    let _guard = lock.lock().await;
-    if is_nonempty_file(&output_path).await {
-        return Ok(output_path);
-    }
-
+    // Shift cues in memory without writing a separate file per offset to disk.
     let base_vtt = tokio::fs::read_to_string(&base_path)
         .await
         .map_err(|error| ApiError::internal(format!("could not read cached subtitle: {error}")))?;
     let shifted_vtt = shift_webvtt(&base_vtt, source_offset_ms)?;
-    atomic_write_subtitle(&output_path, shifted_vtt.as_bytes()).await?;
-    Ok(output_path)
+    Ok(SubtitlePayload::Memory(shifted_vtt))
 }
 
 async fn ensure_base_media_subtitle(
@@ -802,11 +1116,34 @@ async fn ensure_base_media_subtitle(
         .entry(output_path.clone())
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone();
-    let _guard = lock.lock().await;
-    if is_nonempty_file(&output_path).await {
-        return Ok(output_path);
-    }
+    let result = {
+        let _guard = lock.lock().await;
+        if is_nonempty_file(&output_path).await {
+            Ok(output_path.clone())
+        } else {
+            generate_base_media_subtitle(
+                media_file_id,
+                source_path,
+                stream_index,
+                &output_path,
+                binary,
+            )
+            .await
+        }
+    };
+    subtitle_generation_locks().remove_if(&output_path, |_, entry| {
+        Arc::ptr_eq(entry, &lock) && Arc::strong_count(entry) == 2
+    });
+    result
+}
 
+async fn generate_base_media_subtitle(
+    media_file_id: Uuid,
+    source_path: &FsPath,
+    stream_index: u32,
+    output_path: &FsPath,
+    binary: &str,
+) -> Result<std::path::PathBuf, ApiError> {
     let parent = output_path
         .parent()
         .ok_or_else(|| ApiError::internal("subtitle cache path has no parent directory"))?;
@@ -874,9 +1211,9 @@ async fn ensure_base_media_subtitle(
         )));
     }
 
-    match tokio::fs::rename(&temp_path, &output_path).await {
+    match tokio::fs::rename(&temp_path, output_path).await {
         Ok(()) => {}
-        Err(_error) if tokio::fs::try_exists(&output_path).await.unwrap_or(false) => {
+        Err(_error) if tokio::fs::try_exists(output_path).await.unwrap_or(false) => {
             let _ = tokio::fs::remove_file(&temp_path).await;
         }
         Err(error) => {
@@ -887,36 +1224,8 @@ async fn ensure_base_media_subtitle(
         }
     }
 
-    Ok(output_path)
-}
-
-async fn atomic_write_subtitle(path: &FsPath, contents: &[u8]) -> Result<(), ApiError> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| ApiError::internal("subtitle cache path has no parent directory"))?;
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(|error| ApiError::internal(format!("could not create subtitle cache: {error}")))?;
-    let temp_path = parent.join(format!("{}.tmp.vtt", Uuid::new_v4()));
-    if let Err(error) = tokio::fs::write(&temp_path, contents).await {
-        let _ = tokio::fs::remove_file(&temp_path).await;
-        return Err(ApiError::internal(format!(
-            "could not write shifted subtitle: {error}"
-        )));
-    }
-    match tokio::fs::rename(&temp_path, path).await {
-        Ok(()) => Ok(()),
-        Err(_) if is_nonempty_file(path).await => {
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            Ok(())
-        }
-        Err(error) => {
-            let _ = tokio::fs::remove_file(&temp_path).await;
-            Err(ApiError::internal(format!(
-                "could not commit shifted subtitle: {error}"
-            )))
-        }
-    }
+    enforce_cache_dir_limit(parent, subtitle_cache_max_bytes(), Some(output_path)).await;
+    Ok(output_path.to_path_buf())
 }
 
 fn parse_webvtt_timestamp(raw: &str) -> Option<u64> {
@@ -1201,6 +1510,7 @@ async fn ensure_media_thumbnail_at(
         }
     }
 
+    enforce_cache_dir_limit(parent, thumbnail_cache_max_bytes(), Some(&output_path)).await;
     Ok(output_path)
 }
 
@@ -1698,7 +2008,6 @@ pub async fn proxy_stream_media_handler(
         query.playback_session_id
     );
 
-    let mut last_error = None;
     for base_url in addresses {
         let signed = identity.sign_request("GET", &path, &[]);
         let mut request = state
@@ -1735,7 +2044,6 @@ pub async fn proxy_stream_media_handler(
                     %body,
                     "owning peer refused a proxied stream request"
                 );
-                last_error = Some(format!("{status}: {body}"));
             }
             Err(err) => {
                 tracing::warn!(
@@ -1744,14 +2052,12 @@ pub async fn proxy_stream_media_handler(
                     error = %err,
                     "proxied stream fetch failed; trying next known address"
                 );
-                last_error = Some(err.to_string());
             }
         }
     }
-    Err(ApiError::bad_gateway(format!(
-        "could not reach peer {peer_node_id} to proxy a stream: {}",
-        last_error.unwrap_or_default()
-    )))
+    Err(ApiError::bad_gateway(
+        "could not reach peer to proxy stream",
+    ))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -2921,14 +3227,17 @@ pub async fn media_subtitle_handler(
         .clone()
         .unwrap_or_else(|| resolved_path.clone());
 
-    let subtitle_path = ensure_media_subtitle(
+    let subtitle_payload = ensure_media_subtitle(
         media_file_id,
         &subtitle_source,
         stream_index,
         query.source_offset_ms,
     )
     .await?;
-    let mut response = serve_file(&subtitle_path, request).await?;
+    let mut response = match subtitle_payload {
+        SubtitlePayload::File(subtitle_path) => serve_file(&subtitle_path, request).await?,
+        SubtitlePayload::Memory(vtt) => (axum::http::StatusCode::OK, vtt).into_response(),
+    };
     response.headers_mut().insert(
         axum::http::header::CONTENT_TYPE,
         axum::http::HeaderValue::from_static("text/vtt; charset=utf-8"),
@@ -2977,7 +3286,7 @@ pub async fn media_thumbnail_handler(
         .ok_or_else(|| ApiError::not_found(format!("unknown media file {media_file_id}")))?;
     crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file).await?;
     let resolved_path = playarr_model::resolve_media_path(&media_file.path);
-    let position_ms = thumbnail_position_ms(query.position_ms);
+    let position_ms = thumbnail_position_ms(query.position_ms, media_file.duration_ms);
     let thumbnail_path =
         match ensure_media_thumbnail(media_file_id, &resolved_path, position_ms).await {
             Ok(path) => path,
@@ -3535,14 +3844,15 @@ mod tests {
             3,
             65_432,
             base_path.clone(),
-            output_path.clone(),
             fake_ffmpeg.to_str().unwrap(),
         )
         .await
         .unwrap();
 
-        assert_eq!(generated, output_path);
-        let shifted = std::fs::read_to_string(&generated).unwrap();
+        let shifted = match generated {
+            SubtitlePayload::Memory(vtt) => vtt,
+            SubtitlePayload::File(path) => panic!("expected in-memory shifted VTT, got {path:?}"),
+        };
         assert!(shifted.starts_with("WEBVTT"));
         assert!(!shifted.contains("Old"));
         assert!(shifted.contains("00:00:00.000 --> 00:00:04.568 align:start"));
@@ -3559,6 +3869,10 @@ mod tests {
         assert_eq!(args[map_index + 1], "0:3");
         assert!(args.windows(2).any(|args| args == ["-c:s", "webvtt"]));
         assert!(base_path.exists());
+        assert!(
+            !output_path.exists(),
+            "shifted subtitle offsets must not write separate files to disk"
+        );
 
         std::fs::remove_file(&source_path).unwrap();
         std::fs::remove_file(&fake_ffmpeg).unwrap();
@@ -3568,12 +3882,11 @@ mod tests {
             3,
             65_432,
             base_path,
-            generated.clone(),
             fake_ffmpeg.to_str().unwrap(),
         )
         .await
         .unwrap();
-        assert_eq!(cached, generated);
+        assert_eq!(cached, SubtitlePayload::Memory(shifted));
 
         std::fs::remove_dir_all(&test_root).unwrap();
     }
@@ -3638,12 +3951,17 @@ mod tests {
             track.stream_index,
             0,
             base.clone(),
-            base.clone(),
             fake.to_str().unwrap(),
         )
         .await
         .unwrap();
-        assert!(std::fs::read_to_string(out).unwrap().starts_with("WEBVTT"));
+        let out_path = match out {
+            SubtitlePayload::File(path) => path,
+            SubtitlePayload::Memory(_) => panic!("expected cached file for offset 0"),
+        };
+        assert!(std::fs::read_to_string(out_path)
+            .unwrap()
+            .starts_with("WEBVTT"));
         let args = std::fs::read_to_string(root.join("args.log")).unwrap();
         assert!(args.contains("ep.en.srt"));
         assert!(!args.contains("-discard:v"));
@@ -3674,8 +3992,6 @@ mod tests {
             std::env::temp_dir().join(format!("playarr-subtitle-dedupe-{}", Uuid::new_v4()));
         let source_path = test_root.join("movie.mkv");
         let base_path = test_root.join("cache").join("english-base.vtt");
-        let first_path = test_root.join("cache").join("english-1000.vtt");
-        let second_path = test_root.join("cache").join("english-2000.vtt");
         let fake_ffmpeg = test_root.join("fake-ffmpeg.sh");
         std::fs::create_dir_all(&test_root).unwrap();
         std::fs::write(&source_path, b"source bytes").unwrap();
@@ -3693,7 +4009,6 @@ mod tests {
             3,
             1_000,
             base_path.clone(),
-            first_path,
             fake_ffmpeg.to_str().unwrap(),
         );
         let second = ensure_media_subtitle_at(
@@ -3701,8 +4016,7 @@ mod tests {
             &source_path,
             3,
             2_000,
-            base_path,
-            second_path,
+            base_path.clone(),
             fake_ffmpeg.to_str().unwrap(),
         );
         let (first, second) = tokio::join!(first, second);
@@ -3716,13 +4030,12 @@ mod tests {
                 .count(),
             1
         );
-        assert!(std::fs::read_dir(test_root.join("cache"))
+        let cache_files: Vec<_> = std::fs::read_dir(test_root.join("cache"))
             .unwrap()
-            .all(|entry| !entry
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .contains(".tmp.vtt")));
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(cache_files, vec!["english-base.vtt".to_string()]);
+        assert!(!subtitle_generation_locks().contains_key(&base_path));
         std::fs::remove_dir_all(&test_root).unwrap();
     }
 
@@ -3772,18 +4085,21 @@ mod tests {
     }
 
     #[test]
-    fn timestamped_thumbnails_have_distinct_cache_keys_and_keep_the_legacy_default() {
+    fn timestamped_thumbnails_quantise_clamp_and_keep_the_legacy_default() {
         let media_file_id = Uuid::new_v4();
-        assert_eq!(thumbnail_position_ms(None), 30_000);
-        assert_eq!(thumbnail_position_ms(Some(0)), 0);
+        assert_eq!(thumbnail_position_ms(None, None), 30_000);
+        assert_eq!(thumbnail_position_ms(Some(0), None), 0);
+        assert_eq!(thumbnail_position_ms(Some(65_432), None), 65_000);
+        assert_eq!(thumbnail_position_ms(Some(65_600), None), 66_000);
+        assert_eq!(thumbnail_position_ms(Some(999_999), Some(120_500)), 120_000);
 
         assert_eq!(
             thumbnail_cache_file_name(media_file_id, 30_000),
             format!("{media_file_id}.jpg")
         );
         assert_eq!(
-            thumbnail_cache_file_name(media_file_id, 65_432),
-            format!("{media_file_id}-65432.jpg")
+            thumbnail_cache_file_name(media_file_id, 65_000),
+            format!("{media_file_id}-65000.jpg")
         );
     }
 
@@ -5013,5 +5329,87 @@ mod tests {
         assert!(validate_segment_file_name("foo\\bar").is_err());
         assert!(validate_segment_file_name("..segment.ts").is_err());
         assert!(validate_segment_file_name("").is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn probe_media_metadata_caches_by_path_size_and_mtime() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("playarr-probe-cache-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let media = root.join("sample.mkv");
+        std::fs::write(&media, b"sample-v1").unwrap();
+        let fake_ffprobe = root.join("fake-ffprobe.sh");
+        std::fs::write(
+            &fake_ffprobe,
+            b"#!/bin/sh\nprintf 'run\\n' >> \"$(dirname \"$0\")/invocations.log\"\nprintf '{\"format\":{\"duration\":\"120.5\"},\"streams\":[{\"index\":1,\"codec_type\":\"audio\",\"codec_name\":\"aac\",\"channels\":2,\"tags\":{\"language\":\"eng\"},\"disposition\":{\"default\":1}},{\"index\":2,\"codec_type\":\"subtitle\",\"codec_name\":\"subrip\",\"tags\":{\"language\":\"eng\"},\"disposition\":{\"default\":1,\"forced\":0}}],\"chapters\":[{\"start_time\":\"0.0\",\"end_time\":\"60.0\",\"tags\":{\"title\":\"Intro\"}}]}\\n'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_ffprobe, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let binary = fake_ffprobe.to_str().unwrap();
+        let first = probe_media_metadata_with_binary(&media, binary)
+            .await
+            .unwrap();
+        let second = probe_media_metadata_with_binary(&media, binary)
+            .await
+            .unwrap();
+
+        assert_eq!(first.duration_ms, Some(120_500));
+        assert_eq!(first.audio_tracks.len(), 1);
+        assert_eq!(first.subtitle_tracks.len(), 1);
+        assert_eq!(first.chapters.len(), 1);
+        assert_eq!(second.duration_ms, Some(120_500));
+        assert_eq!(
+            std::fs::read_to_string(root.join("invocations.log"))
+                .unwrap()
+                .lines()
+                .count(),
+            1,
+            "second probe of unchanged file must hit the cache"
+        );
+
+        // Changing file size invalidates the cache key.
+        std::fs::write(&media, b"sample-v2-longer").unwrap();
+        probe_media_metadata_with_binary(&media, binary)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("invocations.log"))
+                .unwrap()
+                .lines()
+                .count(),
+            2,
+            "changed file size must re-probe"
+        );
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn enforce_cache_dir_limit_evicts_oldest_files_and_keeps_newest() {
+        let root = std::env::temp_dir().join(format!("playarr-cache-evict-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+
+        let oldest = root.join("oldest.jpg");
+        let middle = root.join("middle.jpg");
+        let newest = root.join("newest.jpg");
+        std::fs::write(&oldest, vec![b'a'; 100]).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        std::fs::write(&middle, vec![b'b'; 100]).unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        std::fs::write(&newest, vec![b'c'; 100]).unwrap();
+
+        enforce_cache_dir_limit(&root, 150, Some(&newest)).await;
+
+        assert!(!oldest.exists(), "oldest file must be evicted first");
+        assert!(
+            !middle.exists(),
+            "second oldest file must be evicted to fit limit"
+        );
+        assert!(newest.exists(), "newest file must be preserved");
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

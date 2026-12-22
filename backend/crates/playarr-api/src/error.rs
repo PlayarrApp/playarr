@@ -61,8 +61,19 @@ impl ApiError {
         Self::new(StatusCode::CONFLICT, "conflict", message)
     }
 
-    pub fn internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
+    /// Safe generic message returned to clients for 500 internal errors so
+    /// ffmpeg stderr, filesystem paths, and database/SQL details are logged
+    /// server-side only and never leaked over HTTP.
+    pub const INTERNAL_ERROR_MESSAGE: &'static str = "An internal server error occurred.";
+
+    pub fn internal(detail: impl Into<String>) -> Self {
+        let detail = detail.into();
+        tracing::error!(detail = %detail, "internal API error");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal_error",
+            Self::INTERNAL_ERROR_MESSAGE,
+        )
     }
 
     pub fn bad_gateway(message: impl Into<String>) -> Self {
@@ -272,5 +283,39 @@ mod unsupported_colour_tests {
                 "This title's colour format can't be converted for this device."
             );
         }
+    }
+
+    #[tokio::test]
+    async fn internal_errors_redact_paths_ffmpeg_and_db_details() {
+        let cases = [
+            ApiError::internal(
+                "ffmpeg thumbnail extraction failed: /srv/media/private/clip.mkv: Invalid data",
+            ),
+            ApiError::from(playarr_db::DbError::Conflict(
+                "UNIQUE constraint failed: users.username".to_string(),
+            )),
+            ApiError::from(playarr_transcode::TranscodeError::ExternalAudio(
+                "/srv/media/private/clip.mkv: encoder error".to_string(),
+            )),
+        ];
+        for err in cases {
+            let response = err.into_response();
+            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(body.contains("internal_error"));
+            assert!(body.contains(ApiError::INTERNAL_ERROR_MESSAGE));
+            assert!(!body.contains("/srv/media"));
+            assert!(!body.contains("ffmpeg"));
+            assert!(!body.contains("UNIQUE constraint"));
+            assert!(!body.contains("encoder error"));
+        }
+
+        // 4xx validation messages remain intact.
+        let bad = ApiError::bad_request("invalid field value");
+        assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+        assert_eq!(bad.body.message, "invalid field value");
     }
 }

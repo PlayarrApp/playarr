@@ -40,7 +40,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::auth_extractor::{
-    ensure_library_allowed, forbidden, resolve_streaming_access, StreamingUser,
+    ensure_library_allowed, forbidden, resolve_streaming_access, AnytimeStreamingUser,
+    StreamingUser,
 };
 use crate::error::ApiError;
 use crate::peer_extractor::PeerSignedRequest;
@@ -54,6 +55,17 @@ use crate::AppState;
 #[async_trait]
 pub trait MediaFileLookup: Send + Sync {
     async fn get(&self, id: Uuid) -> Option<MediaFile>;
+
+    /// Batch lookup of playable [`MediaFile`]s by id; missing ids are absent.
+    async fn get_many(&self, ids: &[Uuid]) -> std::collections::HashMap<Uuid, MediaFile> {
+        let mut out = std::collections::HashMap::new();
+        for id in ids {
+            if let Some(file) = self.get(*id).await {
+                out.insert(*id, file);
+            }
+        }
+        out
+    }
 }
 
 /// Real (not a mock), thread-safe, in-process [`MediaFileLookup`] -- starts
@@ -78,6 +90,12 @@ impl InMemoryMediaFileLookup {
 impl MediaFileLookup for InMemoryMediaFileLookup {
     async fn get(&self, id: Uuid) -> Option<MediaFile> {
         self.files.get(&id).map(|entry| entry.clone())
+    }
+
+    async fn get_many(&self, ids: &[Uuid]) -> std::collections::HashMap<Uuid, MediaFile> {
+        ids.iter()
+            .filter_map(|id| self.files.get(id).map(|entry| (*id, entry.clone())))
+            .collect()
     }
 }
 
@@ -113,6 +131,16 @@ impl MediaFileLookup for RepoBackedMediaFileLookup {
             Err(err) => {
                 tracing::warn!(media_file_id = %id, error = %err, "media file lookup failed");
                 None
+            }
+        }
+    }
+
+    async fn get_many(&self, ids: &[Uuid]) -> std::collections::HashMap<Uuid, MediaFile> {
+        match self.repo.list_playable_by_ids(ids).await {
+            Ok(files) => files.into_iter().map(|f| (f.id, f)).collect(),
+            Err(err) => {
+                tracing::warn!(count = ids.len(), error = %err, "batch media file lookup failed");
+                std::collections::HashMap::new()
             }
         }
     }
@@ -573,14 +601,14 @@ pub async fn list_watch_progress_handler(
         .collect::<std::collections::HashSet<_>>()
         .into_iter()
         .collect();
-    let playable: std::collections::HashSet<Uuid> = state
+    let playable_by_id: std::collections::HashMap<Uuid, MediaFile> = state
         .media_file_repo
         .list_by_work_ids(&works)
         .await?
         .into_iter()
-        .map(|f| f.id)
+        .map(|f| (f.id, f))
         .collect();
-    all_progress.retain(|p| playable.contains(&p.media_file_id));
+    all_progress.retain(|p| playable_by_id.contains_key(&p.media_file_id));
 
     // Unrestricted (`None`) is the common case and needs no per-row
     // `MediaFile` resolution at all. A restricted caller's "continue
@@ -593,20 +621,19 @@ pub async fn list_watch_progress_handler(
     // in this module.
     // Household content rules (rating/tags) filter history too, so a
     // blocked title does not linger in "continue watching".
-    if allowed.is_none() && !crate::household::has_content_rules(&streaming.policy) {
+    if allowed.is_none()
+        && !crate::household::has_content_rules(&streaming.policy)
+        && streaming.policy.blocked_folders.is_empty()
+    {
         return Ok(Json(all_progress));
     }
-    let mut visible = Vec::with_capacity(all_progress.len());
-    for progress in all_progress {
-        if let Some(media_file) = state.media_files.get(progress.media_file_id).await {
-            if crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file)
-                .await
-                .is_ok()
-            {
-                visible.push(progress);
-            }
-        }
-    }
+    let accessible =
+        crate::auth_extractor::filter_accessible_media_files(&state, &streaming, &playable_by_id)
+            .await?;
+    let visible = all_progress
+        .into_iter()
+        .filter(|progress| accessible.contains(&progress.media_file_id))
+        .collect();
     Ok(Json(visible))
 }
 
@@ -681,7 +708,7 @@ pub async fn get_watch_progress_handler(
 )]
 pub async fn update_watch_progress_handler(
     State(state): State<AppState>,
-    streaming: StreamingUser,
+    AnytimeStreamingUser(streaming): AnytimeStreamingUser,
     Path(media_file_id): Path<Uuid>,
     Json(body): Json<UpdateWatchProgressRequest>,
 ) -> Result<Json<WatchProgress>, ApiError> {
@@ -696,6 +723,13 @@ pub async fn update_watch_progress_handler(
     } else {
         body.position_ms
     };
+    let now = chrono::Utc::now();
+    // Clamp future client timestamps to server time so a fast device clock
+    // cannot permanently freeze resume state behind a future `updated_at`.
+    let updated_at = body
+        .occurred_at
+        .map(|occurred_at| occurred_at.min(now))
+        .unwrap_or(now);
     let progress = WatchProgress {
         media_file_id,
         work_id: media_file.work_id,
@@ -706,7 +740,7 @@ pub async fn update_watch_progress_handler(
             body.duration_ms,
             body.completed,
         ),
-        updated_at: Some(body.occurred_at.unwrap_or_else(chrono::Utc::now)),
+        updated_at: Some(updated_at),
     };
     if state.static_mode {
         return Ok(Json(progress));
@@ -725,7 +759,12 @@ pub async fn update_watch_progress_handler(
                 err.into()
             }
         })?;
-    Ok(Json(progress))
+    let stored = state
+        .watch_progress
+        .get(streaming.user_id, media_file_id)
+        .await?
+        .unwrap_or(progress);
+    Ok(Json(stored))
 }
 
 /// Whether the on-demand HLS can keep the source video untouched (a remux:
@@ -1143,10 +1182,25 @@ pub(crate) async fn negotiate_playback(
     // Sonarr/Radarr may report a path from a remote host. Probe the same
     // locally-resolved source path that direct serving and transcoding use.
     let resolved_media_path = playarr_model::resolve_media_path(&media_file.path);
+    // Run the combined container probe, Dubarr dub lookup, sidecar discovery,
+    // and video-colour probe concurrently so cold-cache playback start never
+    // serialises independent probes.
+    let raw_media_path = media_file.path.to_string_lossy();
+    let resolved_media_path_str = resolved_media_path.to_string_lossy();
+    let (probe_result, dub_tracks, sidecar_subtitles, mut source_video) = tokio::join!(
+        crate::media::probe_media_metadata(&resolved_media_path),
+        crate::dubarr_audio::lookup(
+            &state.source_instances,
+            raw_media_path.as_ref(),
+            resolved_media_path_str.as_ref(),
+        ),
+        crate::sidecar_subtitles::discover_sidecar_subtitles(&resolved_media_path),
+        state.transcode.probe_source(&media_file),
+    );
     let duration_ms = match media_file.duration_ms.filter(|duration| *duration > 0) {
         Some(duration_ms) => duration_ms,
-        None => match crate::media::probe_media_duration_ms(&resolved_media_path).await {
-            Ok(duration_ms) => {
+        None => match probe_result.as_ref().ok().and_then(|meta| meta.duration_ms) {
+            Some(duration_ms) => {
                 if let Err(error) = state
                     .catalog
                     .cache_media_file_duration(media_file.id, media_file.work_id, duration_ms)
@@ -1160,20 +1214,22 @@ pub(crate) async fn negotiate_playback(
                 }
                 duration_ms
             }
-            Err(error) => {
+            None => {
                 tracing::warn!(
                     media_file_id = %media_file_id,
                     path = %resolved_media_path.display(),
-                    error = ?error,
+                    error = ?probe_result.as_ref().err(),
                     "could not probe fixed source duration; playback will continue without it"
                 );
                 0
             }
         },
     };
-    let audio_tracks = match crate::media::probe_media_audio_tracks(&resolved_media_path).await {
-        Ok(tracks) => tracks
-            .into_iter()
+    let audio_tracks = match &probe_result {
+        Ok(meta) => meta
+            .audio_tracks
+            .iter()
+            .cloned()
             .map(|track| PlaybackAudioTrackOption {
                 id: format!("source-audio-{}", track.stream_index),
                 stream_index: track.stream_index,
@@ -1198,12 +1254,6 @@ pub(crate) async fn negotiate_playback(
     };
     // Dubarr dub tracks are offered as extra audio options after the source
     // streams. Best-effort: lookup failures never affect playback.
-    let dub_tracks = crate::dubarr_audio::lookup(
-        &state.source_instances,
-        &media_file.path.to_string_lossy(),
-        &resolved_media_path.to_string_lossy(),
-    )
-    .await;
     let mut audio_tracks = audio_tracks;
     audio_tracks.extend(dub_tracks.iter().map(|dub| PlaybackAudioTrackOption {
         id: dub.option_id(),
@@ -1285,20 +1335,19 @@ pub(crate) async fn negotiate_playback(
             selected_audio_stream_index.map(|stream_index| format!("source-audio-{stream_index}"))
         }
     };
-    let source_subtitle_tracks = match crate::media::probe_all_subtitle_tracks(&resolved_media_path)
-        .await
-    {
-        Ok(tracks) => tracks,
+    let mut source_subtitle_tracks = match probe_result {
+        Ok(meta) => meta.subtitle_tracks,
         Err(error) => {
             tracing::warn!(
                 media_file_id = %media_file_id,
                 path = %resolved_media_path.display(),
                 error = ?error,
-                "could not probe source subtitle tracks; playback will continue without sidecars"
+                "could not probe source subtitle tracks; playback will continue without embedded subtitles"
             );
             Vec::new()
         }
     };
+    source_subtitle_tracks.extend(sidecar_subtitles);
     let selected_subtitle_track_id = persisted_preferences
         .as_ref()
         .and_then(|preferences| preferences.subtitle_track_id.as_ref())
@@ -1315,7 +1364,6 @@ pub(crate) async fn negotiate_playback(
         .iter()
         .any(|c| playarr_transcode::codecs_match(c, &media_file.codec));
     // Best effort: without a probe the legacy codec/bitrate rules decide alone.
-    let mut source_video = state.transcode.probe_source(&media_file).await;
     if playarr_transcode::video::colour_unknown(&media_file.codec, source_video.as_ref()) {
         // A failed probe is retried once with a longer limit; colours that stay unknown for an
         // HEVC source (the carrier of Dolby Vision) are refused, never copied or encoded blind.
@@ -2423,10 +2471,16 @@ pub async fn by_external_ref_playback_info_handler(
 )]
 pub async fn record_playback_event_handler(
     State(state): State<AppState>,
-    streaming: StreamingUser,
+    AnytimeStreamingUser(streaming): AnytimeStreamingUser,
     Path(session_id): Path<Uuid>,
     Json(kind): Json<PlaybackEventKind>,
 ) -> Result<StatusCode, ApiError> {
+    if !is_terminal_playback_event(&kind) {
+        state
+            .household
+            .ensure_time_allowed(&streaming.policy, streaming.user_id)
+            .await?;
+    }
     let Some(session) = state.session_registry.get(session_id) else {
         let Some((peer_node_id, negotiated_user_id)) = playback_session_route(&state, session_id)
         else {
@@ -4970,5 +5024,327 @@ mod tests {
             rewritten.url,
             "https://peer.invalid/api/v1/media/abc/stream?playback_session_id=s1"
         );
+    }
+
+    #[tokio::test]
+    async fn future_occurred_at_is_clamped_and_update_returns_stored_row() {
+        let (router, state) = test_state().await;
+        let work_id = seed_movie(&state, "Test Movie Future Clock").await;
+        let mut file = media_file();
+        file.work_id = work_id;
+        let source_instance_id = file.source_instance_id;
+        state.media_file_repo.create(&file).await.unwrap();
+        state.media_files.insert(file.clone());
+
+        let user_id = Uuid::new_v4();
+        seed_streaming_user_with_library_allow(&state, user_id, vec![source_instance_id]).await;
+        let token = mint_access_token(&state, user_id);
+
+        // 1. PUT with occurred_at one year in the future: must be clamped to server now.
+        let future_ts = (Utc::now() + chrono::Duration::days(365)).to_rfc3339();
+        let body = serde_json::json!({
+            "position_ms": 1_000,
+            "duration_ms": 1_000_000,
+            "occurred_at": future_ts,
+        })
+        .to_string();
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/playback/{}/progress", file.id))
+                    .header("Authorization", bearer_header(&token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let first: WatchProgress = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(first.position_ms, 1_000);
+        assert!(
+            first.updated_at.unwrap() <= Utc::now() + chrono::Duration::seconds(5),
+            "future occurred_at must be clamped to server time"
+        );
+
+        // Wait briefly so the next server timestamp is strictly greater.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+
+        // 2. Normal update without occurred_at must succeed and overwrite.
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/playback/{}/progress", file.id))
+                    .header("Authorization", bearer_header(&token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        r#"{"position_ms":600000,"duration_ms":1000000}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let second: WatchProgress = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(second.position_ms, 600_000);
+
+        // 3. Stale offline replay (older occurred_at) must return the stored newer row.
+        let stale_ts = (Utc::now() - chrono::Duration::hours(2)).to_rfc3339();
+        let stale_body = serde_json::json!({
+            "position_ms": 50_000,
+            "duration_ms": 1_000_000,
+            "occurred_at": stale_ts,
+        })
+        .to_string();
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/playback/{}/progress", file.id))
+                    .header("Authorization", bearer_header(&token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(stale_body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let stale_reply: WatchProgress = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            stale_reply.position_ms, 600_000,
+            "handler must return the stored row when an older replay is ignored"
+        );
+    }
+
+    #[tokio::test]
+    async fn child_profile_past_time_limit_can_save_progress_and_stop_session() {
+        let (router, state) = test_state().await;
+        let work_id = seed_movie(&state, "Test Movie Child Limit").await;
+        let mut file = media_file();
+        file.work_id = work_id;
+        let source_instance_id = file.source_instance_id;
+        state.media_file_repo.create(&file).await.unwrap();
+        state.media_files.insert(file.clone());
+
+        let child_id = Uuid::new_v4();
+        seed_streaming_user_with_library_allow(&state, child_id, vec![source_instance_id]).await;
+
+        // Set a 1-minute daily watch budget on the child's policy and exhaust it.
+        let user = state.user_repo.find_by_id(child_id).await.unwrap().unwrap();
+        let mut policy = state
+            .policy_repo
+            .find_by_id(user.policy_id)
+            .await
+            .unwrap()
+            .unwrap();
+        policy.household.daily_budget_minutes = Some(1);
+        state.policy_repo.upsert(&policy).await.unwrap();
+        state
+            .app
+            .household
+            .record_stream_seconds(&policy, child_id, 120)
+            .await;
+
+        let token = mint_access_token(&state, child_id);
+
+        // Register an active playback session that was started before the budget ran out.
+        let session = PlaybackSession {
+            id: Uuid::new_v4(),
+            user_id: child_id,
+            device_id: Uuid::new_v4(),
+            media_file_id: file.id,
+            rendition_id: None,
+            started_at: Utc::now(),
+            ended_at: None,
+            play_method: PlayMethod::DirectPlay,
+            transcode_reason: None,
+            source_codec: "h264".to_string(),
+            source_container: "mp4".to_string(),
+            source_bitrate: None,
+            target_codec: "h264".to_string(),
+            target_container: "mp4".to_string(),
+            target_bitrate: None,
+            client_platform: ClientPlatform::Web,
+            client_version: "1.0.0".to_string(),
+            ip_address: None,
+            bytes_streamed: 0,
+            buffering_events: 0,
+            buffering_ms_total: 0,
+            stop_reason: None,
+        };
+        let session_id = start_analytics_session(&state.app, session).await;
+
+        // 1. New playback start must be denied (403 household_blocked).
+        let start_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/playback/{}", file.id))
+                    .header("Authorization", bearer_header(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(start_resp.status(), StatusCode::FORBIDDEN);
+
+        // 2. Final progress write must succeed (200) even past the time limit.
+        let prog_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri(format!("/api/v1/playback/{}/progress", file.id))
+                    .header("Authorization", bearer_header(&token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(r#"{"position_ms":45000,"duration_ms":100000}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(prog_resp.status(), StatusCode::OK);
+        let stored = state
+            .app
+            .watch_progress
+            .get(child_id, file.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.position_ms, 45_000);
+
+        // 3. Non-terminal heartbeat event must still be refused (403).
+        let hb_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/playback/sessions/{session_id}/events"))
+                    .header("Authorization", bearer_header(&token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_string(&PlaybackEventKind::Heartbeat {
+                            position_ms: 46_000,
+                            bytes_streamed_total: Some(1024),
+                        })
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(hb_resp.status(), StatusCode::FORBIDDEN);
+
+        // 4. Terminal Stop event must succeed (204) and close the session.
+        let stop_resp = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/v1/playback/sessions/{session_id}/events"))
+                    .header("Authorization", bearer_header(&token))
+                    .header("Content-Type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_string(&PlaybackEventKind::Stop {
+                            reason: playarr_model::StopReason::UserStopped,
+                            position_ms: 45_000,
+                        })
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(stop_resp.status(), StatusCode::NO_CONTENT);
+        assert!(state.app.session_registry.get(session_id).is_none());
+    }
+
+    #[tokio::test]
+    async fn list_watch_progress_batches_access_checks_for_restricted_users() {
+        let (router, state) = test_state().await;
+        let allowed_lib = Uuid::new_v4();
+        let blocked_lib = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        seed_streaming_user_with_library_allow(&state, user_id, vec![allowed_lib]).await;
+
+        // Add a blocked tag rule so household content filtering also runs.
+        let user = state.user_repo.find_by_id(user_id).await.unwrap().unwrap();
+        let mut policy = state
+            .policy_repo
+            .find_by_id(user.policy_id)
+            .await
+            .unwrap()
+            .unwrap();
+        policy.blocked_tags = vec!["restricted-tag".to_string()];
+        state.policy_repo.upsert(&policy).await.unwrap();
+
+        let mut expected_ids = Vec::new();
+        for i in 0..10 {
+            let work_id = seed_movie(&state, &format!("Test Movie Batch {i}")).await;
+            if i == 8 {
+                let mut work = state.work_repo.get(work_id).await.unwrap();
+                work.tags.push("restricted-tag".to_string());
+                state.work_repo.upsert(&work).await.unwrap();
+            }
+            let mut file = media_file();
+            file.work_id = work_id;
+            file.source_instance_id = if i == 9 { blocked_lib } else { allowed_lib };
+            file.source_file_id = Some(format!("batch-file-{i}"));
+            // Intentionally do NOT insert into `state.media_files` (InMemoryMediaFileLookup):
+            // `list_watch_progress_handler` must use the batched `list_by_work_ids` result
+            // directly rather than issuing per-row `state.media_files.get(...)` calls.
+            state.media_file_repo.create(&file).await.unwrap();
+            state
+                .app
+                .watch_progress
+                .upsert(
+                    user_id,
+                    &WatchProgress {
+                        media_file_id: file.id,
+                        work_id,
+                        position_ms: 10_000,
+                        duration_ms: 100_000,
+                        state: playarr_model::WatchState::PartWatched,
+                        updated_at: Some(Utc::now()),
+                    },
+                )
+                .await
+                .unwrap();
+            if i < 8 {
+                expected_ids.push(file.id);
+            }
+        }
+
+        let token = mint_access_token(&state, user_id);
+        let response = router
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/playback/progress")
+                    .header("Authorization", bearer_header(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let listed: Vec<WatchProgress> = serde_json::from_slice(&bytes).unwrap();
+        let listed_ids: std::collections::HashSet<Uuid> =
+            listed.into_iter().map(|p| p.media_file_id).collect();
+        let expected_set: std::collections::HashSet<Uuid> = expected_ids.into_iter().collect();
+        assert_eq!(listed_ids, expected_set);
     }
 }
