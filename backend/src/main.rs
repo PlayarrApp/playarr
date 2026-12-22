@@ -4006,21 +4006,20 @@ mod bootstrap_tests {
         // Partially invalid comma-separated list must fail startup.
         assert!(trusted_network_auth_mode_from_values(
             admin_id,
-            Some("192.168.10.0/24, bad-cidr"),
+            Some("192.0.2.0/24, bad-cidr"),
             None
         )
         .is_err());
 
         // Empty token in comma-separated list must fail startup.
         assert!(
-            trusted_network_auth_mode_from_values(admin_id, Some("192.168.10.0/24,"), None)
-                .is_err()
+            trusted_network_auth_mode_from_values(admin_id, Some("192.0.2.0/24,"), None).is_err()
         );
 
         // Valid comma-separated CIDRs and trusted proxies both parse.
         let mode = trusted_network_auth_mode_from_values(
             admin_id,
-            Some("192.168.10.0/24, 10.20.0.0/16"),
+            Some("192.0.2.0/24, 198.51.100.0/24"),
             Some("127.0.0.1/32, ::1/128"),
         )
         .expect("valid comma-separated CIDRs must parse");
@@ -4030,8 +4029,8 @@ mod bootstrap_tests {
                 trusted_proxies,
             } => {
                 assert_eq!(allowlist.len(), 2);
-                assert_eq!(allowlist[0].network.to_string(), "192.168.10.0/24");
-                assert_eq!(allowlist[1].network.to_string(), "10.20.0.0/16");
+                assert_eq!(allowlist[0].network.to_string(), "192.0.2.0/24");
+                assert_eq!(allowlist[1].network.to_string(), "198.51.100.0/24");
                 assert_eq!(trusted_proxies.len(), 2);
                 assert_eq!(trusted_proxies[0].to_string(), "127.0.0.1/32");
                 assert_eq!(trusted_proxies[1].to_string(), "::1/128");
@@ -4042,15 +4041,13 @@ mod bootstrap_tests {
         // Invalid proxy CIDR must fail startup.
         assert!(trusted_network_auth_mode_from_values(
             admin_id,
-            Some("192.168.10.0/24"),
+            Some("192.0.2.0/24"),
             Some("invalid-proxy")
         )
         .is_err());
-        assert!(trusted_network_auth_mode_from_values(
-            admin_id,
-            Some("192.168.10.0/24"),
-            Some("   ")
-        )
-        .is_err());
+        assert!(
+            trusted_network_auth_mode_from_values(admin_id, Some("192.0.2.0/24"), Some("   "))
+                .is_err()
+        );
     }
 }

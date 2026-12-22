@@ -684,7 +684,7 @@ apiVersion = "1"
         let mut app = state.app.clone();
         app.auth_mode = std::sync::Arc::new(playarr_auth::AuthMode::TrustedNetwork {
             allowlist: vec![playarr_auth::TrustedNetwork {
-                network: "192.168.1.0/24".parse().unwrap(),
+                network: "192.0.2.0/24".parse().unwrap(),
                 auto_login_user_id: user_id,
             }],
             trusted_proxies: vec![
@@ -707,15 +707,15 @@ apiVersion = "1"
         let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), make_body());
         req.headers_mut().insert(
             "x-forwarded-for",
-            "192.168.1.15, 203.0.113.10".parse().unwrap(),
+            "192.0.2.15, 203.0.113.10".parse().unwrap(),
         );
         let resp = custom_router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 
-        // LAN client arriving through two trusted proxies is allowed.
+        // Allowed client arriving through two trusted proxies is allowed.
         let mut req = request_from(SocketAddr::from(([127, 0, 0, 1], 51234)), make_body());
         req.headers_mut()
-            .insert("x-forwarded-for", "192.168.1.15, 10.0.0.5".parse().unwrap());
+            .insert("x-forwarded-for", "192.0.2.15, 10.0.0.5".parse().unwrap());
         let resp = custom_router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
 
