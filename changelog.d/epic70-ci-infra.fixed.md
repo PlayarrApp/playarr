@@ -1,6 +1,0 @@
-- Use `ghcr.io/playarrapp/playarr` instead of `ghcr.io/playarr/playarr` or `ghcr.io/thomasmcfarlane/playarr*` in default deployment templates and docs (`mo-4xt2jh`).
-- Move the VIDAA gateway TLS handshake into each worker thread with a 10s timeout so an idle TCP client cannot block `accept()` (`mo-sh33ko`).
-- Use look-around PCRE matching in `scripts/ci/check-env-data.sh` so a second IPv4 address on the same line is never skipped (`mo-sfxk1d`).
-- Update `.github/workflows/ci.yml` comment referencing retired `simulator-tests.yml` (`mo-rmtmfv`).
-- Configure `pnpm/action-setup@v4` in `.github/workflows/web-ci.yml` to read `packageManager` from `clients/tv-web/package.json` instead of pinning pnpm 9 (`mo-rok3gf`).
-- Update `scripts/ci/check-untracked-branches.sh` and `.github/workflows/untracked-branches.yml` to check Momento issue references (`mo-xxxxxx`) instead of retired `TASKS.md` (`mo-4prj86`).

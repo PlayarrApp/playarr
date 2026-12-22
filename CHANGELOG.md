@@ -13,6 +13,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Use `ghcr.io/playarrapp/playarr` instead of `ghcr.io/playarr/playarr` or `ghcr.io/thomasmcfarlane/playarr*` in default deployment templates and docs (`mo-4xt2jh`).
+- Move the VIDAA gateway TLS handshake into each worker thread with a 10s timeout so an idle TCP client cannot block `accept()` (`mo-sh33ko`).
+- Use look-around PCRE matching in `scripts/ci/check-env-data.sh` so a second IPv4 address on the same line is never skipped (`mo-sfxk1d`).
+- Update `.github/workflows/ci.yml` comment referencing retired `simulator-tests.yml` (`mo-rmtmfv`).
+- Configure `pnpm/action-setup@v4` in `.github/workflows/web-ci.yml` to read `packageManager` from `clients/tv-web/package.json` instead of pinning pnpm 9 (`mo-rok3gf`).
+- Update `scripts/ci/check-untracked-branches.sh` and `.github/workflows/untracked-branches.yml` to check Momento issue references (`mo-xxxxxx`) instead of retired `TASKS.md` (`mo-4prj86`).
 - Fixed `CalendarScreen.test.tsx` in Fire TV to derive the expected month label from the current date instead of hardcoding `Oct 2026`, and isolated `sudo -H` environment paths (`HOME`, `DOTNET_CLI_HOME`, `TMPDIR`, `XDG_*`, `NUGET_PACKAGES`) during Tizen workload installation so root-owned `.dotnet` directories do not block the .NET 8.0.32+ `NuGet-Migrations` mutex (`mo-yiwca0`, `22.10913`).
 - Updated backend lockfile dependencies (`zip`, `url`, `serde_json`, `serde`, `pin-project-lite`, `rustix`, `cookie`, `chacha20`, `quinn-proto`, `quinn-udp`) and documented non-upgradeable advisories in `backend/deny.toml` (`RUSTSEC-2026-0459`, `RUSTSEC-2026-0543`, `RUSTSEC-2026-0555`, `RUSTSEC-2026-0620`) to restore `cargo deny check` (`mo-yiwca0`, `22.10913`).
 - TV web: pressing Left on the right-hand action panel (Filters, Create) of an empty page, such as Playlists with no playlists, now moves focus to the nav rail instead of trapping it.
