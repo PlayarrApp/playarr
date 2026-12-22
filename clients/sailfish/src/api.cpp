@@ -349,7 +349,17 @@ void Api::refresh()
                 send(r);
             return;
         }
-        if (status == 400 || status == 401) { // refresh token revoked or expired: forget this profile
+        if (status == 403 && o.value(QStringLiteral("error")).toString() == QStringLiteral("pin_required")) {
+            // The profile's PIN unlock lease expired: keep the stored tokens
+            // intact and prompt QML to open PinPage for POST /api/v1/auth/unlock.
+            QVariantMap profileMap;
+            profileMap[QStringLiteral("userId")] = p.userId;
+            profileMap[QStringLiteral("name")] = p.name;
+            profileMap[QStringLiteral("avatar")] = avatarSource(p.avatar);
+            profileMap[QStringLiteral("pinLocked")] = true;
+            profileMap[QStringLiteral("active")] = true;
+            emit pinRequired(profileMap);
+        } else if (status == 400 || status == 401) { // refresh token revoked or expired: forget this profile
             if (idx >= 0) {
                 m_profiles.removeAt(idx);
                 m_active = m_profiles.isEmpty() ? -1 : 0;

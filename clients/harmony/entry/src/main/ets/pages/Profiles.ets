@@ -170,6 +170,7 @@ struct Profiles {
   @State private errorMessage: string = '';
 
   @State private pinTargetProfile: AvailableProfileResponse | null = null;
+  @State private sessionPinUnlock: boolean = false;
   @State private pinValue: string = '';
   @State private pinError: string = '';
   @State private pinSubmitting: boolean = false;
@@ -205,6 +206,14 @@ struct Profiles {
       this.viewState = ProfilesViewState.Ready;
       return;
     }
+    if (getSessionManager().needsPinUnlock()) {
+      this.sessionPinUnlock = true;
+      this.pinTargetProfile = null;
+      this.pinValue = '';
+      this.pinError = '';
+      this.viewState = ProfilesViewState.Ready;
+      return;
+    }
     if (result.kind === 'network_failure') {
       this.errorMessage = 'Could not reach the server. Check your connection and try again.';
     } else if (result.envelope.kind === 'general') {
@@ -215,10 +224,13 @@ struct Profiles {
     this.viewState = ProfilesViewState.Error;
   }
 
-  /** Tapped/selected from the grid. Only a `pin_locked` profile detours
-   * through the PIN prompt (brief 4.7); every other profile goes straight
-   * to `completeProfileSelection`. */
+  /** Only the signed-in profile can open Home directly; switching to another
+   * profile requires signing in as that account via QR pairing rather than
+   * silently reusing the current account's session. */
   private selectProfile(profile: AvailableProfileResponse): void {
+    if (!profile.is_current) {
+      return;
+    }
     if (profile.pin_locked) {
       this.pinTargetProfile = profile;
       this.pinValue = '';
@@ -241,23 +253,46 @@ struct Profiles {
 
   private closePinPrompt(): void {
     this.pinTargetProfile = null;
+    this.sessionPinUnlock = false;
     this.pinValue = '';
     this.pinError = '';
     this.pinSubmitting = false;
   }
 
-  /** `POST users/profiles/{id}/verify-pin` via `data/ProfileRepository.ets#
-   * verifyPin(...)`. A wrong PIN, a disabled/missing target profile, and
-   * (under `AuthMode::FullAccount`) a cross-account probe all come back as
-   * the same 401 (brief 4.7) -- shown with the same message as a
-   * `verified: false` response, by design; this prompt never tries to
-   * distinguish them. */
+  /** Submits either an idle session PIN unlock (`POST /api/v1/auth/unlock`)
+   * or a profile PIN check (`POST /api/v1/users/profiles/{id}/verify-pin`). */
   private async submitPin(): Promise<void> {
-    const target = this.pinTargetProfile;
-    if (target === null) {
+    if (this.pinValue.length !== PIN_LENGTH || this.pinSubmitting) {
       return;
     }
-    if (this.pinValue.length !== PIN_LENGTH || this.pinSubmitting) {
+    if (this.sessionPinUnlock) {
+      this.pinSubmitting = true;
+      this.pinError = '';
+      const outcome = await getSessionManager().unlockWithPin(this.pinValue);
+      this.pinSubmitting = false;
+      if (outcome === 'ok') {
+        this.closePinPrompt();
+        await this.loadProfiles();
+        return;
+      }
+      if (outcome === 'pin_locked') {
+        this.pinError = 'Too many incorrect PIN attempts. Wait a moment and try again.';
+        return;
+      }
+      if (outcome === 'unauthorized') {
+        this.closePinPrompt();
+        replaceRoute(getNavStack(), ROUTES.Pairing);
+        return;
+      }
+      if (outcome === 'network_failure') {
+        this.pinError = 'Could not reach the server. Check your connection and try again.';
+        return;
+      }
+      this.pinError = 'Incorrect PIN. Try again.';
+      return;
+    }
+    const target = this.pinTargetProfile;
+    if (target === null) {
       return;
     }
     this.pinSubmitting = true;
@@ -342,7 +377,7 @@ struct Profiles {
     if (profile.is_current) {
       return t('pages.profiles.statusCurrent', 'Watching now');
     }
-    return profile.pin_locked ? t('pages.profiles.statusPinRequired', 'PIN required') : t('pages.profiles.statusReady', 'Ready');
+    return t('pages.profiles.statusSignInToSwitch', 'Sign in to switch');
   }
 
   /** Web's foot-of-page pills (Check for updates, Clients): a 44 px pill on surface-strong at 0.64, text only. */
@@ -514,6 +549,8 @@ struct Profiles {
             }
           }
           .width(this.pick(TV_CHOICE_WIDTH, PHONE_CHOICE_WIDTH))
+          .opacity(profile.is_current ? 1 : 0.55)
+          .enabled(profile.is_current)
           .clip(false)
         }, (profile: AvailableProfileResponse): string => profile.id)
         // Web on TV: the tile opens the QR sign-in (/login/qr); a successful link returns to the picker.
@@ -675,6 +712,8 @@ struct Profiles {
                       }
                     }
                     .margin(TILE_MARGIN)
+                    .opacity(profile.is_current ? 1 : 0.55)
+                    .enabled(profile.is_current)
                   },
                   (profile: AvailableProfileResponse): string => profile.id
                 )
@@ -758,7 +797,7 @@ struct Profiles {
         .height('100%')
         }
 
-        if (this.pinTargetProfile !== null) {
+        if (this.pinTargetProfile !== null || this.sessionPinUnlock) {
           Stack({ alignContent: Alignment.Center }) {
             Column()
               .width('100%')
@@ -766,18 +805,20 @@ struct Profiles {
               .backgroundColor(toResourceColorWithAlpha({ r: 0, g: 0, b: 0, a: 1 }, MODAL_SCRIM_ALPHA))
 
             Column({ space: Spacing.md }) {
-              ProfileAvatar({
-                presetId: resolveAvatarPreset(this.pinTargetProfile.id),
-                diameter: PIN_DIALOG_AVATAR_DIAMETER,
-                onSelect: () => {},
-              })
+              if (this.pinTargetProfile !== null) {
+                ProfileAvatar({
+                  presetId: resolveAvatarPreset(this.pinTargetProfile.id),
+                  diameter: PIN_DIALOG_AVATAR_DIAMETER,
+                  onSelect: () => {},
+                })
+              }
 
               Text($r('app.string.profiles_pin_title')).fontFamily(nunito(700))
                 .fontSize(PIN_TITLE_FONT_SIZE)
                 .fontWeight(FontWeight.Bold)
                 .fontColor(toResourceColor(activeColors().ink))
 
-              Text(this.pinTargetProfile.display_name).fontFamily(nunito(400))
+              Text(this.pinTargetProfile !== null ? this.pinTargetProfile.display_name : 'Enter your profile PIN to unlock this session.').fontFamily(nunito(400))
                 .fontSize(SUBHEADING_FONT_SIZE)
                 .fontColor(toResourceColor(activeColors().inkSoft))
 

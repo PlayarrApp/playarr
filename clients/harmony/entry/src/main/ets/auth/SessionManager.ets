@@ -47,13 +47,13 @@
 import { AccessTokenProvider } from '../net/PlayarrClient';
 import { sendHttpRequest, HttpRequestOptions } from '../net/HttpTransport';
 
-import { refreshUrl } from '../core/Endpoints.ts';
+import { refreshUrl, unlockUrl } from '../core/Endpoints.ts';
 import { buildJsonBodyHeaders } from '../core/Headers.ts';
 import { clientVersion } from '../core/AppConfig.ts';
 import { absoluteUrl } from '../core/Url.ts';
 import { shouldProactivelyRefresh } from '../core/RefreshPolicy.ts';
 import { decodePeerAddressBundle } from '../core/ServerBundle.ts';
-import { RefreshRequest, RefreshResponse } from '../core/Types/Auth.ts';
+import { RefreshRequest, RefreshResponse, UnlockRequest } from '../core/Types/Auth.ts';
 
 import { ServerDirectory } from './ServerDirectory';
 import {
@@ -87,11 +87,26 @@ interface RefreshAttemptUnauthorized {
   kind: 'unauthorized';
 }
 
+interface RefreshAttemptPinRequired {
+  kind: 'pin_required';
+}
+
 interface RefreshAttemptNetworkFailure {
   kind: 'network_failure';
 }
 
-type RefreshAttemptResult = RefreshAttemptOk | RefreshAttemptUnauthorized | RefreshAttemptNetworkFailure;
+type RefreshAttemptResult =
+  | RefreshAttemptOk
+  | RefreshAttemptUnauthorized
+  | RefreshAttemptPinRequired
+  | RefreshAttemptNetworkFailure;
+
+export type UnlockSessionResult =
+  | 'ok'
+  | 'invalid_pin'
+  | 'pin_locked'
+  | 'unauthorized'
+  | 'network_failure';
 
 export class SessionManager implements AccessTokenProvider {
   private readonly serverDirectory: ServerDirectory;
@@ -102,6 +117,7 @@ export class SessionManager implements AccessTokenProvider {
   private expiresInSeconds: number = 0;
   private refreshInFlight: Promise<boolean> | null = null;
   private needsRePairingFlag: boolean = false;
+  private pinRequiredFlag: boolean = false;
   private proactiveRefreshTimerHandle: number | null = null;
 
   constructor(serverDirectory: ServerDirectory, clientPlatform: string) {
@@ -157,6 +173,77 @@ export class SessionManager implements AccessTokenProvider {
   }
 
   /**
+   * `true` when refresh returned HTTP 403 `pin_required` after idle lock.
+   * Tokens stay stored so `unlockWithPin` can restore the session via
+   * `POST /api/v1/auth/unlock` without re-pairing.
+   */
+  public needsPinUnlock(): boolean {
+    return this.pinRequiredFlag;
+  }
+
+  public async unlockWithPin(pin: string): Promise<UnlockSessionResult> {
+    try {
+      const refreshTokenValue = await loadStoredRefreshToken();
+      const deviceId = await getDeviceId();
+      const baseUrl = this.serverDirectory.getActiveBaseUrl();
+      if (refreshTokenValue === null || deviceId === null || baseUrl === null) {
+        return 'unauthorized';
+      }
+
+      const requestBody: UnlockRequest = {
+        device_id: deviceId,
+        refresh_token: refreshTokenValue,
+        pin: pin,
+      };
+      const headers = buildJsonBodyHeaders(this.clientPlatform, clientVersion, null);
+      const url = absoluteUrl(baseUrl, unlockUrl());
+      const requestOptions: HttpRequestOptions = {
+        method: 'POST',
+        headers: headers,
+        body: JSON.stringify(requestBody),
+        dataType: REFRESH_DATA_TYPE,
+      };
+
+      const response = await sendHttpRequest(url, requestOptions);
+      if (response.status === 0) {
+        return 'network_failure';
+      }
+      if (response.status >= 200 && response.status < 300) {
+        const parsed = JSON.parse(response.bodyText ?? '') as RefreshResponse;
+        if (
+          typeof parsed.access_token !== 'string' ||
+          typeof parsed.refresh_token !== 'string' ||
+          typeof parsed.expires_in !== 'number'
+        ) {
+          return 'network_failure';
+        }
+        await this.applyRefreshSuccess(parsed);
+        return 'ok';
+      }
+      if (response.status === 429) {
+        return 'pin_locked';
+      }
+      if (response.status === 401) {
+        try {
+          const errBody = JSON.parse(response.bodyText ?? '') as { error?: string };
+          if (errBody.error === 'invalid_pin') {
+            return 'invalid_pin';
+          }
+        } catch (_parseErr) {
+          // Treat unparseable 401 as session rejection below.
+        }
+        await this.applyRefreshFailure();
+        return 'unauthorized';
+      }
+      return 'network_failure';
+    } catch (err) {
+      const asError = err as Error;
+      logError(LOG_TAG, 'unexpected error while unlocking session: ' + asError.message);
+      return 'network_failure';
+    }
+  }
+
+  /**
    * Persists a freshly-issued token pair as the live session and starts
    * tracking its age for proactive refresh. The one caller today is
    * `auth/DeviceAuthService.ets` on a successful device-flow poll; a future
@@ -173,6 +260,7 @@ export class SessionManager implements AccessTokenProvider {
     this.accessTokenIssuedAtMs = Date.now();
     this.expiresInSeconds = expiresInSeconds;
     this.needsRePairingFlag = false;
+    this.pinRequiredFlag = false;
   }
 
   /**
@@ -189,6 +277,7 @@ export class SessionManager implements AccessTokenProvider {
     this.accessTokenValue = null;
     this.accessTokenIssuedAtMs = null;
     this.expiresInSeconds = 0;
+    this.pinRequiredFlag = false;
   }
 
   /**
@@ -272,6 +361,10 @@ export class SessionManager implements AccessTokenProvider {
           await this.applyRefreshFailure();
           return false;
         }
+        if (attempt.kind === 'pin_required') {
+          this.pinRequiredFlag = true;
+          return false;
+        }
         // 'network_failure' -- fall through and try the next candidate
         // address, if any remain.
       }
@@ -317,6 +410,17 @@ export class SessionManager implements AccessTokenProvider {
       const unauthorized: RefreshAttemptResult = { kind: 'unauthorized' };
       return unauthorized;
     }
+    if (response.status === 403) {
+      try {
+        const errBody = JSON.parse(response.bodyText ?? '') as { error?: string };
+        if (errBody.error === 'pin_required') {
+          const pinRequired: RefreshAttemptResult = { kind: 'pin_required' };
+          return pinRequired;
+        }
+      } catch (_parseErr) {
+        // Fall through to transient handling.
+      }
+    }
     if (response.status >= 200 && response.status < 300) {
       const bodyText = response.bodyText ?? '';
       try {
@@ -351,6 +455,7 @@ export class SessionManager implements AccessTokenProvider {
     this.accessTokenIssuedAtMs = Date.now();
     this.expiresInSeconds = response.expires_in;
     this.needsRePairingFlag = false;
+    this.pinRequiredFlag = false;
 
     if (response.peer_addresses !== null) {
       const decoded = decodePeerAddressBundle(response.peer_addresses);
@@ -364,5 +469,6 @@ export class SessionManager implements AccessTokenProvider {
     this.accessTokenIssuedAtMs = null;
     this.expiresInSeconds = 0;
     this.needsRePairingFlag = true;
+    this.pinRequiredFlag = false;
   }
 }
