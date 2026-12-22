@@ -1,0 +1,1 @@
+- Fixed `CalendarScreen.test.tsx` in Fire TV to derive the expected month label from the current date instead of hardcoding `Oct 2026`, and set `DOTNET_SKIP_FIRST_TIME_EXPERIENCE`, `DOTNET_NOLOGO`, and `DOTNET_CLI_TELEMETRY_OPTOUT` on the Tizen native CI job to avoid the .NET first-time migration mutex failure (`mo-yiwca0`, `22.10913`).
