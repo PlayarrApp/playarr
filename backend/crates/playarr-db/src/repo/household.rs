@@ -278,18 +278,55 @@ impl PinAttemptRepo for SqlxHouseholdRepo {
         now: DateTime<Utc>,
         locked_until: &(dyn Fn(u32) -> Option<DateTime<Utc>> + Sync),
     ) -> Result<PinAttemptState, DbError> {
-        // Increment atomically first, then derive the lock from the count
-        // this call produced.
-        let bump =
-            "INSERT INTO pin_attempts (caller_user_id, target_user_id, failures, updated_at) \
-             VALUES (?, ?, 1, ?) ON CONFLICT (caller_user_id, target_user_id) DO UPDATE SET \
-             failures = pin_attempts.failures + 1, updated_at = excluded.updated_at";
-        sqlx::query(bump)
+        /// Stale failure counters decay after one hour of quiet (once any
+        /// active lockout has expired) so isolated typos never accumulate
+        /// indefinitely across weeks or months.
+        const FAILURE_DECAY_SECONDS: i64 = 3600;
+
+        let existing_sql = "SELECT failures, locked_until, updated_at FROM pin_attempts \
+                            WHERE caller_user_id = ? AND target_user_id = ?";
+        let existing = sqlx::query(existing_sql)
             .bind(caller.to_string())
             .bind(target.to_string())
-            .bind(format_datetime(now))
-            .execute(&self.pool)
+            .fetch_optional(&self.pool)
             .await?;
+
+        let should_decay = if let Some(row) = existing {
+            let locked: Option<String> = row.try_get("locked_until")?;
+            let updated: String = row.try_get("updated_at")?;
+            let locked_until_dt = locked.as_deref().map(parse_datetime).transpose()?;
+            let updated_at_dt = parse_datetime(&updated)?;
+            let not_locked = locked_until_dt.is_none_or(|until| until <= now);
+            not_locked && (now - updated_at_dt).num_seconds() >= FAILURE_DECAY_SECONDS
+        } else {
+            false
+        };
+
+        if should_decay {
+            let reset_bump =
+                "UPDATE pin_attempts SET failures = 1, locked_until = NULL, updated_at = ? \
+                 WHERE caller_user_id = ? AND target_user_id = ?";
+            sqlx::query(reset_bump)
+                .bind(format_datetime(now))
+                .bind(caller.to_string())
+                .bind(target.to_string())
+                .execute(&self.pool)
+                .await?;
+        } else {
+            // Increment atomically first, then derive the lock from the count
+            // this call produced.
+            let bump =
+                "INSERT INTO pin_attempts (caller_user_id, target_user_id, failures, updated_at) \
+                 VALUES (?, ?, 1, ?) ON CONFLICT (caller_user_id, target_user_id) DO UPDATE SET \
+                 failures = pin_attempts.failures + 1, updated_at = excluded.updated_at";
+            sqlx::query(bump)
+                .bind(caller.to_string())
+                .bind(target.to_string())
+                .bind(format_datetime(now))
+                .execute(&self.pool)
+                .await?;
+        }
+
         let state = PinAttemptRepo::find(self, caller, target)
             .await?
             .unwrap_or(PinAttemptState {
