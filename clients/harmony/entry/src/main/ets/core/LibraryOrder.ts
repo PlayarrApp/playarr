@@ -14,7 +14,7 @@ function chunks(text: string): string[] {
   return fold(text).match(/[0-9]+|[^0-9]+/g) ?? [];
 }
 
-/** Natural, case- and accent-insensitive order: "2 Fast" < "9 Bullets" < "10 Cloverfield" < "12 Strong". */
+/** Natural, case- and accent-insensitive order: "2 Cold" < "9 Arrows" < "10 Meadow" < "12 Bridges". */
 export function compareTitles(a: string, b: string): number {
   const left = chunks(a);
   const right = chunks(b);

@@ -136,7 +136,7 @@ export async function createDriver({ out }) {
           st.view = view;
         }
       } else if (pathname.startsWith("/movies/") || pathname.startsWith("/series/") || pathname.startsWith("/player/") || pathname === "/movies") {
-        // The pinned detail titles (2 Fast 2 Furious, 2 Broke Girls) are the first A-Z item of their library; the player plays the second.
+        // The pinned detail titles (the static film and series) are the first A-Z item of their library; the player plays the second.
         const series = pathname.startsWith("/series/");
         await library(series ? 7 : 6, series ? "series" : "movie");
         if (pathname.startsWith("/player/")) await press("Right", 0.8);
