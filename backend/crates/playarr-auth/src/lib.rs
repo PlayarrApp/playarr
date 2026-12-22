@@ -31,6 +31,7 @@ pub use device_flow::{
     DeviceAuthorizationStore, DeviceCodeResponse, DeviceFlowConfig, DeviceFlowError,
     DeviceFlowHandler, InMemoryDeviceAuthorizationStore, TokenError, TokenResponse,
 };
+pub use ipnet::IpNet;
 pub use jwt::{AccessTokenClaims, JwtError, JwtIssuer};
 pub use login::{
     evaluate_login, Argon2PasswordVerifier, AuthMode, Credentials, InMemoryUserDirectory,
