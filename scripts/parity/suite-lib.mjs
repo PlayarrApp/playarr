@@ -1,22 +1,54 @@
 // Shared helpers for the parity suite (suite.json): validation, key expansion, route matching.
 import { createHash } from "node:crypto";
+import { loadAllowedDeviceTestUsernames } from "./device-test-guard.mjs";
 
 const KEY = /^(up|down|left|right|select|back)(:long)?(\*[1-9]\d*)?$/;
 
-async function loginForProgressReset(server, env) {
+function allowedResetUsernames(env) {
+  const names = new Set();
+  const add = (value) => {
+    if (typeof value === "string" && value.trim()) names.add(value.trim().toLocaleLowerCase());
+  };
+  add(env.DEVICE_TEST_USERNAME);
+  add(env.PLAYARR_DEVICE_TEST_USERNAME);
+  add(env.PLAYARR_DEVICE_TEST_DPAD_USERNAME);
+  if (env.PARITY_CLIENT) {
+    const key = `PLAYARR_PARITY_${String(env.PARITY_CLIENT).replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()}_USERNAME`;
+    add(env[key]);
+  }
+  // For real process runs (not isolated unit-test env objects), also include allowlisted usernames from device-test-guard.
+  if (env === process.env) {
+    try {
+      for (const name of loadAllowedDeviceTestUsernames({ env, client: env.PARITY_CLIENT })) add(name);
+    } catch {
+      // Fall back to explicit env allowlist when local secrets are absent or rejected.
+    }
+  }
+  return names;
+}
+
+async function loginForProgressReset(server, env, { requireIdentity = false } = {}) {
+  const allowed = allowedResetUsernames(env);
+  if (requireIdentity) {
+    if (allowed.size === 0) {
+      throw new Error("reset-progress refused: no allowed Device Test username is configured");
+    }
+    if (!allowed.has(String(env.PLAYARR_USERNAME ?? "").trim().toLocaleLowerCase())) {
+      throw new Error("reset-progress refused: PLAYARR_USERNAME is not in the allowed Device Test profile list");
+    }
+  }
   const lr = await fetch(`${server}/api/v1/auth/login`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ client_platform: "web", client_version: "parity", device_id: crypto.randomUUID(), device_name: "parity-reset", username: env.PLAYARR_USERNAME, password: env.PLAYARR_PASSWORD }) });
   if (!lr.ok) throw new Error(`reset-progress login ${lr.status}`);
   const session = await lr.json();
   if (!session.access_token) throw new Error("reset-progress login returned no access token");
-  const expectedUsername = env.DEVICE_TEST_USERNAME;
-  if (expectedUsername) {
+  if (requireIdentity || allowed.size > 0) {
     const response = await fetch(`${server}/api/v1/users/profiles`, { headers: { authorization: `Bearer ${session.access_token}` } });
     if (!response.ok) throw new Error(`reset-progress profile verification ${response.status}`);
     const profiles = await response.json();
     const current = Array.isArray(profiles) ? profiles.filter((profile) => profile?.is_current === true) : [];
     if (current.length !== 1 || !session.user_id || String(current[0]?.id).toLowerCase() !== String(session.user_id).toLowerCase()
-      || String(current[0]?.username ?? "").toLocaleLowerCase() !== expectedUsername.toLocaleLowerCase()) {
+      || !allowed.has(String(current[0]?.username ?? "").trim().toLocaleLowerCase())) {
       throw new Error("reset-progress refused: authenticated profile is not the expected current Device Test profile");
     }
   }
@@ -102,11 +134,16 @@ export function validateSuite(s, legendScreens) {
 export async function resetProgress(files, env = process.env) {
   const srv = env.PLAYARR_SERVER_URL?.replace(/\/$/, "");
   if (!srv || !env.PLAYARR_USERNAME) throw new Error("--reset-progress needs PLAYARR_SERVER_URL, PLAYARR_USERNAME and PLAYARR_PASSWORD");
-  const token = await loginForProgressReset(srv, env);
+  const token = await loginForProgressReset(srv, env, { requireIdentity: true });
   const h = { "content-type": "application/json", authorization: `Bearer ${token}` };
   for (const f of new Set(files)) {
-    const meta = await (await fetch(`${srv}/api/v1/media/${f}/metadata`, { headers: h })).json().catch(() => ({}));
-    const r = await fetch(`${srv}/api/v1/playback/${f}/progress`, { method: "PUT", headers: h, body: JSON.stringify({ position_ms: 0, duration_ms: meta.duration_ms ?? 0, completed: false }) });
+    const metaRes = await fetch(`${srv}/api/v1/media/${f}/metadata`, { headers: h });
+    if (!metaRes.ok) throw new Error(`reset-progress metadata ${f}: ${metaRes.status}`);
+    const meta = await metaRes.json();
+    if (typeof meta?.duration_ms !== "number" || !Number.isFinite(meta.duration_ms) || meta.duration_ms < 0) {
+      throw new Error(`reset-progress metadata ${f}: missing valid duration_ms`);
+    }
+    const r = await fetch(`${srv}/api/v1/playback/${f}/progress`, { method: "PUT", headers: h, body: JSON.stringify({ position_ms: 0, duration_ms: meta.duration_ms, completed: false }) });
     if (!r.ok) throw new Error(`reset-progress ${f}: ${r.status}`);
   }
 }
@@ -120,7 +157,7 @@ export async function pinnedCatalogFiles(suite, env = process.env, { required = 
     return [];
   }
   let token;
-  try { token = await loginForProgressReset(srv, env, { requiredIdentity: required }); }
+  try { token = await loginForProgressReset(srv, env, { requireIdentity: false }); }
   catch (error) {
     if (required) throw error;
     return [];

@@ -107,7 +107,7 @@ const onSigint = () => onTermination("SIGINT");
 const onSigterm = () => onTermination("SIGTERM");
 process.once("SIGINT", onSigint);
 process.once("SIGTERM", onSigterm);
-const summary = { screens: 0, failed: [], dpadFailed: [] };
+const summary = { screens: 0, failed: [], dpadFailed: [], performanceFailed: [], downloadsFailed: [] };
 let checksFailed = false;
 let failureContext = { stage: "runtime" };
 const allowedCheckIds = new Set([...suite.screens, ...suite.crops ?? [], ...suite.dpad, ...suite.downloads, ...suite.performance].map((item) => item.id));
@@ -407,7 +407,7 @@ if (only.includes("performance")) { // the former playback cases a, b, c: a late
     if (p.nowPlaying && !driver.supports?.nowPlaying) r.nowPlaying = "not supported";
     const pass = np && r.state === p.expect.state && (r.advancedSeconds ?? 0) >= p.expect.advanceSeconds && (r.startSeconds ?? 1e9) <= p.expect.startWithinSeconds;
     if (!pass && failFast) throw new Error(`${p.id}: performance check failed`);
-    if (!pass) checksFailed = true;
+    if (!pass) { summary.performanceFailed.push(p.id); checksFailed = true; }
     if (reference) expected.performance[p.id] = { state: r.state };
     if (reset) { assertNotInterrupted(); try { await resetProgress([p.file]); } catch (e) { assertNotInterrupted(); console.log(`reset-progress: ${e.message}`); } assertNotInterrupted(); }
     results.push({ id: p.id, pass, ...r });
@@ -436,7 +436,7 @@ if (only.includes("downloads")) {
     assertNotInterrupted();
     if (reset && d.action === "offline-play") { try { await resetProgress([suite.downloadMedia[d.media].file]); } catch (e) { assertNotInterrupted(); console.log(`reset-progress: ${e.message}`); } assertNotInterrupted(); }
     results.push({ id: d.id, ...r });
-    if (r.pass === false) { checksFailed = true; if (failFast) throw new Error(`${d.id}: download check failed`); }
+    if (r.pass === false) { summary.downloadsFailed.push(d.id); checksFailed = true; if (failFast) throw new Error(`${d.id}: download check failed`); }
     console.log(`${r.pass === null ? "skip" : r.pass ? "pass" : "FAIL"} downloads ${d.id}: ${JSON.stringify(r)}`);
   }
   assertNotInterrupted();
@@ -449,7 +449,9 @@ if (only.includes("downloads")) {
 if (reference && !checksFailed) { assertNotInterrupted(); mkdirSync(out, { recursive: true }); assertNotInterrupted(); writeFileSync(join(out, "expected.json"), JSON.stringify({ suite: suite.version, ...expected }, null, 2)); }
 console.log(`captured ${summary.screens}, failed ${summary.failed.length}${summary.failed.length ? `: ${summary.failed.join(", ")}` : ""}`);
 if (summary.dpadFailed.length) console.log(`failed D-pad checks ${summary.dpadFailed.length}: ${summary.dpadFailed.join(", ")}`);
-process.exitCode = summary.failed.length || summary.dpadFailed.length ? 1 : 0;
+if (summary.performanceFailed.length) console.log(`failed performance checks ${summary.performanceFailed.length}: ${summary.performanceFailed.join(", ")}`);
+if (summary.downloadsFailed.length) console.log(`failed download checks ${summary.downloadsFailed.length}: ${summary.downloadsFailed.join(", ")}`);
+process.exitCode = checksFailed || summary.failed.length || summary.dpadFailed.length || summary.performanceFailed.length || summary.downloadsFailed.length ? 1 : 0;
 } catch (error) {
   if (!signalReceived) { if (failFast) writeFailureReport(error); throw error; }
 } finally {

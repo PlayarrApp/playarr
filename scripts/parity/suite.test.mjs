@@ -975,7 +975,8 @@ const countFile = process.env.PARITY_TEST_PUT_COUNT;
 let catalogCount = 0;
 globalThis.fetch = async (url, options = {}) => {
   const path = new URL(url).pathname;
-  if (path.endsWith("/auth/login")) return new Response(JSON.stringify({ access_token: "fixture-token" }));
+  if (path.endsWith("/auth/login")) return new Response(JSON.stringify({ access_token: "fixture-token", user_id: "fixture-profile" }));
+  if (path.endsWith("/users/profiles")) return new Response(JSON.stringify([{ id: "fixture-profile", username: "fixture-user", is_current: true }]));
   if (path.startsWith("/api/v1/catalog/")) { catalogCount++; return catalogCount === 1 ? new Response(JSON.stringify({ media_file_id: "11111111-1111-4111-8111-111111111111" })) : new Response(JSON.stringify({ children: { Series: [{ episodes: [{ media_file_id: "22222222-2222-4222-8222-222222222222" }] }] } })); }
   if (path.includes("/media/") && path.endsWith("/metadata")) return new Response(JSON.stringify({ duration_ms: 1000 }));
   if (path.endsWith("/progress") && options.method === "PUT") { const n = Number(readFileSync(countFile, "utf8")) + 1; writeFileSync(countFile, String(n)); return new Response("{}"); }
@@ -986,7 +987,7 @@ globalThis.fetch = async (url, options = {}) => {
   writeFileSync(putCount, "0");
   writeFileSync(join(out, "downloads.json"), "preserve-download-results");
   const runner = new URL("./suite-run.mjs", import.meta.url).pathname;
-  const env = { ...process.env, PLAYARR_SERVER_URL: "http://localhost", PLAYARR_USERNAME: "fixture-user", PLAYARR_PASSWORD: "fixture-pass", PARITY_TEST_PUT_COUNT: putCount };
+  const env = { ...process.env, PLAYARR_SERVER_URL: "http://localhost", PLAYARR_USERNAME: "fixture-user", PLAYARR_PASSWORD: "fixture-pass", PLAYARR_DEVICE_TEST_USERNAME: "fixture-user", PARITY_TEST_PUT_COUNT: putCount };
   for (const name of ["PARITY_CLIENT", "PARITY_ACCOUNT", "PLAYARR_PLAYBACK_PHASE_FILE"]) delete env[name];
   const child = spawn(process.execPath, ["--import", preload, runner, "--driver", driver, "--out", out, "--only", "downloads", "--cases", "offline-play", "--reset-progress"], {
     env,
@@ -1122,4 +1123,76 @@ test("the runner starts the driver before it reads the build identity (the web d
   const identity = source.indexOf("await driver.captureBuildIdentity()");
   assert.ok(start > 0 && identity > 0);
   assert.ok(start < identity, "driver.start must run before captureBuildIdentity");
+});
+
+test("suite-run exits 1 and prints summary when download or performance checks fail", () => {
+  const baseDir = process.env.PLAYARR_PARITY_TEST_OUT || tmpdir();
+  const work = mkdtempSync(join(baseDir, "playarr-exit-checks-"));
+  const driverPath = join(work, "failing-driver.mjs");
+  const expectedPath = join(work, "expected.json");
+  writeFileSync(driverPath, `export async function createDriver() {
+    return {
+      supports: { downloads: true, "grouped-downloads": true },
+      async setTheme() {},
+      async home() {},
+      async location() { return "/"; },
+      async play() { return { state: "stalled", startSeconds: 99, advancedSeconds: 0 }; },
+      async download() { return { state: "failed", detail: "simulated download failure" }; },
+      async stop() {},
+    };
+  }\n`);
+  writeFileSync(expectedPath, JSON.stringify({
+    suite: suite.version,
+    dpad: {},
+    performance: { a: { state: "playing" }, b: { state: "playing" }, c: { state: "playing" } },
+  }));
+  const runner = new URL("./suite-run.mjs", import.meta.url).pathname;
+  try {
+    const dlRun = spawnSync(process.execPath, [
+      runner, "--driver", driverPath, "--out", join(work, "out-dl"), "--only", "downloads",
+    ], { encoding: "utf8", env: { ...process.env, PARITY_STABLE: "0", PARITY_CLIENT: "" } });
+    assert.equal(dlRun.status, 1, `downloads failure must exit 1; stdout=${dlRun.stdout}`);
+    assert.match(dlRun.stdout, /failed download checks \d+:/);
+
+    const perfRun = spawnSync(process.execPath, [
+      runner, "--driver", driverPath, "--out", join(work, "out-perf"), "--only", "performance", "--expected", expectedPath,
+    ], { encoding: "utf8", env: { ...process.env, PARITY_STABLE: "0", PARITY_CLIENT: "" } });
+    assert.equal(perfRun.status, 1, `performance failure must exit 1; stdout=${perfRun.stdout}`);
+    assert.match(perfRun.stdout, /failed performance checks 3: a, b, c/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("progress reset refuses without an allowlisted Device Test username and aborts on missing metadata", async () => {
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  let mutations = 0;
+  globalThis.fetch = async (url) => {
+    calls += 1;
+    if (String(url).endsWith("/api/v1/auth/login")) return { ok: true, json: async () => ({ access_token: "test-token", user_id: "profile-a" }) };
+    if (String(url).endsWith("/api/v1/users/profiles")) return { ok: true, json: async () => [{ id: "profile-a", username: "device-test", is_current: true }] };
+    if (String(url).includes("/metadata")) return { ok: false, status: 500, json: async () => ({}) };
+    if (String(url).includes("/progress")) mutations += 1;
+    return { ok: true, json: async () => ({}) };
+  };
+  try {
+    await assert.rejects(resetProgress(["fixture-file"], {
+      PLAYARR_SERVER_URL: "https://example.com",
+      PLAYARR_USERNAME: "real-owner",
+      PLAYARR_PASSWORD: "secret",
+    }), /no allowed Device Test username is configured/);
+    assert.equal(calls, 0);
+    assert.equal(mutations, 0);
+
+    await assert.rejects(resetProgress(["fixture-file"], {
+      PLAYARR_SERVER_URL: "https://example.com",
+      PLAYARR_USERNAME: "device-test",
+      PLAYARR_PASSWORD: "secret",
+      PLAYARR_DEVICE_TEST_USERNAME: "device-test",
+    }), /reset-progress metadata fixture-file: 500/);
+    assert.equal(mutations, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
