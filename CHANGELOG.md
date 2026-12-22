@@ -13,6 +13,15 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fix parity pixel diff scoring (`scripts/parity/diff.mjs`) to divide mismatch by compared pixels only, enforce per-region mismatch limits and connected mismatch cluster caps, and report compared coverage and fallback status (`mo-k8kk68`).
+- Fix `scripts/parity/suite-run.mjs` to exit non-zero and print failure summaries when download or performance checks fail (`mo-u4reyk`).
+- Tighten D-pad scoring in `scripts/parity/suite-run.mjs` and `scripts/parity/suite-lib.mjs` (exact state/panel matching, no substring label matching, fail on missing start position) and align committed references (`expected.web.json`, `expected.static.json`, `suite.json`) with placeholder catalogue titles and player check expectations (`mo-76l8z0`, `mo-gb6vnz`).
+- Replace real media titles in parity harness scripts, references, and client tests with neutral placeholder titles and add an automated guard (`mo-6vw1s1`).
+- Fix Xbox and Harmony parity workflows to pass `--only performance` instead of a removed section and propagate suite failures instead of masking them with `|| true` (`mo-kvjjjw`).
+- Support relative calendar dates for unpinned static server runs (`PARITY_UNPINNED_CLOCK=1`) and mark unpinned calendar captures as `unpinned-invalid` and unscored in `diff.mjs` (`mo-fh3d9u`).
+- Retire unverified capture scripts (`scripts/appletv-parity-ae0.sh`, `scripts/parity/android-tv/capture.sh`, `scripts/parity/fire-tv/capture.sh`), update documentation to the verified `suite-run.mjs` drivers, and align the `--min-gutter` comment with code in `scripts/parity/check-edge-fade.mjs` (`mo-ly9llf`, `mo-ukq6ih`).
+- Guard `resetProgress` in `scripts/parity/suite-lib.mjs` so it requires an allowlisted Device Test identity and aborts on missing duration metadata (`mo-5u3xv1`).
+- Fix `scripts/apple-wall/test-suite-args.py` to read `.github/workflows/parity-apple.yml` and wire all 25 previously unwired Node, Python, and shell harness tests into `.github/workflows/ci.yml` (`mo-g3nenw`).
 - Point the Cloudflare Worker public release downloads at `PlayarrApp/playarr` (configurable via `RELEASES_REPO`), return `502` with error logging on upstream GitHub failures, and verify public download manifests after deploy (`mo-38i6uh`).
 - Add security response headers (`Content-Security-Policy` frame protection, report-only CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, and `Strict-Transport-Security` on `playarr.app`) across Worker responses and static assets (`mo-9cqnjg`).
 - Bind stored auth sessions to their issuing server origin and stop `/signup` from persisting unverified `server=`/`servers=` links before account creation succeeds (`mo-jwhqyu`).
