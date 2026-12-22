@@ -30,7 +30,7 @@ function environment() {
   };
 }
 
-const RELEASES = "https://github.com/ThomasMcFarlane/playarr/releases";
+const RELEASES = "https://github.com/PlayarrApp/playarr/releases";
 
 function releaseEnv(releases) {
   const list = releases ?? [
@@ -253,13 +253,57 @@ describe("client package downloads", () => {
       expect(response.status).toBe(404);
     });
 
-    it("returns 404 when GitHub cannot be reached", async () => {
-      vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
-      const response = await worker.fetch(
-        new Request("https://playarr.app/downloads/android/playarr-android.apk"),
-        environment()
+    it("returns 502 and logs when GitHub cannot be reached", async () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("offline"); }));
+        const response = await worker.fetch(
+          new Request("https://playarr.app/downloads/android/playarr-android.apk"),
+          environment()
+        );
+        expect(response.status).toBe(502);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        expect(errorSpy).toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("returns 502 and logs when the GitHub releases API returns an error status", async () => {
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn(async () => new Response("Not Found", { status: 404 }))
+        );
+        const response = await worker.fetch(
+          new Request("https://playarr.app/downloads/server/latest.json"),
+          environment()
+        );
+        expect(response.status).toBe(502);
+        expect(errorSpy).toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+      }
+    });
+
+    it("uses env.RELEASES_REPO when provided at deploy time", async () => {
+      const fetchMock = vi.fn(async (url) =>
+        String(url).startsWith("https://api.github.com/repos/CustomOrg/playarr/releases")
+          ? new Response(JSON.stringify([{ tag_name: "v1.0.0", prerelease: false, assets: [{ name: "latest.json" }] }]), { status: 200 })
+          : new Response('{"version":"1.0.0"}', { status: 200 })
       );
-      expect(response.status).toBe(404);
+      vi.stubGlobal("fetch", fetchMock);
+      const env = { ...environment(), RELEASES_REPO: "CustomOrg/playarr" };
+      const response = await worker.fetch(
+        new Request("https://playarr.app/downloads/server/latest.json"),
+        env
+      );
+      expect(response.status).toBe(200);
+      expect(fetchMock).toHaveBeenLastCalledWith(
+        "https://github.com/CustomOrg/playarr/releases/download/v1.0.0/latest.json",
+        expect.anything()
+      );
     });
   });
 
@@ -782,5 +826,58 @@ describe("public Storybook", () => {
     env.ASSETS.fetch.mockImplementation(async () => html());
     const response = await worker.fetch(new Request("https://playarr.app/storybook/assets/missing.js"), env);
     expect(response.status).toBe(404);
+  });
+});
+
+describe("security headers", () => {
+  it("adds frame protection, report-only CSP, HSTS, nosniff, and referrer policy to HTML on playarr.app", async () => {
+    const env = environment();
+    env.ASSETS.fetch.mockResolvedValueOnce(
+      new Response("<!doctype html><html><body>app</body></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      })
+    );
+
+    const response = await worker.fetch(new Request("https://playarr.app/"), env);
+
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(response.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'none'");
+    expect(response.headers.get("Content-Security-Policy-Report-Only")).toContain("script-src 'self'");
+    expect(response.headers.get("Content-Security-Policy-Report-Only")).toContain("https://www.gstatic.com");
+    expect(response.headers.get("Strict-Transport-Security")).toBe("max-age=31536000; includeSubDomains");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+  });
+
+  it("omits Strict-Transport-Security on non-playarr.app hosts", async () => {
+    const env = environment();
+    env.ASSETS.fetch.mockResolvedValueOnce(
+      new Response("<!doctype html><html><body>app</body></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      })
+    );
+
+    const response = await worker.fetch(new Request("https://preview.example.com/"), env);
+
+    expect(response.headers.has("Strict-Transport-Security")).toBe(false);
+    expect(response.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(response.headers.get("Referrer-Policy")).toBe("no-referrer");
+  });
+
+  it("allows same-origin framing for Storybook HTML", async () => {
+    const env = environment();
+    env.ASSETS.fetch.mockResolvedValueOnce(
+      new Response("<html>storybook</html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      })
+    );
+
+    const response = await worker.fetch(new Request("https://playarr.app/storybook/"), env);
+
+    expect(response.headers.get("X-Frame-Options")).toBe("SAMEORIGIN");
+    expect(response.headers.get("Content-Security-Policy")).toBe("frame-ancestors 'self'");
   });
 });

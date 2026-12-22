@@ -9,9 +9,81 @@ import { handleRelayRequest, runCleanup } from "./relay.js";
 // the asset and redirect to it (small JSON manifests are proxied); versioned
 // paths redirect to the vX.Y.Z release when it has the asset and to the
 // per-platform tag otherwise. A path with no published asset is a 404.
-const RELEASES_REPO = "ThomasMcFarlane/playarr";
-const RELEASES_URL = `https://github.com/${RELEASES_REPO}/releases`;
-const RELEASES_API = `https://api.github.com/repos/${RELEASES_REPO}/releases?per_page=50`;
+const DEFAULT_RELEASES_REPO = "PlayarrApp/playarr";
+
+function releasesRepo(env) {
+  return typeof env?.RELEASES_REPO === "string" && env.RELEASES_REPO.trim()
+    ? env.RELEASES_REPO.trim()
+    : DEFAULT_RELEASES_REPO;
+}
+
+function releasesBaseUrl(repo) {
+  return `https://github.com/${repo}/releases`;
+}
+
+function releasesApiUrl(repo) {
+  return `https://api.github.com/repos/${repo}/releases?per_page=50`;
+}
+
+const CSP_REPORT_ONLY = [
+  "default-src 'self'",
+  "script-src 'self' https://www.gstatic.com https://apis.google.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: http: https:",
+  "media-src 'self' blob: http: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' http: https: ws: wss:",
+  "worker-src 'self' blob:",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "object-src 'none'",
+].join("; ");
+
+function withSecurityHeaders(response, requestUrl) {
+  const headers = new Headers(response.headers);
+  if (!headers.has("X-Content-Type-Options")) {
+    headers.set("X-Content-Type-Options", "nosniff");
+  }
+  if (!headers.has("Referrer-Policy")) {
+    headers.set("Referrer-Policy", "no-referrer");
+  }
+  if (
+    requestUrl.protocol === "https:" &&
+    requestUrl.hostname === "playarr.app" &&
+    !headers.has("Strict-Transport-Security")
+  ) {
+    headers.set("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  const contentType = (headers.get("Content-Type") ?? "").toLowerCase();
+  if (contentType.startsWith("text/html")) {
+    const isStorybook =
+      requestUrl.pathname === "/storybook" || requestUrl.pathname.startsWith("/storybook/");
+    if (!headers.has("X-Frame-Options")) {
+      headers.set("X-Frame-Options", isStorybook ? "SAMEORIGIN" : "DENY");
+    }
+    if (!headers.has("Content-Security-Policy")) {
+      headers.set(
+        "Content-Security-Policy",
+        isStorybook ? "frame-ancestors 'self'" : "frame-ancestors 'none'"
+      );
+    }
+    if (!isStorybook && !headers.has("Content-Security-Policy-Report-Only")) {
+      headers.set("Content-Security-Policy-Report-Only", CSP_REPORT_ONLY);
+    }
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+
+class UpstreamReleaseError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = "UpstreamReleaseError";
+  }
+}
 
 // Stable TV package paths and their versioned asset names in a vX.Y.Z release.
 const LATEST_TV_DOWNLOADS = new Map([
@@ -406,14 +478,22 @@ const UNIFIED_TAG = /^v(\d+\.\d+\.\d+)$/;
 // The newest stable release whose tag matches `family` and which carries the
 // asset `assetFor(version)`. Releases are listed newest first. A release
 // listed without its assets (never the case for the GitHub API) is assumed to
-// carry it, and the asset is still probed before redirecting.
-async function latestRelease(family, assetFor) {
-  const response = await fetch(RELEASES_API, {
+// carry it, and the asset is still probed before redirecting. Throws
+// `UpstreamReleaseError` when GitHub returns a non-OK status or cannot be
+// reached so callers can distinguish upstream outages (502) from missing
+// packages (404).
+async function latestRelease(repo, family, assetFor) {
+  const response = await fetch(releasesApiUrl(repo), {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "playarr-downloads" },
     cf: { cacheTtl: 300, cacheEverything: true },
   });
-  if (!response.ok) return undefined;
+  if (!response.ok) {
+    throw new UpstreamReleaseError(`GitHub releases API returned HTTP ${response.status} for ${repo}`);
+  }
   const releases = await response.json();
+  if (!Array.isArray(releases)) {
+    throw new UpstreamReleaseError(`GitHub releases API returned a non-array payload for ${repo}`);
+  }
   for (const release of releases) {
     if (release.draft || release.prerelease || typeof release.tag_name !== "string") continue;
     const match = release.tag_name.match(family);
@@ -428,11 +508,11 @@ async function latestRelease(family, assetFor) {
 // Returns a download target for a GitHub Releases download path, or undefined
 // when the path is not one: either `candidates` (versioned paths: tags tried in
 // order) or `resolve` (stable paths: the newest matching release).
-function releaseDownload(pathname) {
+function releaseDownload(pathname, repo) {
   const tvAsset = LATEST_TV_DOWNLOADS.get(pathname);
-  if (tvAsset) return { resolve: () => latestRelease(UNIFIED_TAG, tvAsset) };
+  if (tvAsset) return { resolve: () => latestRelease(repo, UNIFIED_TAG, tvAsset) };
   const androidAsset = LATEST_ANDROID_DOWNLOADS.get(pathname);
-  if (androidAsset) return { resolve: () => latestRelease(ANDROID_TAG, () => androidAsset) };
+  if (androidAsset) return { resolve: () => latestRelease(repo, ANDROID_TAG, () => androidAsset) };
   const androidVersioned = pathname.match(VERSIONED_ANDROID_DOWNLOAD);
   if (androidVersioned) {
     const [, version, asset] = androidVersioned;
@@ -454,7 +534,7 @@ function releaseDownload(pathname) {
     const name = serverLatest[1];
     return {
       resolve: () =>
-        latestRelease(SERVER_TAG, (version) =>
+        latestRelease(repo, SERVER_TAG, (version) =>
           name === "latest.json" ? name : name.replace("playarr-server-", `playarr-server-${version}-`)
         ),
     };
@@ -462,19 +542,26 @@ function releaseDownload(pathname) {
   return undefined;
 }
 
-// Resolves a GitHub Release response for the path, or undefined when no
-// matching release or asset exists (or GitHub cannot be reached).
-async function serveReleaseDownload(request, target) {
+// Resolves a GitHub Release response for the path. Returns a 302/200 Response
+// on success, a 502 Response when GitHub fails, or undefined only when GitHub
+// answered cleanly and no matching release or asset exists.
+async function serveReleaseDownload(request, target, repo) {
+  let upstreamFailure;
   try {
     const candidates = target.candidates ?? [await target.resolve()].filter(Boolean);
     const cacheControl = target.immutable ? "public, max-age=86400" : "public, max-age=300";
+    const baseUrl = releasesBaseUrl(repo);
     for (const { tag, asset } of candidates) {
-      const location = `${RELEASES_URL}/download/${tag}/${asset}`;
+      const location = `${baseUrl}/download/${tag}/${asset}`;
       // Small JSON manifests are proxied so browsers and the Android updater read
       // them same-origin; everything else is a redirect to the release asset.
       if (asset.endsWith(".json")) {
         const upstream = await fetch(location, { cf: { cacheTtl: 300, cacheEverything: true } });
-        if (!upstream.ok) continue;
+        if (upstream.status === 404) continue;
+        if (!upstream.ok) {
+          upstreamFailure = `GitHub release asset ${location} returned HTTP ${upstream.status}`;
+          continue;
+        }
         return new Response(request.method === "HEAD" ? null : upstream.body, {
           headers: {
             "Content-Type": "application/json; charset=utf-8",
@@ -489,16 +576,134 @@ async function serveReleaseDownload(request, target) {
         redirect: "manual",
         cf: { cacheTtl: 300, cacheEverything: true },
       });
-      if (probe.status === 404 || probe.status >= 500) continue;
+      if (probe.status === 404) continue;
+      if (probe.status >= 500 || probe.status === 403 || probe.status === 429) {
+        upstreamFailure = `GitHub release probe ${location} returned HTTP ${probe.status}`;
+        continue;
+      }
       return new Response(null, {
         status: 302,
         headers: { Location: location, "Cache-Control": cacheControl },
       });
     }
+    if (upstreamFailure) {
+      console.error(`Release download upstream failure: ${upstreamFailure}`);
+      return new Response("Upstream release lookup failed.", {
+        status: 502,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
     return undefined;
-  } catch {
-    return undefined;
+  } catch (error) {
+    console.error("Release download upstream failure:", error);
+    return new Response("Upstream release lookup failed.", {
+      status: 502,
+      headers: { "Cache-Control": "no-store" },
+    });
   }
+}
+
+async function handleRequest(request, env, url) {
+  if (url.pathname.startsWith("/api/relay/")) {
+    return handleRelayRequest(request, env);
+  }
+  if (url.pathname.startsWith("/api/link/")) {
+    // CORS is open on every link endpoint. Packaged TV webviews need `code`/`qr`;
+    // `session` and `authorize` are also called from the web client that a
+    // plain-http Playarr Server serves itself at /tv/ (an http:// page cannot
+    // be same-origin with https://playarr.app, and the https page cannot call
+    // the http server, so the approval has to run on the server's page and
+    // report back here). No credentials are involved: the one-time user code
+    // is the secret, exactly as for any non-browser caller.
+    const packagedLinkEndpoint =
+      url.pathname === "/api/link/code" ||
+      url.pathname.startsWith("/api/link/code/") ||
+      url.pathname === "/api/link/qr" ||
+      url.pathname === "/api/link/session" ||
+      url.pathname === "/api/link/authorize";
+    if (request.method === "OPTIONS") {
+      return packagedLinkEndpoint
+        ? linkCorsPreflight()
+        : json({ error: "not_found" }, { status: 404 });
+    }
+
+    let response;
+    if (url.pathname === "/api/link/code" && request.method === "POST") {
+      response = await createLinkSession(request, env);
+    } else if (url.pathname.startsWith("/api/link/code/") && request.method === "GET") {
+      response = await pollLinkSession(
+        decodeURIComponent(url.pathname.slice("/api/link/code/".length)),
+        env
+      );
+    } else if (url.pathname === "/api/link/session" && request.method === "GET") {
+      response = await inspectLinkSession(url.searchParams.get("user_code"), env);
+    } else if (url.pathname === "/api/link/authorize" && request.method === "POST") {
+      response = await authoriseLinkSession(request, env);
+    } else if (url.pathname === "/api/link/qr" && request.method === "GET") {
+      response = await linkQrPng(url.searchParams.get("value"));
+    } else {
+      response = json({ error: "not_found" }, { status: 404 });
+    }
+    return packagedLinkEndpoint ? withLinkCors(response) : response;
+  }
+  if (url.pathname === "/storybook" || url.pathname.startsWith("/storybook/")) {
+    return storybookResponse(url, env, request);
+  }
+  if (url.pathname === "/download" || url.pathname === "/install") {
+    return new Response(null, { status: 301, headers: { Location: "/clients" } });
+  }
+  if (url.pathname === "/") {
+    // The marketing site is for signed-out browser visitors only: any app signal (appSignal.js) gets the app.
+    const upstream = env.SITE && !isAppRequest(request) ? env.SITE : env.ASSETS;
+    const response = await upstream.fetch(request);
+    const headers = new Headers(response.headers);
+    headers.append("Vary", "Cookie, User-Agent");
+    headers.set("Cache-Control", "no-cache");
+    return new Response(response.body, {
+      status: response.status,
+      statusText: response.statusText,
+      headers,
+    });
+  }
+  if (env.SITE && isSitePath(url.pathname)) return env.SITE.fetch(request);
+  if (url.pathname === "/cast") {
+    return new Response(null, {
+      status: 301,
+      headers: { Location: "/cast/" },
+    });
+  }
+  if (url.pathname === "/cast/") {
+    return env.ASSETS.fetch(new Request(new URL("/cast/index.html", url), request));
+  }
+  if (url.pathname.startsWith("/cast/") && /\.[^./]+$/.test(url.pathname)) {
+    const response = await env.ASSETS.fetch(request);
+    const contentType = response.headers.get("Content-Type") ?? "";
+    if (contentType.startsWith("text/html")) {
+      return new Response("Not found", {
+        status: 404,
+        headers: { "Cache-Control": "no-store" },
+      });
+    }
+    return response;
+  }
+
+  const repo = releasesRepo(env);
+  const releaseTarget = releaseDownload(url.pathname, repo);
+  if (!releaseTarget) return env.ASSETS.fetch(request);
+
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method not allowed", {
+      status: 405,
+      headers: { Allow: "GET, HEAD" },
+    });
+  }
+
+  const release = await serveReleaseDownload(request, releaseTarget, repo);
+  if (release) return release;
+  return new Response("This Playarr client package has not been published yet.", {
+    status: 404,
+    headers: { "Cache-Control": "no-store" },
+  });
 }
 
 export default {
@@ -508,104 +713,7 @@ export default {
 
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname.startsWith("/api/relay/")) {
-      return handleRelayRequest(request, env);
-    }
-    if (url.pathname.startsWith("/api/link/")) {
-      // CORS is open on every link endpoint. Packaged TV webviews need `code`/`qr`;
-      // `session` and `authorize` are also called from the web client that a
-      // plain-http Playarr Server serves itself at /tv/ (an http:// page cannot
-      // be same-origin with https://playarr.app, and the https page cannot call
-      // the http server, so the approval has to run on the server's page and
-      // report back here). No credentials are involved: the one-time user code
-      // is the secret, exactly as for any non-browser caller.
-      const packagedLinkEndpoint =
-        url.pathname === "/api/link/code" ||
-        url.pathname.startsWith("/api/link/code/") ||
-        url.pathname === "/api/link/qr" ||
-        url.pathname === "/api/link/session" ||
-        url.pathname === "/api/link/authorize";
-      if (request.method === "OPTIONS") {
-        return packagedLinkEndpoint
-          ? linkCorsPreflight()
-          : json({ error: "not_found" }, { status: 404 });
-      }
-
-      let response;
-      if (url.pathname === "/api/link/code" && request.method === "POST") {
-        response = await createLinkSession(request, env);
-      } else if (url.pathname.startsWith("/api/link/code/") && request.method === "GET") {
-        response = await pollLinkSession(
-          decodeURIComponent(url.pathname.slice("/api/link/code/".length)),
-          env
-        );
-      } else if (url.pathname === "/api/link/session" && request.method === "GET") {
-        response = await inspectLinkSession(url.searchParams.get("user_code"), env);
-      } else if (url.pathname === "/api/link/authorize" && request.method === "POST") {
-        response = await authoriseLinkSession(request, env);
-      } else if (url.pathname === "/api/link/qr" && request.method === "GET") {
-        response = await linkQrPng(url.searchParams.get("value"));
-      } else {
-        response = json({ error: "not_found" }, { status: 404 });
-      }
-      return packagedLinkEndpoint ? withLinkCors(response) : response;
-    }
-    if (url.pathname === "/storybook" || url.pathname.startsWith("/storybook/")) {
-      return storybookResponse(url, env, request);
-    }
-    if (url.pathname === "/download" || url.pathname === "/install") {
-      return new Response(null, { status: 301, headers: { Location: "/clients" } });
-    }
-    if (url.pathname === "/") {
-      // The marketing site is for signed-out browser visitors only: any app signal (appSignal.js) gets the app.
-      const upstream = env.SITE && !isAppRequest(request) ? env.SITE : env.ASSETS;
-      const response = await upstream.fetch(request);
-      const headers = new Headers(response.headers);
-      headers.append("Vary", "Cookie, User-Agent");
-      headers.set("Cache-Control", "no-cache");
-      return new Response(response.body, {
-        status: response.status,
-        statusText: response.statusText,
-        headers,
-      });
-    }
-    if (env.SITE && isSitePath(url.pathname)) return env.SITE.fetch(request);
-    if (url.pathname === "/cast") {
-      return new Response(null, {
-        status: 301,
-        headers: { Location: "/cast/" },
-      });
-    }
-    if (url.pathname === "/cast/") {
-      return env.ASSETS.fetch(new Request(new URL("/cast/index.html", url), request));
-    }
-    if (url.pathname.startsWith("/cast/") && /\.[^./]+$/.test(url.pathname)) {
-      const response = await env.ASSETS.fetch(request);
-      const contentType = response.headers.get("Content-Type") ?? "";
-      if (contentType.startsWith("text/html")) {
-        return new Response("Not found", {
-          status: 404,
-          headers: { "Cache-Control": "no-store" },
-        });
-      }
-      return response;
-    }
-
-    const releaseTarget = releaseDownload(url.pathname);
-    if (!releaseTarget) return env.ASSETS.fetch(request);
-
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return new Response("Method not allowed", {
-        status: 405,
-        headers: { Allow: "GET, HEAD" },
-      });
-    }
-
-    const release = await serveReleaseDownload(request, releaseTarget);
-    if (release) return release;
-    return new Response("This Playarr client package has not been published yet.", {
-      status: 404,
-      headers: { "Cache-Control": "no-store" },
-    });
+    const response = await handleRequest(request, env, url);
+    return withSecurityHeaders(response, url);
   },
 };
