@@ -6,28 +6,14 @@ name: iOS tests
 # the tvOS sources plus PlayarrKit) whenever one touches what it compiles.
 # Each job runs only for its own paths.
 on:
-  pull_request:
-    paths:
-      - clients/ios/**
-      - clients/apple-tv/**
-      - docs/parity/fonts/**
-      - .github/workflows/ios-tests.yml
-      - .github/scripts/apple-test-simulator/**
-  push:
-    branches:
-      - main
-    paths:
-      - clients/ios/**
-      - clients/apple-tv/**
-      - docs/parity/fonts/**
-      - .github/workflows/ios-tests.yml
-      - .github/scripts/apple-test-simulator/**
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-tests-${{ github.ref }}
+  group: ios-tests-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -38,6 +24,7 @@ jobs:
     outputs:
       ios: ${{ steps.filter.outputs.ios }}
       macos: ${{ steps.filter.outputs.macos }}
+      tvos: ${{ steps.filter.outputs.tvos }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -51,6 +38,14 @@ jobs:
               - '.github/workflows/ios-tests.yml'
               - '.github/scripts/apple-test-simulator/**'
             macos:
+              - 'clients/apple-tv/**'
+              - 'clients/ios/Package.swift'
+              - 'clients/ios/Sources/PlayarrKit/**'
+              - 'clients/ios/Sources/PlayarrApp/DesignFont.swift'
+              - 'clients/ios/Resources/Fonts/**'
+              - 'docs/parity/fonts/**'
+              - '.github/workflows/ios-tests.yml'
+            tvos:
               - 'clients/apple-tv/**'
               - 'clients/ios/Package.swift'
               - 'clients/ios/Sources/PlayarrKit/**'
@@ -157,12 +152,46 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  tvos-build:
+    name: Build Playarr for tvOS Simulator
+    needs: changes
+    if: needs.changes.outputs.tvos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Record the toolchain
+        shell: bash
+        run: xcodebuild -version
+
+      - name: Build the tvOS app for Simulator
+        shell: bash
+        timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          xcodebuild build -project clients/apple-tv/PlayarrTV.xcodeproj -scheme PlayarrTV -configuration Debug \
+            -destination 'generic/platform=tvOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/tvos-log.txt"
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tvos-log-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tvos-log.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
   ci-gate:
     name: ci-gate
     needs:
       - changes
       - ios-tests
       - macos-tests
+      - tvos-build
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -173,7 +202,7 @@ jobs:
         run: |
           set -euo pipefail
           fail=0
-          for job in changes ios-tests macos-tests; do
+          for job in changes ios-tests macos-tests tvos-build; do
             result=$(echo "$NEEDS_JSON" | jq -r --arg j "$job" '.[$j].result // "missing"')
             echo "Job '$job' result: $result"
             case "$result" in
