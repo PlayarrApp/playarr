@@ -2,19 +2,110 @@
 //! `POST /api/v1/oauth/device/code` and `POST /api/v1/oauth/token` -- thin
 //! Axum handlers over [`playarr_auth::DeviceFlowHandler`].
 
-use axum::extract::State;
+use std::collections::VecDeque;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::time::{Duration, Instant};
+
+use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use base64::Engine;
+use dashmap::DashMap;
 use playarr_auth::device_flow::{DeviceCodeResponse, TokenError, TokenResponse};
+use playarr_auth::{check_session_policy, DenyReason, PolicyDecision};
 use playarr_model::ClientPlatform;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::admin_peer::{peer_address_bundle, PeerAddressEntry};
 use crate::auth_extractor::AnytimeStreamingUser;
+use crate::error::ApiError;
 use crate::AppState;
+
+/// Default per-IP rate limit for unauthenticated `POST /api/v1/oauth/device/code`
+/// requests: at most 20 codes per 60-second window per client IP.
+const DEFAULT_DEVICE_CODE_LIMIT_PER_WINDOW: usize = 20;
+const DEFAULT_DEVICE_CODE_WINDOW: Duration = Duration::from_secs(60);
+const DEFAULT_MAX_TRACKED_DEVICE_CODE_IPS: usize = 4096;
+
+/// Bounded per-IP sliding-window rate limiter for `POST /api/v1/oauth/device/code`.
+pub struct DeviceCodeRateLimiter {
+    buckets: DashMap<IpAddr, VecDeque<Instant>>,
+    max_per_window: usize,
+    window: Duration,
+    max_tracked_ips: usize,
+}
+
+impl Default for DeviceCodeRateLimiter {
+    fn default() -> Self {
+        Self::new(
+            DEFAULT_DEVICE_CODE_LIMIT_PER_WINDOW,
+            DEFAULT_DEVICE_CODE_WINDOW,
+            DEFAULT_MAX_TRACKED_DEVICE_CODE_IPS,
+        )
+    }
+}
+
+impl DeviceCodeRateLimiter {
+    pub fn new(max_per_window: usize, window: Duration, max_tracked_ips: usize) -> Self {
+        Self {
+            buckets: DashMap::new(),
+            max_per_window: max_per_window.max(1),
+            window,
+            max_tracked_ips: max_tracked_ips.max(1),
+        }
+    }
+
+    pub fn check_and_record(&self, ip: IpAddr) -> Result<(), u64> {
+        let now = Instant::now();
+        if self.buckets.len() >= self.max_tracked_ips && !self.buckets.contains_key(&ip) {
+            self.evict_stale(now);
+            if self.buckets.len() >= self.max_tracked_ips {
+                return Err(self.window.as_secs().max(1));
+            }
+        }
+        let mut entry = self.buckets.entry(ip).or_default();
+        while let Some(&front) = entry.front() {
+            if now.saturating_duration_since(front) >= self.window {
+                entry.pop_front();
+            } else {
+                break;
+            }
+        }
+        if entry.len() >= self.max_per_window {
+            let retry_after = entry
+                .front()
+                .map(|&oldest| {
+                    self.window
+                        .saturating_sub(now.saturating_duration_since(oldest))
+                        .as_secs()
+                        .max(1)
+                })
+                .unwrap_or_else(|| self.window.as_secs().max(1));
+            return Err(retry_after);
+        }
+        entry.push_back(now);
+        Ok(())
+    }
+
+    fn evict_stale(&self, now: Instant) {
+        let stale: Vec<IpAddr> = self
+            .buckets
+            .iter()
+            .filter(|entry| {
+                entry
+                    .value()
+                    .back()
+                    .is_none_or(|&latest| now.saturating_duration_since(latest) >= self.window)
+            })
+            .map(|entry| *entry.key())
+            .collect();
+        for ip in stale {
+            self.buckets.remove(&ip);
+        }
+    }
+}
 
 pub const DEVICE_CODE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
@@ -100,14 +191,34 @@ fn token_error_response(err: TokenError) -> Response {
             "verification_uri_complete": "https://playarr.example/link?user_code=ABCD-2345",
             "expires_in": 300,
             "interval": 5
-        }))
+        })),
+        (status = 429, description = "Per-IP rate limit or pending device-code capacity exceeded")
     )
 )]
 pub async fn device_code_handler(
     State(state): State<AppState>,
+    remote: Option<axum::extract::Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<DeviceCodeRequest>,
-) -> Result<Json<DeviceCodeResponse>, crate::error::ApiError> {
+) -> Result<Json<DeviceCodeResponse>, ApiError> {
+    let client_ip = remote
+        .map(|axum::extract::Extension(ConnectInfo(addr))| addr.ip())
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    if let Err(retry_after) = state.device_code_limiter.check_and_record(client_ip) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_requests",
+            format!("too many device-code requests; retry after {retry_after} seconds"),
+        ));
+    }
+    if state.device_flow.is_at_capacity().await {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_requests",
+            "too many pending device authorizations; try again later",
+        ));
+    }
+
     let mut response = state
         .device_flow
         .start_device_authorization(body.client_platform)
@@ -201,6 +312,44 @@ pub async fn authorize_device_handler(
     Json(body): Json<DeviceAuthorizationRequest>,
 ) -> Result<StatusCode, crate::error::ApiError> {
     let user_code = normalise_user_code(&body.user_code);
+    if let Some((device_id, client_platform)) = state
+        .device_flow
+        .pending_device_for_user_code(&user_code)
+        .await
+    {
+        let other_active = state
+            .sessions
+            .list_active_for_user(user.user_id)
+            .await
+            .map_err(|err| ApiError::internal(format!("failed to list active sessions: {err}")))?
+            .into_iter()
+            .filter(|record| record.device_id != device_id)
+            .count() as u32;
+        match check_session_policy(&user.policy, client_platform, other_active) {
+            PolicyDecision::Allow => {}
+            PolicyDecision::Deny(DenyReason::DeviceNotAllowed) => {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "device_not_allowed",
+                    "this device platform is not allowed by your account policy",
+                ));
+            }
+            PolicyDecision::Deny(DenyReason::ConcurrentSessionLimitReached) => {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "concurrent_session_limit_reached",
+                    "maximum concurrent sessions reached for this account",
+                ));
+            }
+            PolicyDecision::Deny(_) => {
+                return Err(ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "forbidden",
+                    "device authorization denied by account policy",
+                ));
+            }
+        }
+    }
     state
         .device_flow
         .approve_user_code(&user_code, user.user_id)
@@ -616,5 +765,37 @@ apiVersion = "1"
                 url: "https://home.example.com".to_string(),
             }]
         );
+    }
+
+    #[tokio::test]
+    async fn device_code_endpoint_enforces_per_ip_rate_limit() {
+        let (_router, state) = test_state().await;
+        let mut app = state.app.clone();
+        app.device_code_limiter =
+            std::sync::Arc::new(DeviceCodeRateLimiter::new(2, Duration::from_secs(60), 64));
+        let router = axum::Router::new()
+            .route(
+                "/api/v1/oauth/device/code",
+                axum::routing::post(device_code_handler),
+            )
+            .with_state(app);
+
+        let ip = SocketAddr::from(([192, 0, 2, 42], 40000));
+        let start_body = serde_json::json!({ "client_platform": "tv-webos" });
+        for expected in [
+            StatusCode::OK,
+            StatusCode::OK,
+            StatusCode::TOO_MANY_REQUESTS,
+        ] {
+            let mut req = Request::builder()
+                .method("POST")
+                .uri("/api/v1/oauth/device/code")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&start_body).unwrap()))
+                .unwrap();
+            req.extensions_mut().insert(ConnectInfo(ip));
+            let response = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), expected);
+        }
     }
 }
