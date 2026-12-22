@@ -430,17 +430,10 @@ namespace Playarr.Core.Networking
         public Task SaveMediaPlaybackPreferencesAsync(Guid mediaFileId, MediaPlaybackPreferences preferences, CancellationToken cancellationToken = default) =>
             SendNoBodyAsync(new HttpMethod("PATCH"), $"/api/v1/media/{mediaFileId:D}/playback-options", Newtonsoft.Json.JsonConvert.SerializeObject(preferences), cancellationToken);
 
-        public async Task<byte[]> GetMediaThumbnailAsync(Guid mediaFileId, long positionMs, CancellationToken cancellationToken = default)
+        public Task<byte[]> GetMediaThumbnailAsync(Guid mediaFileId, long positionMs, CancellationToken cancellationToken = default)
         {
             var query = new Dictionary<string, string> { ["position_ms"] = positionMs.ToString(CultureInfo.InvariantCulture) };
-            try
-            {
-                return await SendBytesOnceAsync($"/api/v1/media/{mediaFileId:D}/thumbnail", query, false, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ApiException error) when (error.Kind == ApiErrorKind.Unauthorized && _tokens != null)
-            {
-                return await SendBytesOnceAsync($"/api/v1/media/{mediaFileId:D}/thumbnail", query, true, cancellationToken).ConfigureAwait(false);
-            }
+            return SendBytesOnceAsync($"/api/v1/media/{mediaFileId:D}/thumbnail", query, false, cancellationToken);
         }
 
         public Task<byte[]> GetEpisodeArtworkAsync(
@@ -451,7 +444,7 @@ namespace Playarr.Core.Networking
             Guid id, ImageKind kind, int width, string? version = null, CancellationToken cancellationToken = default) =>
             FetchArtworkAsync($"/api/v1/artwork/work/{id:D}/{kind.ToString().ToLowerInvariant()}", width, version, cancellationToken);
 
-        private async Task<byte[]> FetchArtworkAsync(string path, int width, string? version, CancellationToken cancellationToken)
+        private Task<byte[]> FetchArtworkAsync(string path, int width, string? version, CancellationToken cancellationToken)
         {
             var query = new Dictionary<string, string> { ["w"] = width.ToString(CultureInfo.InvariantCulture) };
             if (version != null)
@@ -459,14 +452,7 @@ namespace Playarr.Core.Networking
                 query["v"] = version;
             }
 
-            try
-            {
-                return await SendBytesOnceAsync(path, query, false, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ApiException error) when (error.Kind == ApiErrorKind.Unauthorized && _tokens != null)
-            {
-                return await SendBytesOnceAsync(path, query, true, cancellationToken).ConfigureAwait(false);
-            }
+            return SendBytesOnceAsync(path, query, false, cancellationToken);
         }
 
         private async Task<byte[]> SendBytesOnceAsync(
@@ -490,6 +476,12 @@ namespace Playarr.Core.Networking
                                               && !cancellationToken.IsCancellationRequested)
             {
                 throw new ApiException(ApiErrorKind.Transport, "the request could not be sent", innerException: transport);
+            }
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized && !forceRefresh && _tokens != null)
+            {
+                response.Dispose();
+                return await SendBytesOnceAsync(path, query, true, cancellationToken).ConfigureAwait(false);
             }
 
             using (response)
@@ -749,41 +741,14 @@ namespace Playarr.Core.Networking
         }
 
         /// <summary>An authenticated request (one forced token refresh on 401) that returns the response text; empty for 204.</summary>
-        private async Task<string> SendTextAsync(HttpMethod method, string path, string? json, CancellationToken cancellationToken)
-        {
-            try
-            {
-                return await SendEmptyOnceAsync(method, path, false, cancellationToken, json).ConfigureAwait(false);
-            }
-            catch (ApiException error) when (error.Kind == ApiErrorKind.Unauthorized && _tokens != null)
-            {
-                return await SendEmptyOnceAsync(method, path, true, cancellationToken, json).ConfigureAwait(false);
-            }
-        }
+        private Task<string> SendTextAsync(HttpMethod method, string path, string? json, CancellationToken cancellationToken) =>
+            SendEmptyOnceAsync(method, path, false, cancellationToken, json);
 
-        private async Task SendNoBodyAsync(HttpMethod method, string path, string json, CancellationToken cancellationToken)
-        {
-            try
-            {
-                await SendEmptyOnceAsync(method, path, false, cancellationToken, json).ConfigureAwait(false);
-            }
-            catch (ApiException error) when (error.Kind == ApiErrorKind.Unauthorized && _tokens != null)
-            {
-                await SendEmptyOnceAsync(method, path, true, cancellationToken, json).ConfigureAwait(false);
-            }
-        }
+        private Task SendNoBodyAsync(HttpMethod method, string path, string json, CancellationToken cancellationToken) =>
+            SendEmptyOnceAsync(method, path, false, cancellationToken, json);
 
-        public async Task RemoveFromWatchlistAsync(string titleKey, CancellationToken cancellationToken = default)
-        {
-            try
-            {
-                await SendEmptyOnceAsync(HttpMethod.Delete, "/api/v1/watchlist/" + Uri.EscapeDataString(titleKey), false, cancellationToken).ConfigureAwait(false);
-            }
-            catch (ApiException error) when (error.Kind == ApiErrorKind.Unauthorized && _tokens != null)
-            {
-                await SendEmptyOnceAsync(HttpMethod.Delete, "/api/v1/watchlist/" + Uri.EscapeDataString(titleKey), true, cancellationToken).ConfigureAwait(false);
-            }
-        }
+        public Task RemoveFromWatchlistAsync(string titleKey, CancellationToken cancellationToken = default) =>
+            SendEmptyOnceAsync(HttpMethod.Delete, "/api/v1/watchlist/" + Uri.EscapeDataString(titleKey), false, cancellationToken);
 
         public Task<IList<RequestView>> ListRequestsAsync(CancellationToken cancellationToken = default) =>
             GetAsync<IList<RequestView>>("/api/v1/requests", null, authenticated: true, cancellationToken);
@@ -820,6 +785,12 @@ namespace Playarr.Core.Networking
                                               && !cancellationToken.IsCancellationRequested)
             {
                 throw new ApiException(ApiErrorKind.Transport, "the request could not be sent", innerException: transport);
+            }
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized && !forceRefresh && _tokens != null)
+            {
+                response.Dispose();
+                return await SendEmptyOnceAsync(method, path, true, cancellationToken, json).ConfigureAwait(false);
             }
 
             using (response)
@@ -885,49 +856,22 @@ namespace Playarr.Core.Networking
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "not a filterable catalog kind"),
         };
 
-        private async Task<T> GetAsync<T>(
+        private Task<T> GetAsync<T>(
             string path,
             IDictionary<string, string>? query,
             bool authenticated,
             CancellationToken cancellationToken)
-            where T : class
-        {
-            try
-            {
-                return await SendOnceAsync<T>(
-                    HttpMethod.Get, path, query, null, authenticated, false, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (ApiException error) when (
-                error.Kind == ApiErrorKind.Unauthorized && authenticated && _tokens != null)
-            {
-                // One forced refresh, then one retry. A second 401 is a real
-                // authorization failure, not a stale token.
-                return await SendOnceAsync<T>(
-                    HttpMethod.Get, path, query, null, true, true, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-        }
+            where T : class =>
+            SendOnceAsync<T>(HttpMethod.Get, path, query, null, authenticated, false, cancellationToken);
 
-        private async Task<T> SendAsync<T>(
+        private Task<T> SendAsync<T>(
             HttpMethod method,
             string path,
             string? body,
             CancellationToken cancellationToken,
             IDictionary<string, string>? query = null)
-            where T : class
-        {
-            try
-            {
-                return await SendOnceAsync<T>(method, path, query, body, true, false, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-            catch (ApiException error) when (error.Kind == ApiErrorKind.Unauthorized && _tokens != null)
-            {
-                return await SendOnceAsync<T>(method, path, query, body, true, true, cancellationToken)
-                    .ConfigureAwait(false);
-            }
-        }
+            where T : class =>
+            SendOnceAsync<T>(method, path, query, body, true, false, cancellationToken);
 
         private async Task<T> SendOnceAsync<T>(
             HttpMethod method,
@@ -968,6 +912,15 @@ namespace Playarr.Core.Networking
             {
                 throw new ApiException(
                     ApiErrorKind.Transport, "the request could not be sent", innerException: transport);
+            }
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized && !forceRefresh && authenticated && _tokens != null)
+            {
+                // One forced refresh, then one retry. A second 401 is a real
+                // authorization failure, not a stale token.
+                response.Dispose();
+                return await SendOnceAsync<T>(method, path, query, body, true, true, cancellationToken)
+                    .ConfigureAwait(false);
             }
 
             using (response)

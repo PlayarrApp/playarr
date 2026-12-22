@@ -95,6 +95,10 @@ interface RefreshAttemptNetworkFailure {
   kind: 'network_failure';
 }
 
+interface AuthErrorBody {
+  error?: string;
+}
+
 type RefreshAttemptResult =
   | RefreshAttemptOk
   | RefreshAttemptUnauthorized
@@ -225,7 +229,7 @@ export class SessionManager implements AccessTokenProvider {
       }
       if (response.status === 401) {
         try {
-          const errBody = JSON.parse(response.bodyText ?? '') as { error?: string };
+          const errBody = JSON.parse(response.bodyText ?? '') as AuthErrorBody;
           if (errBody.error === 'invalid_pin') {
             return 'invalid_pin';
           }
@@ -412,7 +416,7 @@ export class SessionManager implements AccessTokenProvider {
     }
     if (response.status === 403) {
       try {
-        const errBody = JSON.parse(response.bodyText ?? '') as { error?: string };
+        const errBody = JSON.parse(response.bodyText ?? '') as AuthErrorBody;
         if (errBody.error === 'pin_required') {
           const pinRequired: RefreshAttemptResult = { kind: 'pin_required' };
           return pinRequired;
