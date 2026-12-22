@@ -10,7 +10,7 @@ from pathlib import Path
 from textwrap import dedent
 
 root = Path(__file__).resolve().parents[2]
-workflow = (root / ".github/workflows/apple-wall.yml").read_text(encoding="utf-8")
+workflow = (root / ".github/workflows/parity-apple.yml").read_text(encoding="utf-8")
 match = re.search(r"<<'PY_SUITE_ARGS'\n(.*?)^\s+PY_SUITE_ARGS$", workflow, re.MULTILINE | re.DOTALL)
 assert match, "workflow suite-selection parser block is present"
 parser_source = dedent(match.group(1))
