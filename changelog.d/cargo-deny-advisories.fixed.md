@@ -1,0 +1,1 @@
+- Updated backend lockfile dependencies (`zip`, `url`, `serde_json`, `serde`, `pin-project-lite`, `rustix`, `cookie`, `chacha20`, `quinn-proto`, `quinn-udp`) and documented non-upgradeable advisories in `backend/deny.toml` (`RUSTSEC-2026-0459`, `RUSTSEC-2026-0543`, `RUSTSEC-2026-0555`, `RUSTSEC-2026-0620`) to restore `cargo deny check` (`mo-yiwca0`, `22.10913`).
