@@ -727,7 +727,11 @@ sub onApiResult(event as Object)
         else
             beginPairing()
         end if
-    else if action = "refresh"
+    else if action = "refresh" or action = "unlock"
+        if action = "unlock" and m.top.dialog <> invalid
+            m.top.dialog.close = true
+            m.top.dialog = invalid
+        end if
         acceptTokenResponse(result.data)
         if m.retryRequest <> invalid
             retry = m.retryRequest
@@ -887,6 +891,15 @@ sub handleApiFailure(action as String, result as Object)
     end if
 
     if action = "refresh"
+        ' A 403 with error = "pin_required" means the profile's 30-minute PIN
+        ' unlock lease expired. The refresh token family is still valid: keep
+        ' the stored tokens and ask the viewer for their profile PIN to call
+        ' POST /api/v1/auth/unlock instead of deleting the session.
+        if result.status = 403 and result.data <> invalid and result.data.error = "pin_required"
+            m.refreshRetries = 0
+            openSessionUnlockPinDialog()
+            return
+        end if
         ' Only a refusal ends the session. A timeout or a relay hiccup keeps the stored tokens and asks again (up to 3 times), so a
         ' slow network never signs the device out.
         if result.status <> 400 and result.status <> 401 and result.status <> 403 and result.status <> 404
@@ -905,6 +918,40 @@ sub handleApiFailure(action as String, result as Object)
         m.deviceId = ""
         publishArtAuthHeaders()
         beginPairing()
+        return
+    end if
+
+    if action = "unlock"
+        if result.status = 401 and result.data <> invalid and result.data.error = "invalid_pin"
+            if m.top.dialog <> invalid
+                m.top.dialog.text = ""
+                m.top.dialog.message = ["Incorrect PIN. Try again."]
+            end if
+            return
+        end if
+        if result.status = 429
+            if m.top.dialog <> invalid
+                m.top.dialog.text = ""
+                m.top.dialog.message = ["Too many incorrect PIN attempts. Wait and try again."]
+            end if
+            return
+        end if
+        if result.status = 400 or result.status = 401
+            if m.top.dialog <> invalid
+                m.top.dialog.close = true
+                m.top.dialog = invalid
+            end if
+            ClearSession(true)
+            m.accessToken = ""
+            m.refreshToken = ""
+            m.deviceId = ""
+            publishArtAuthHeaders()
+            beginPairing()
+            return
+        end if
+        if m.top.dialog <> invalid
+            m.top.dialog.message = ["Could not unlock session. Try again."]
+        end if
         return
     end if
 
@@ -2349,6 +2396,44 @@ end sub
 
 sub removeProfilePin()
     sendApi("profilePinSave", "PATCH", "/api/v1/users/me/profile-pin", { pin: invalid }, true)
+end sub
+
+sub openSessionUnlockPinDialog()
+    dialog = CreateObject("roSGNode", "StandardKeyboardDialog")
+    dialog.title = "Profile PIN required"
+    dialog.message = ["Enter your 4-digit profile PIN to unlock this session."]
+    dialog.text = ""
+    dialog.buttons = ["Unlock", "Sign out"]
+    dialog.ObserveField("buttonSelected", "onSessionUnlockPinDialogButton")
+    m.top.dialog = dialog
+end sub
+
+sub onSessionUnlockPinDialogButton(event as Object)
+    btn = event.GetData()
+    if btn = 1
+        if m.top.dialog <> invalid
+            m.top.dialog.close = true
+            m.top.dialog = invalid
+        end if
+        ClearSession(true)
+        m.accessToken = ""
+        m.refreshToken = ""
+        m.deviceId = ""
+        publishArtAuthHeaders()
+        beginPairing()
+        return
+    end if
+    if btn <> 0 then return
+    pin = m.top.dialog.text
+    if not isFourDigitPin(pin)
+        m.top.dialog.message = ["Enter exactly 4 digits."]
+        return
+    end if
+    sendApi("unlock", "POST", "/api/v1/auth/unlock", {
+        device_id: m.deviceId
+        refresh_token: m.refreshToken
+        pin: pin
+    }, false)
 end sub
 
 sub onSettingsActionSelected(event as Object)

@@ -80,11 +80,11 @@ public class RefreshSafetyTests
     public async Task A_rejection_from_one_address_wins_over_an_unreachable_one()
     {
         var (api, store, h) = await Make(r => r.RequestUri!.Host == "lan.example" ? throw new HttpRequestException("no route") : Unauthorized(), twoAddresses: true);
-        // the credential-less login fallback runs after the clear; its last error (the unreachable address) is what surfaces
-        await Assert.ThrowsAsync<HttpRequestException>(() => api.ListProfilesAsync());
+        var e = await Assert.ThrowsAsync<ApiException>(() => api.ListProfilesAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, e.StatusCode);
         Assert.Null(await store.GetSessionAsync());
         Assert.Contains("wan.example/api/v1/auth/refresh", h.Hits);
-        Assert.Contains("wan.example/api/v1/auth/login", h.Hits);
+        Assert.DoesNotContain(h.Hits, x => x.EndsWith("/auth/login"));
     }
 
     [Fact]

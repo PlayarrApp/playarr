@@ -20,6 +20,14 @@ public enum JWTClaims {
         let iss: String
     }
 
+    private struct DeviceIDClaim: Decodable {
+        let deviceID: String
+
+        enum CodingKeys: String, CodingKey {
+            case deviceID = "device_id"
+        }
+    }
+
     /// Returns the token's `sub` claim as a `UUID`, or `nil` if the token
     /// isn't a well-formed three-segment JWT, its payload isn't valid
     /// base64url JSON, or `sub` isn't present/isn't a UUID string --
@@ -58,6 +66,21 @@ public enum JWTClaims {
             return nil
         }
         return UUID(uuidString: claims.iss)
+    }
+
+    /// Returns the token's `device_id` claim as a `UUID`, or `nil` if the
+    /// token is malformed or has no UUID `device_id` claim. Used during
+    /// `/api/v1/auth/refresh` and `/api/v1/auth/unlock` so QR-paired sessions
+    /// send the server-issued device id rather than a local install UUID.
+    public static func deviceID(ofAccessToken token: String) -> UUID? {
+        let segments = token.split(separator: ".")
+        guard segments.count == 3 else { return nil }
+
+        guard let payloadData = base64URLDecode(String(segments[1])) else { return nil }
+        guard let claims = try? JSONDecoder().decode(DeviceIDClaim.self, from: payloadData) else {
+            return nil
+        }
+        return UUID(uuidString: claims.deviceID)
     }
 
     private static func base64URLDecode(_ value: String) -> Data? {

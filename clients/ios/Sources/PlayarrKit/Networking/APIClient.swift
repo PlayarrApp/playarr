@@ -158,6 +158,8 @@ public protocol PlayarrAPIClient: PlayarrRequestTransport {
     /// calls it on the caller's behalf.
     func login(_ body: LoginRequest) async throws -> LoginResponse
     func signup(_ body: SignupRequest) async throws -> UserAccount
+    func refresh(_ body: RefreshRequest) async throws -> RefreshResponse
+    func unlock(_ body: UnlockRequest) async throws -> RefreshResponse
 
     // Catalog
     func browseCatalog(
@@ -384,6 +386,10 @@ public final class APIClient: PlayarrAPIClient, PlayarrUploadTransport {
 
     public func refresh(_ body: RefreshRequest) async throws -> RefreshResponse {
         try await post("/api/v1/auth/refresh", body: body)
+    }
+
+    public func unlock(_ body: UnlockRequest) async throws -> RefreshResponse {
+        try await post("/api/v1/auth/unlock", body: body)
     }
 
     // MARK: Catalog
@@ -993,26 +999,55 @@ private actor AccessTokenCoordinator {
         }
 
         if let existing {
-            for baseURL in await refreshCandidateBaseURLs(for: existing) {
+            let (candidates, sameNode) = await refreshCandidateBaseURLs(for: existing)
+            var definitiveError: Error?
+            var transientError: Error?
+            for baseURL in candidates {
                 do {
                     let stored = try await performRefresh(
                         refreshToken: existing.refreshToken.exposeSecret(),
+                        accessToken: existing.accessToken.exposeSecret(),
                         baseURL: baseURL
                     )
                     try await tokenProvider.storeSession(stored)
                     return stored.accessToken
+                } catch is CancellationError {
+                    throw CancellationError()
                 } catch {
-                    // Try the next same-node address (§3.7: a refresh
-                    // token issued by this session's peer node is never
-                    // valid on a genuinely different one, so only another
-                    // address of the *same* node is worth retrying here)
-                    // rather than giving up on the first failure -- only
-                    // once every same-node candidate has failed does this
-                    // fall through to a full re-login.
-                    continue
+                    if Self.isPinRequiredError(error) {
+                        // The profile needs its PIN: keep the session intact
+                        // and let the caller prompt for unlock.
+                        throw error
+                    }
+                    // Try the next same-node address before giving up. Only a
+                    // 400/401 from the issuing node proves the refresh token is
+                    // dead; transport errors, timeouts, and 5xx say nothing
+                    // about it and must never delete a valid session.
+                    let normalized = baseURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    let fromIssuer = sameNode == nil || sameNode!.contains(normalized)
+                    if Self.isDefinitiveRefreshRejection(error) && fromIssuer {
+                        definitiveError = error
+                    } else {
+                        transientError = error
+                    }
                 }
             }
-            try? await tokenProvider.clearSession()
+
+            if let definitiveError {
+                try? await tokenProvider.clearSession()
+                throw definitiveError
+            }
+            if let transientError {
+                // Keep the stored session on transient failures. If the current
+                // access token is still valid and this was not a forced refresh,
+                // keep using it; otherwise surface the transient error. Never
+                // fall through to a credential-less login when a session exists.
+                if !forceRefresh, existing.expiresAt > Date() {
+                    return existing.accessToken
+                }
+                throw transientError
+            }
+            throw APIError.invalidBaseURL
         }
 
         // Credential-less trusted-network login, same retry-across-the-list
@@ -1078,26 +1113,55 @@ private actor AccessTokenCoordinator {
     /// issuer string), or a malformed token — this degrades to exactly
     /// `[configuration.baseURL]`, the same inert, single-address behavior
     /// as having no group at all.
-    private func refreshCandidateBaseURLs(for session: StoredAuthSession) async -> [URL] {
+    private static func isPinRequiredError(_ error: Error) -> Bool {
+        if case APIError.http(let status, let body, _) = error,
+           status == 403,
+           body?.error == "pin_required" {
+            return true
+        }
+        return false
+    }
+
+    private static func isDefinitiveRefreshRejection(_ error: Error) -> Bool {
+        switch error {
+        case APIError.unauthorized:
+            return true
+        case APIError.http(let status, _, _) where status == 400 || status == 401:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func refreshCandidateBaseURLs(for session: StoredAuthSession) async -> (urls: [URL], sameNode: Set<String>?) {
         var urls: [URL] = [configuration.baseURL]
         guard let serverGroupStore,
               let group = await serverGroupStore.currentGroup(),
               let issuingPeerNodeID = JWTClaims.issuerPeerID(ofAccessToken: session.accessToken.exposeSecret())
         else {
-            return urls
+            return (urls, nil)
         }
 
-        for candidate in sameNodeAddresses(in: group, peerNodeID: issuingPeerNodeID) {
+        let attributed = sameNodeAddresses(in: group, peerNodeID: issuingPeerNodeID)
+        var sameNodeSet = Set<String>()
+        for candidate in attributed {
+            let trimmed = candidate.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            sameNodeSet.insert(trimmed)
             guard let url = URL(string: candidate), !urls.contains(url) else { continue }
             urls.append(url)
         }
-        return urls
+        return (urls, sameNodeSet.isEmpty ? nil : sameNodeSet)
     }
 
-    private func performRefresh(refreshToken: String, baseURL: URL) async throws -> StoredAuthSession {
+    private func performRefresh(
+        refreshToken: String,
+        accessToken: String,
+        baseURL: URL
+    ) async throws -> StoredAuthSession {
+        let refreshDeviceID = JWTClaims.deviceID(ofAccessToken: accessToken) ?? configuration.deviceID
         let refreshed: RefreshResponse = try await post(
             path: "/api/v1/auth/refresh",
-            body: RefreshRequest(deviceID: configuration.deviceID, refreshToken: refreshToken),
+            body: RefreshRequest(deviceID: refreshDeviceID, refreshToken: refreshToken),
             baseURL: baseURL
         )
         await recordOutcome(peerAddresses: refreshed.peerAddresses, successfulURL: baseURL.absoluteString)
@@ -1202,6 +1266,8 @@ struct HomeRailsResponse: Decodable, Sendable {
 
 public extension PlayarrAPIClient {
     /// Defaults for conformers (test doubles) that predate these endpoints.
+    func refresh(_ body: RefreshRequest) async throws -> RefreshResponse { throw APIError.invalidResponse }
+    func unlock(_ body: UnlockRequest) async throws -> RefreshResponse { throw APIError.invalidResponse }
     func fetchHomeRails() async throws -> [HomeRail] { [] }
     func fetchAvailabilityLag(id: UUID) async throws -> AvailabilityLag? { nil }
     func fetchHouseholdStatus() async throws -> HouseholdStatus? { nil }

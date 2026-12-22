@@ -95,6 +95,15 @@ namespace Playarr.Core.Models
         [JsonProperty("refresh_token")] public string RefreshToken { get; set; } = string.Empty;
     }
 
+    public sealed class UnlockRequest
+    {
+        [JsonProperty("device_id")] public Guid DeviceId { get; set; }
+
+        [JsonProperty("refresh_token")] public string RefreshToken { get; set; } = string.Empty;
+
+        [JsonProperty("pin")] public string Pin { get; set; } = string.Empty;
+    }
+
     public sealed class RefreshResponse
     {
         [JsonProperty("access_token")] public string AccessToken { get; set; } = string.Empty;

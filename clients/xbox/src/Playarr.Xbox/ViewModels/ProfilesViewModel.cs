@@ -43,6 +43,7 @@ namespace Playarr.Xbox.ViewModels
 
         private IReadOnlyList<AvailableProfile> _profiles = Array.Empty<AvailableProfile>();
         private bool _isLoading;
+        private bool _pinRequired;
         private string? _errorMessage;
 
         public ProfilesViewModel(XboxAppEnvironment environment)
@@ -67,6 +68,13 @@ namespace Playarr.Xbox.ViewModels
             private set => SetProperty(ref _isLoading, value);
         }
 
+        /// <summary>True when the server returned <c>403 pin_required</c> and the viewer must enter their profile PIN.</summary>
+        public bool PinRequired
+        {
+            get => _pinRequired;
+            private set => SetProperty(ref _pinRequired, value);
+        }
+
         /// <summary>Set when <see cref="LoadAsync"/> fails; <c>null</c> otherwise.</summary>
         public string? ErrorMessage
         {
@@ -77,15 +85,40 @@ namespace Playarr.Xbox.ViewModels
         /// <summary>Retries a failed load. Wired to ProfilesPage's retry button.</summary>
         public void Retry() => _ = LoadAsync();
 
+        /// <summary>Unlocks a PIN-locked session and reloads profiles. Returns an error message on failure, or <c>null</c> on success.</summary>
+        public async Task<string?> UnlockAsync(string pin)
+        {
+            try
+            {
+                await _environment.UnlockCurrentSessionAsync(pin);
+                PinRequired = false;
+                await LoadAsync();
+                return null;
+            }
+            catch (ApiException error)
+            {
+                return error.DisplayMessage;
+            }
+            catch (Exception error)
+            {
+                return error.Message;
+            }
+        }
+
         private async Task LoadAsync()
         {
             IsLoading = true;
             ErrorMessage = null;
+            PinRequired = false;
 
             try
             {
                 var profiles = await _environment.ApiClient.ListProfilesAsync();
                 Profiles = new List<AvailableProfile>(profiles);
+            }
+            catch (ApiException error) when (error.IsPinRequired)
+            {
+                PinRequired = true;
             }
             catch (ApiException error)
             {

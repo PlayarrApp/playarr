@@ -34,13 +34,14 @@ public class IssuerAndUserSafetyTests
     }
     static KnownServerGroup Same() => new() { Servers = { new KnownServer { Url = "https://wan.example", PeerNodeId = Issuer }, new KnownServer { Url = "http://lan.example", PeerNodeId = Issuer } } };
 
-    // F1 flipped: same-node 401 + unreachable now clears and falls back
+    // F1: same-node 401 + unreachable clears session and surfaces 401 without credential-less login fallback
     [Fact] public async Task F1_same_node_rejection_wins()
     {
         var (api, store, h) = await Make(r => r.RequestUri!.Host == "lan.example" ? throw new HttpRequestException("no route") : U(), TimeSpan.FromMinutes(-5), Same());
-        await Record.ExceptionAsync(() => api.ListProfilesAsync());
+        var e = await Assert.ThrowsAsync<ApiException>(() => api.ListProfilesAsync());
+        Assert.Equal(HttpStatusCode.Unauthorized, e.StatusCode);
         Assert.Null(await store.GetSessionAsync());
-        Assert.Contains("wan.example/api/v1/auth/login", h.Hits);
+        Assert.DoesNotContain(h.Hits, x => x.EndsWith("/auth/login"));
     }
 
     // F1 residual: BaseUrl is ANOTHER node (401: token unknown there), issuer node briefly unreachable -> expected: keep session

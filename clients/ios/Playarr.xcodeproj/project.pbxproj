@@ -37,7 +37,6 @@
 		BDF8BDF21B4FCDC9E18F7738 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBB44F26E3979A87C5554E13 /* DownloadsView.swift */; };
 		BEFB5AF3F0944B968C99E53C /* UpdateGateView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5905B69C766B1157D73EDD12 /* UpdateGateView.swift */; };
 		C52A560C0A86D9A0D79C21BD /* InstalledAppVersion.swift in Sources */ = {isa = PBXBuildFile; fileRef = 19C0C6071B91E0F8D40D6B86 /* InstalledAppVersion.swift */; };
-		C5E38504D5673A40DC4FF774 /* KeychainTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 256FA958B3E9337D14D9356B /* KeychainTokenStore.swift */; };
 		CA4C4FB65BAB102B1789FF4E /* PlayarrKit in Frameworks */ = {isa = PBXBuildFile; productRef = 508755099FF1F485A8C85771 /* PlayarrKit */; };
 		CB69E35C9C56E7AA3C8363A0 /* PlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F55C2EDD38D3EE78CF143BE1 /* PlayerView.swift */; };
 		8D3499FB09698273DF7FC721 /* EndOfPlaybackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BAD829AFB7E4361822926692 /* EndOfPlaybackView.swift */; };
@@ -70,7 +69,6 @@
 		19C0C6071B91E0F8D40D6B86 /* InstalledAppVersion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstalledAppVersion.swift; sourceTree = "<group>"; };
 		22FB21E00BEA101D1E185EFF /* OpenAPISchemasTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAPISchemasTests.swift; sourceTree = "<group>"; };
 		238F31E1B80D5BD46ACA0808 /* ProfilesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfilesView.swift; sourceTree = "<group>"; };
-		256FA958B3E9337D14D9356B /* KeychainTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTokenStore.swift; sourceTree = "<group>"; };
 		29A9D57FC10AED2B09ABD965 /* WorkDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkDetailView.swift; sourceTree = "<group>"; };
 		2A73338120C9A2894BEBC4E8 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		2B48D116EE8D11FAE6A0A000 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -161,7 +159,6 @@
 				89F1509B39B1998BDD5D9378 /* AppDelegate.swift */,
 				350D67A8517F32D1F1E146CE /* AppEnvironment.swift */,
 				19C0C6071B91E0F8D40D6B86 /* InstalledAppVersion.swift */,
-				256FA958B3E9337D14D9356B /* KeychainTokenStore.swift */,
 				55BE188FEDD01B033F5E6267 /* LoginServerURL.swift */,
 				FA66C57D4FF6A01B89E42B00 /* ViewModels */,
 				B88B0E94A23425D8EDB5A6C8 /* Views */,
@@ -373,7 +370,6 @@
 				657F93598CE6544E7B59B2F4 /* HomeView.swift in Sources */,
 				407D1941BCB0AD337DF28C76 /* HomeViewModel.swift in Sources */,
 				C52A560C0A86D9A0D79C21BD /* InstalledAppVersion.swift in Sources */,
-				C5E38504D5673A40DC4FF774 /* KeychainTokenStore.swift in Sources */,
 				BCBB4B4AA4EEB3CD63C291F5 /* LibraryView.swift in Sources */,
 				3E14032EE33E2BB498FC281B /* LibraryViewModel.swift in Sources */,
 				E52095CEE58BB07403C84780 /* LoginServerURL.swift in Sources */,

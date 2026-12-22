@@ -47,6 +47,7 @@ namespace Playarr.Xbox.Views
     public sealed partial class ProfilesPage : Page
     {
         private readonly ProfilesViewModel _viewModel;
+        private bool _showingPinDialog;
 
         public ProfilesPage()
         {
@@ -97,6 +98,12 @@ namespace Playarr.Xbox.Views
             foreach (var profile in _viewModel.Profiles)
             {
                 ProfilesPanel.Children.Add(BuildProfileTile(profile));
+            }
+
+            if (_viewModel.PinRequired)
+            {
+                _ = PromptForPinUnlockAsync();
+                return;
             }
 
             if (!hasError && !_viewModel.IsLoading)
@@ -446,5 +453,59 @@ namespace Playarr.Xbox.Views
         }
 
         private void RetryButton_Click(object sender, RoutedEventArgs e) => _viewModel.Retry();
+
+        private async System.Threading.Tasks.Task PromptForPinUnlockAsync()
+        {
+            if (_showingPinDialog) return;
+            _showingPinDialog = true;
+            try
+            {
+                string? inlineError = null;
+                while (_viewModel.PinRequired)
+                {
+                    var pinBox = new PasswordBox { MaxLength = 4, PlaceholderText = "4-digit PIN" };
+                    var errorBlock = new TextBlock
+                    {
+                        Text = inlineError ?? string.Empty,
+                        Visibility = string.IsNullOrEmpty(inlineError) ? Visibility.Collapsed : Visibility.Visible,
+                        Foreground = new SolidColorBrush(Windows.UI.Colors.IndianRed),
+                        TextWrapping = TextWrapping.Wrap,
+                    };
+                    var panel = new StackPanel { Spacing = 12 };
+                    panel.Children.Add(new TextBlock
+                    {
+                        Text = "Enter your 4-digit profile PIN to unlock this session.",
+                        TextWrapping = TextWrapping.Wrap,
+                    });
+                    panel.Children.Add(pinBox);
+                    panel.Children.Add(errorBlock);
+
+                    var dialog = new ContentDialog
+                    {
+                        Title = "Profile PIN required",
+                        Content = panel,
+                        PrimaryButtonText = "Unlock",
+                        CloseButtonText = "Sign out",
+                    };
+                    var result = await dialog.ShowAsync();
+                    if (result != ContentDialogResult.Primary)
+                    {
+                        App.Environment.SignOut();
+                        App.Navigation.Navigate(typeof(LoginPage));
+                        return;
+                    }
+
+                    inlineError = await _viewModel.UnlockAsync(pinBox.Password);
+                    if (inlineError is null)
+                    {
+                        return;
+                    }
+                }
+            }
+            finally
+            {
+                _showingPinDialog = false;
+            }
+        }
     }
 }

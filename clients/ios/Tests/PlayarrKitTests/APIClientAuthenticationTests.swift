@@ -371,7 +371,7 @@ final class APIClientAuthenticationTests: XCTestCase {
         )
     }
 
-    func testExhaustedSameNodeRefreshFallsThroughToAnyNodeLogin() async throws {
+    func testExhaustedSameNodeRefreshClearsSessionWithoutCredentialLessLogin() async throws {
         let nodeA = UUID()
         let nodeB = UUID()
         let store = TestTokenStore(
@@ -390,19 +390,15 @@ final class APIClientAuthenticationTests: XCTestCase {
             ])
         )
 
+        var refreshedHosts: [String] = []
         var loggedInHosts: [String] = []
         URLProtocolStub.handler = { request in
             switch request.url!.path {
             case "/api/v1/auth/refresh":
-                // Every same-node candidate (nodeA's two addresses) fails --
-                // this token is dead everywhere it could possibly still work.
+                refreshedHosts.append(request.url!.host!)
                 return Self.response(request, status: 401, json: #"{"error":"unauthorized","message":"nope"}"#)
             case "/api/v1/auth/login":
-                let host = request.url!.host!
-                loggedInHosts.append(host)
-                guard host == "node-b.invalid" else {
-                    return Self.response(request, status: 401, json: #"{"error":"unauthorized","message":"nope"}"#)
-                }
+                loggedInHosts.append(request.url!.host!)
                 return Self.response(
                     request,
                     json: #"{"access_token":"access-fresh","refresh_token":"refresh-fresh","token_type":"Bearer","expires_in":900,"user_id":"00000000-0000-0000-0000-000000000001"}"#
@@ -413,13 +409,17 @@ final class APIClientAuthenticationTests: XCTestCase {
         }
 
         let client = makeClient(baseURL: "https://primary.invalid", store: store, serverGroupStore: serverGroupStore)
-        let headers = try await client.playbackRequestHeaders()
+        do {
+            _ = try await client.playbackRequestHeaders()
+            XCTFail("expected unauthorized refresh failure")
+        } catch APIError.unauthorized {
+            // Expected
+        }
 
-        XCTAssertEqual(headers["Authorization"], "Bearer access-fresh")
-        // Unlike refresh, the credential-less login fallback is valid at any
-        // node (accounts/policies sync) -- it must reach node-b even though
-        // refresh never touched it.
-        XCTAssertEqual(loggedInHosts, ["primary.invalid", "node-a-alt.invalid", "node-b.invalid"])
+        XCTAssertEqual(refreshedHosts, ["primary.invalid", "node-a-alt.invalid"])
+        XCTAssertTrue(loggedInHosts.isEmpty, "definitively rejected stored session must never fall through to credential-less login")
+        let remainingSession = await store.currentSession()
+        XCTAssertNil(remainingSession)
     }
 
     func testRefreshIsInertAcrossAGroupWithNoRecordedPeerAttribution() async throws {
@@ -449,30 +449,132 @@ final class APIClientAuthenticationTests: XCTestCase {
                 refreshedHosts.append(request.url!.host!)
                 return Self.response(request, status: 401, json: #"{"error":"unauthorized","message":"nope"}"#)
             case "/api/v1/auth/login":
-                let host = request.url!.host!
-                loggedInHosts.append(host)
-                guard host == "unattributed-alt.invalid" else {
-                    return Self.response(request, status: 401, json: #"{"error":"unauthorized","message":"nope"}"#)
-                }
-                return Self.response(
-                    request,
-                    json: #"{"access_token":"access-fresh","refresh_token":"refresh-fresh","token_type":"Bearer","expires_in":900,"user_id":"00000000-0000-0000-0000-000000000001"}"#
-                )
+                loggedInHosts.append(request.url!.host!)
+                return Self.response(request, status: 401, json: #"{"error":"unauthorized","message":"nope"}"#)
             default:
                 return Self.response(request, status: 404, json: #"{"error":"not_found","message":"unexpected path"}"#)
             }
         }
 
         let client = makeClient(baseURL: "https://primary.invalid", store: store, serverGroupStore: serverGroupStore)
-        let headers = try await client.playbackRequestHeaders()
+        do {
+            _ = try await client.playbackRequestHeaders()
+            XCTFail("expected unauthorized refresh failure")
+        } catch APIError.unauthorized {
+            // Expected
+        }
 
-        XCTAssertEqual(headers["Authorization"], "Bearer access-fresh")
         // No attribution means no confidently-same-node candidate exists --
         // refresh degrades to just the primary address, never the
         // unattributed alternate.
         XCTAssertEqual(refreshedHosts, ["primary.invalid"])
-        // Login, unaffected by attribution, still retries the whole group.
-        XCTAssertEqual(loggedInHosts, ["primary.invalid", "unattributed-alt.invalid"])
+        XCTAssertTrue(loggedInHosts.isEmpty)
+    }
+
+    func testRefreshUsesDeviceIDClaimFromAccessToken() async throws {
+        let pairedDeviceID = UUID(uuidString: "11111111-2222-3333-4444-555555555555")!
+        let store = TestTokenStore(
+            session: StoredAuthSession(
+                accessToken: Self.fakeAccessToken(issuer: "playarr", deviceID: pairedDeviceID.uuidString),
+                refreshToken: "refresh-paired",
+                tokenType: "Bearer",
+                expiresAt: .distantPast
+            )
+        )
+        var capturedBody = ""
+        URLProtocolStub.handler = { request in
+            XCTAssertEqual(request.url?.path, "/api/v1/auth/refresh")
+            capturedBody = String(decoding: Self.bodyData(for: request), as: UTF8.self)
+            return Self.response(
+                request,
+                json: #"{"access_token":"access-new","refresh_token":"refresh-new","token_type":"Bearer","expires_in":900,"user_id":"00000000-0000-0000-0000-000000000001"}"#
+            )
+        }
+
+        let headers = try await makeClient(store: store).playbackRequestHeaders()
+        XCTAssertEqual(headers["Authorization"], "Bearer access-new")
+        XCTAssertTrue(
+            capturedBody.lowercased().contains(pairedDeviceID.uuidString.lowercased()),
+            "refresh must send the device_id claim from the stored access token, not the local install UUID"
+        )
+    }
+
+    func testRefreshTimeoutKeepsSessionAndReturnsValidTokenWithoutLogin() async throws {
+        let validSession = StoredAuthSession(
+            accessToken: "still-valid-access",
+            refreshToken: "refresh-keep",
+            tokenType: "Bearer",
+            expiresAt: Date().addingTimeInterval(60)
+        )
+        let store = TestTokenStore(session: validSession)
+        var loginCalled = false
+        URLProtocolStub.handler = { request in
+            if request.url?.path == "/api/v1/auth/login" {
+                loginCalled = true
+            }
+            throw URLError(.timedOut)
+        }
+
+        let headers = try await makeClient(store: store).playbackRequestHeaders()
+        XCTAssertEqual(headers["Authorization"], "Bearer still-valid-access")
+        XCTAssertFalse(loginCalled)
+        let remaining = await store.currentSession()
+        XCTAssertEqual(remaining, validSession)
+    }
+
+    func testRefresh503KeepsExpiredSessionAndSurfacesErrorWithoutLogin() async throws {
+        let expiredSession = StoredAuthSession(
+            accessToken: "expired-access",
+            refreshToken: "refresh-keep",
+            tokenType: "Bearer",
+            expiresAt: .distantPast
+        )
+        let store = TestTokenStore(session: expiredSession)
+        var loginCalled = false
+        URLProtocolStub.handler = { request in
+            if request.url?.path == "/api/v1/auth/login" {
+                loginCalled = true
+            }
+            return Self.response(request, status: 503, json: #"{"error":"unavailable","message":"restarting"}"#)
+        }
+
+        do {
+            _ = try await makeClient(store: store).playbackRequestHeaders()
+            XCTFail("expected 503 error")
+        } catch APIError.http(let status, _, _) {
+            XCTAssertEqual(status, 503)
+        }
+        XCTAssertFalse(loginCalled)
+        let remaining = await store.currentSession()
+        XCTAssertEqual(remaining, expiredSession)
+    }
+
+    func testRefreshPinRequiredKeepsSessionWithoutLogin() async throws {
+        let session = StoredAuthSession(
+            accessToken: "expired-access",
+            refreshToken: "refresh-keep",
+            tokenType: "Bearer",
+            expiresAt: .distantPast
+        )
+        let store = TestTokenStore(session: session)
+        var loginCalled = false
+        URLProtocolStub.handler = { request in
+            if request.url?.path == "/api/v1/auth/login" {
+                loginCalled = true
+            }
+            return Self.response(request, status: 403, json: #"{"error":"pin_required","message":"PIN required"}"#)
+        }
+
+        do {
+            _ = try await makeClient(store: store).playbackRequestHeaders()
+            XCTFail("expected 403 pin_required")
+        } catch APIError.http(let status, let body, _) {
+            XCTAssertEqual(status, 403)
+            XCTAssertEqual(body?.error, "pin_required")
+        }
+        XCTAssertFalse(loginCalled)
+        let remaining = await store.currentSession()
+        XCTAssertEqual(remaining, session)
     }
 
     private func makeClient(store: TestTokenStore) -> APIClient {
@@ -518,11 +620,11 @@ final class APIClientAuthenticationTests: XCTestCase {
     /// `String.split(separator:)` drops empty trailing subsequences by
     /// default, which would otherwise make this look like a two-segment
     /// (malformed) token to `JWTClaims`.
-    private static func fakeAccessToken(issuer: String) -> String {
+    private static func fakeAccessToken(issuer: String, deviceID: String = UUID().uuidString) -> String {
         let header = try! JSONSerialization.data(withJSONObject: ["alg": "none", "typ": "JWT"])
         let payload = try! JSONSerialization.data(withJSONObject: [
             "sub": UUID().uuidString,
-            "device_id": UUID().uuidString,
+            "device_id": deviceID,
             "session_id": UUID().uuidString,
             "iss": issuer,
             "iat": 0,

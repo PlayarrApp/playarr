@@ -14,7 +14,7 @@
  * un-parameterised on `fetchImpl` since production never needs to override
  * it -- always resolves to RN's global `fetch`.
  */
-import type {ApiClient} from '@playarr-tv/api-client';
+import {ApiError, type ApiClient} from '@playarr-tv/api-client';
 import type {DeviceTokenSuccess} from '@playarr-tv/device-auth';
 import {readKnownServers} from '@playarr-tv/domain';
 import {TokenStore} from '@playarr-tv/device-auth';
@@ -294,5 +294,31 @@ describe('ensureFireTvAccessToken', () => {
     await ensureFireTvAccessToken(client, store);
 
     expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to credential-less login after a refused refresh', async () => {
+    const store = new TokenStore();
+    store.set({
+      accessToken: fakeAccessToken({sub: 'user-1', device_id: 'server-assigned-device-1'}),
+      refreshToken: 'revoked-refresh-token',
+      tokenType: 'Bearer',
+      expiresAt: Date.now() - 1_000,
+    });
+
+    const refresh = jest.fn(async () => {
+      throw new ApiError(401, 'unauthorized', null);
+    });
+    const login = jest.fn(async () => ({
+      access_token: 'unexpected-admin-token',
+      refresh_token: 'unexpected-admin-refresh',
+      token_type: 'Bearer',
+      expires_in: 900,
+      user_id: 'admin-user',
+    }));
+    const client = {refresh, login} as unknown as ApiClient;
+
+    await expect(ensureFireTvAccessToken(client, store)).rejects.toBeInstanceOf(ApiError);
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(login).not.toHaveBeenCalled();
   });
 });
