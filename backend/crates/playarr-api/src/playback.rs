@@ -691,6 +691,10 @@ pub async fn update_watch_progress_handler(
         .await
         .ok_or_else(|| ApiError::not_found(format!("unknown media file {media_file_id}")))?;
     crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file).await?;
+    state
+        .household
+        .record_served(&streaming.policy, streaming.user_id)
+        .await;
     let position_ms = if body.duration_ms > 0 {
         body.position_ms.min(body.duration_ms)
     } else {

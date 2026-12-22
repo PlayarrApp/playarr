@@ -1242,30 +1242,100 @@ pub(crate) async fn serve_file(
     Ok(response.map(axum::body::Body::new))
 }
 
-/// Counts only response-body chunks that Axum actually pulls from the file
-/// stream. This keeps a playback session's byte total aligned with the
-/// ranges delivered to the player instead of guessing from runtime or the
-/// source file's full size.
+/// Counts response-body chunks that Axum actually pulls from a direct-play file
+/// stream and enforces household daily budgets / access schedules while bytes
+/// flow. When the profile's time decision flips to blocked mid-stream, the
+/// response stream terminates with an I/O error instead of delivering the rest
+/// of the file.
+fn meter_direct_stream(
+    response: Response,
+    session_tracking: Option<(Arc<dyn playarr_telemetry::analytics::SessionRegistry>, Uuid)>,
+    household_tracking: Option<(
+        Arc<crate::household::HouseholdState>,
+        playarr_model::Policy,
+        Uuid,
+    )>,
+) -> Response {
+    if !response.status().is_success()
+        || (session_tracking.is_none() && household_tracking.is_none())
+    {
+        return response;
+    }
+
+    let (parts, body) = response.into_parts();
+    let last_tick = household_tracking
+        .as_ref()
+        .map(|(household, _, _)| household.now());
+    let stream = futures::stream::unfold(
+        (
+            body.into_data_stream(),
+            session_tracking,
+            household_tracking,
+            last_tick,
+            false,
+        ),
+        |(mut inner, session_tracking, household_tracking, mut last_tick, terminated)| async move {
+            if terminated {
+                return None;
+            }
+            let next = inner.next().await?;
+            match next {
+                Ok(chunk) => {
+                    if let Some((household, policy, user_id)) = &household_tracking {
+                        let now = household.now();
+                        let should_check =
+                            last_tick.is_none_or(|prev| (now - prev).num_seconds() >= 1);
+                        if should_check {
+                            last_tick = Some(now);
+                            household.record_stream_served(policy, *user_id).await;
+                            if let Err(blocked) =
+                                household.ensure_time_allowed(policy, *user_id).await
+                            {
+                                let err = std::io::Error::new(
+                                    std::io::ErrorKind::PermissionDenied,
+                                    blocked.body.message,
+                                );
+                                return Some((
+                                    Err(err),
+                                    (inner, session_tracking, household_tracking, last_tick, true),
+                                ));
+                            }
+                        }
+                    }
+                    if let Some((registry, session_id)) = &session_tracking {
+                        let chunk_len = chunk.len() as u64;
+                        registry.update(*session_id, &|session| {
+                            session.bytes_streamed =
+                                session.bytes_streamed.saturating_add(chunk_len);
+                        });
+                    }
+                    Some((
+                        Ok(chunk),
+                        (
+                            inner,
+                            session_tracking,
+                            household_tracking,
+                            last_tick,
+                            false,
+                        ),
+                    ))
+                }
+                Err(err) => Some((
+                    Err(std::io::Error::other(err)),
+                    (inner, session_tracking, household_tracking, last_tick, true),
+                )),
+            }
+        },
+    );
+    Response::from_parts(parts, axum::body::Body::from_stream(stream))
+}
+
 fn track_streamed_bytes(
     response: Response,
     session_registry: Arc<dyn playarr_telemetry::analytics::SessionRegistry>,
     session_id: Uuid,
 ) -> Response {
-    if !response.status().is_success() {
-        return response;
-    }
-
-    let (parts, body) = response.into_parts();
-    let stream = body.into_data_stream().map(move |result| {
-        if let Ok(chunk) = &result {
-            let chunk_len = chunk.len() as u64;
-            session_registry.update(session_id, &|session| {
-                session.bytes_streamed = session.bytes_streamed.saturating_add(chunk_len);
-            });
-        }
-        result
-    });
-    Response::from_parts(parts, axum::body::Body::from_stream(stream))
+    meter_direct_stream(response, Some((session_registry, session_id)), None)
 }
 
 const PLAYBACK_SESSION_COOKIE_NAME: &str = "playarr_playback_session";
@@ -1403,18 +1473,23 @@ pub async fn stream_media_handler(
     let candidate_session = query
         .playback_session_id
         .and_then(|session_id| state.session_registry.get(session_id));
-    let tracking_session_id = if let Some(streaming) = streaming {
+    let (tracking_session_id, household_tracking) = if let Some(streaming) = streaming {
         crate::auth_extractor::ensure_media_access(&state, &streaming, &media_file).await?;
         state
             .household
             .record_served(&streaming.policy, streaming.user_id)
             .await;
 
-        candidate_session
+        let tracking_id = candidate_session
             .filter(|session| {
                 session.user_id == streaming.user_id && session.media_file_id == media_file_id
             })
-            .map(|session| session.id)
+            .map(|session| session.id);
+        let user_id = streaming.user_id;
+        let policy = streaming.policy.clone();
+        let household = crate::household::HouseholdState::needs_time_metering(&policy)
+            .then(|| (state.household.clone(), policy, user_id));
+        (tracking_id, household)
     } else {
         let session_id = query.playback_session_id.ok_or_else(|| {
             ApiError::new(
@@ -1449,17 +1524,18 @@ pub async fn stream_media_handler(
             .household
             .record_served(&policy, session.user_id)
             .await;
-        Some(session_id)
+        let household = crate::household::HouseholdState::needs_time_metering(&policy)
+            .then(|| (state.household.clone(), policy, session.user_id));
+        (Some(session_id), household)
     };
 
     let resolved_path = playarr_model::resolve_media_path(&media_file.path);
     let response = serve_file(&resolved_path, request).await?;
-    Ok(match tracking_session_id {
-        Some(session_id) => {
-            track_streamed_bytes(response, state.session_registry.clone(), session_id)
-        }
-        None => response,
-    })
+    Ok(meter_direct_stream(
+        response,
+        tracking_session_id.map(|id| (state.session_registry.clone(), id)),
+        household_tracking,
+    ))
 }
 
 // ---------------------------------------------------------------------
@@ -2103,10 +2179,12 @@ pub async fn peer_stream_media_handler(
         })?;
 
     let response = serve_file(&resolved_path, synthetic_request).await?;
-    Ok(track_streamed_bytes(
+    let household_tracking = crate::household::HouseholdState::needs_time_metering(&policy)
+        .then(|| (state.household.clone(), policy, session.user_id));
+    Ok(meter_direct_stream(
         response,
-        state.session_registry.clone(),
-        session.id,
+        Some((state.session_registry.clone(), session.id)),
+        household_tracking,
     ))
 }
 

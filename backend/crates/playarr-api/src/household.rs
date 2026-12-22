@@ -222,9 +222,30 @@ impl HouseholdState {
         blocked_error(state.decision)
     }
 
+    /// Returns `true` when `policy` has a daily watch budget or access
+    /// schedule that must be enforced while a long direct-play stream runs.
+    pub fn needs_time_metering(policy: &Policy) -> bool {
+        !policy.is_admin
+            && (policy.household.daily_budget_minutes.is_some() || policy.access_schedule.is_some())
+    }
+
     /// Counts served media against the profile's daily budget. Called by
     /// the media-delivery routes; a no-op for profiles without a budget.
     pub async fn record_served(&self, policy: &Policy, user_id: Uuid) {
+        self.record_served_inner(policy, user_id, 1).await;
+    }
+
+    /// Counts active direct-play stream progress against the profile's daily
+    /// budget. Unlike discrete requests where a large gap between requests
+    /// implies idle time (charged as 1 s), a gap above `MAX_CHARGE_GAP_SECONDS`
+    /// between chunks of one open stream is capped at `MAX_CHARGE_GAP_SECONDS`
+    /// so burst-buffering players cannot bypass the budget.
+    pub async fn record_stream_served(&self, policy: &Policy, user_id: Uuid) {
+        self.record_served_inner(policy, user_id, MAX_CHARGE_GAP_SECONDS)
+            .await;
+    }
+
+    async fn record_served_inner(&self, policy: &Policy, user_id: Uuid, over_gap_charge: i64) {
         if policy.is_admin || policy.household.daily_budget_minutes.is_none() {
             return;
         }
@@ -248,7 +269,7 @@ impl HouseholdState {
                 (day.clone(), 0)
             };
             let charge = if gap > MAX_CHARGE_GAP_SECONDS {
-                1
+                over_gap_charge
             } else {
                 gap.max(0)
             };

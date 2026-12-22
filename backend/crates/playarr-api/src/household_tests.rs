@@ -690,6 +690,151 @@ async fn playback_crossing_the_daily_budget_stops_at_the_next_request() {
     assert!((5..=8).contains(&step), "blocked at request {step}");
 }
 
+async fn seed_large_playable(
+    state: &TestState,
+    work_id: Uuid,
+    instance: Uuid,
+    size_bytes: usize,
+) -> MediaFile {
+    let path = std::env::temp_dir().join(format!("playarr-household-large-{}.mp4", Uuid::new_v4()));
+    std::fs::write(&path, vec![0x5Au8; size_bytes]).unwrap();
+    let file = MediaFile {
+        id: Uuid::new_v4(),
+        work_id,
+        leaf_ref: LeafRef::Work,
+        path,
+        container: "mp4".to_string(),
+        codec: "h264".to_string(),
+        bitrate: Some(4_000_000),
+        duration_ms: Some(3_600_000),
+        size_bytes: size_bytes as u64,
+        source_instance_id: instance,
+        source_file_id: Some(Uuid::new_v4().to_string()),
+    };
+    state.media_file_repo.create(&file).await.unwrap();
+    state.media_files.insert(file.clone());
+    file
+}
+
+#[tokio::test]
+async fn direct_play_single_long_response_charges_daily_budget_and_terminates_when_exhausted() {
+    use futures::StreamExt;
+
+    let (router, state) = test_state().await;
+    state.clock.set(saturday_noon());
+    let instance = Uuid::new_v4();
+    let work = seed_movie_with_tags(&state, "Movie Direct Budget", &["rating:G"]).await;
+    // 512 KiB ensures ServeFile yields multiple 64 KiB chunks in one HTTP response.
+    let total_bytes = 512 * 1024;
+    let file = seed_large_playable(&state, work, instance, total_bytes).await;
+    let child = Uuid::new_v4();
+    seed_policy_user(&state, child, |p| {
+        p.library_allow = vec![instance];
+        p.household.daily_budget_minutes = Some(1);
+    })
+    .await;
+    let token = mint_access_token(&state, child);
+
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/media/{}/stream", file.id))
+                .header("Authorization", bearer_header(&token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut stream = response.into_body().into_data_stream();
+    let mut delivered = 0usize;
+    let mut terminated_early = false;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(chunk) => {
+                delivered += chunk.len();
+                state.clock.advance(Duration::seconds(20));
+            }
+            Err(_) => {
+                terminated_early = true;
+                break;
+            }
+        }
+    }
+
+    let _ = std::fs::remove_file(&file.path);
+    assert!(
+        terminated_early && delivered < total_bytes,
+        "one long direct-play response must terminate once the 60s daily budget runs out (delivered {delivered}/{total_bytes})"
+    );
+    let (status, status_body) = get(&router, &token, "/api/v1/household/status").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(status_body["state"], "budget_exhausted");
+    assert_eq!(status_body["remaining_seconds"], 0);
+}
+
+#[tokio::test]
+async fn direct_play_single_long_response_terminates_when_schedule_window_closes() {
+    use futures::StreamExt;
+
+    let (router, state) = test_state().await;
+    state
+        .clock
+        .set(Utc.with_ymd_and_hms(2026, 10, 3, 19, 59, 0).unwrap());
+    let instance = Uuid::new_v4();
+    let work = seed_movie_with_tags(&state, "Movie Direct Schedule", &["rating:G"]).await;
+    let total_bytes = 512 * 1024;
+    let file = seed_large_playable(&state, work, instance, total_bytes).await;
+    let child = Uuid::new_v4();
+    seed_policy_user(&state, child, |p| {
+        p.library_allow = vec![instance];
+        p.access_schedule = Some(vec![saturday_window(8 * 60, 20 * 60)]);
+    })
+    .await;
+    let token = mint_access_token(&state, child);
+
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(format!("/api/v1/media/{}/stream", file.id))
+                .header("Authorization", bearer_header(&token))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let mut stream = response.into_body().into_data_stream();
+    let first_chunk = stream.next().await.expect("first chunk").expect("chunk ok");
+    let mut delivered = first_chunk.len();
+    assert!(delivered < total_bytes);
+
+    // Window closes at 20:00; advancing to 20:01 must abort the open stream.
+    state.clock.advance(Duration::minutes(2));
+    let mut terminated_early = false;
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(chunk) => delivered += chunk.len(),
+            Err(_) => {
+                terminated_early = true;
+                break;
+            }
+        }
+    }
+
+    let _ = std::fs::remove_file(&file.path);
+    assert!(
+        terminated_early && delivered < total_bytes,
+        "one long direct-play response must terminate when the access schedule window ends (delivered {delivered}/{total_bytes})"
+    );
+}
+
 #[tokio::test]
 async fn concurrent_devices_draw_on_one_budget_and_are_not_double_charged() {
     let (router, state) = test_state().await;
