@@ -980,7 +980,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil  # Roku pixel-sampling needs ffmpeg; Harmony wall tests need Pillow
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil python3-numpy  # Roku pixel-sampling needs ffmpeg; Harmony wall tests need Pillow; nogreen.py needs numpy
           npm ci --no-audit --no-fund
 
       - name: Test (test:suite plus driver, Sailfish, and tablet guard tests)

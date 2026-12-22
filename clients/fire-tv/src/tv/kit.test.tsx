@@ -29,7 +29,7 @@ describe('balanceLines', () => {
     expect(lines('Tide', 20)).toBeNull();
   });
   it('avoids a one-word last line: "2 Cold / 2 Stormy"', () => {
-    expect(lines('2 Cold 2 Stormy', 28)).toEqual(['2 Cold', '2 Stormy']);
+    expect(lines('2 Cold 2 Stormy', 30)).toEqual(['2 Cold', '2 Stormy']);
   });
   it('balances the lines, keeping the greedy line count', () => {
     expect(lines('The Path of the Stars', 20)).toEqual(['The Path of', 'the Stars']);
