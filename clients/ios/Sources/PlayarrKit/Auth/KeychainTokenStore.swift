@@ -23,7 +23,7 @@ public actor KeychainTokenStore: AccessTokenProviding {
     private var cachedSession: StoredAuthSession?
     /// Snapshot of the session loaded (or migrated) at initialisation time,
     /// readable synchronously without crossing actor isolation.
-    public let initialSession: StoredAuthSession?
+    nonisolated public let initialSession: StoredAuthSession?
     #if targetEnvironment(simulator)
     private let simulatorDefaults: UserDefaults
     private let simulatorDefaultsKey: String
