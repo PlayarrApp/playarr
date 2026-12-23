@@ -4146,14 +4146,29 @@ body[data-input-mode="remote"] .player-seek-track:focus .player-seek-thumb {
   opacity: 0.22;
 }
 
+/* Opaque exact-colour stops fading to transparent: a translucent stop over a surface-coloured layer is dithered by
+   Chromium 85 to 94 (checkerboard of two neighbouring levels) and drawn flat by Chromium 151, so TV engines and the web
+   reference disagree on every pixel. Opaque stops rasterise identically in every engine. */
 .tv-stage-wash {
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
   background:
-    linear-gradient(90deg, color-mix(in srgb, var(--surface) 94%, transparent) 0%, color-mix(in srgb, var(--surface) 90%, transparent) 36%, transparent 52%),
-    linear-gradient(270deg, color-mix(in srgb, var(--surface) 50%, transparent) 0%, transparent 34%);
+    linear-gradient(90deg, var(--surface) 0%, var(--surface) 36%, transparent 52%),
+    linear-gradient(270deg, var(--surface) 0%, transparent 17%);
+}
+
+/* The TV stage (exactly 1920x1080) draws the wash from one pre-rendered alpha row (scripts/generate-gradient-assets.mjs): the CSS
+   ramps are dithered per engine, a decoded PNG is the same bytes everywhere. Other viewports keep the CSS gradients. */
+@media (width: 1920px) and (height: 1080px) {
+  .tv-stage-wash {
+    background: url("../assets/gradients/stage-wash-light-1920.png") 0 0 / 100% 100% no-repeat;
+  }
+
+  :root[data-theme="dark"] .tv-stage-wash {
+    background: url("../assets/gradients/stage-wash-dark-1920.png") 0 0 / 100% 100% no-repeat;
+  }
 }
 
 /* The media-page kicker and the details-panel eyebrow. The page header subtitle is not part of this rule (it is the
@@ -5288,28 +5303,14 @@ body[data-input-mode="remote"] .player-seek-track:focus .player-seek-thumb {
   border-left: 0;
   border-right: 0;
   border-bottom: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--tv-rail-frost) 68%, transparent) 12%,
-    color-mix(in srgb, var(--tv-rail-frost) 88%, transparent) 34%,
-    color-mix(in srgb, var(--tv-rail-frost) 96%, transparent) 62%,
-    var(--tv-rail-frost) 100%
-  );
+  background: url("../assets/gradients/rail-frost-light-1248.png") 0 0 / 100% 100% no-repeat;
   box-shadow: none;
   backdrop-filter: none;
 }
 
 :root[data-theme="dark"] .tv-library-grid-panel {
   --tv-rail-frost: color-mix(in srgb, var(--surface-soft) 44%, var(--surface-strong));
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--tv-rail-frost) 72%, transparent) 12%,
-    color-mix(in srgb, var(--tv-rail-frost) 90%, transparent) 34%,
-    color-mix(in srgb, var(--tv-rail-frost) 97%, transparent) 62%,
-    var(--tv-rail-frost) 100%
-  );
+  background: url("../assets/gradients/rail-frost-dark-1248.png") 0 0 / 100% 100% no-repeat;
 }
 
 .tv-title-grid {
@@ -6183,14 +6184,7 @@ html body[data-input-mode] .tv-playlist-directory-card.tv-title-card:is(:focus-v
   overflow-x: hidden;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--tv-rail-frost) 68%, transparent) 12%,
-    color-mix(in srgb, var(--tv-rail-frost) 88%, transparent) 34%,
-    color-mix(in srgb, var(--tv-rail-frost) 96%, transparent) 62%,
-    var(--tv-rail-frost) 100%
-  );
+  background: url("../assets/gradients/rail-frost-light-1190.png") 0 0 / 100% 100% no-repeat;
   overscroll-behavior: contain;
   scroll-behavior: auto;
   scrollbar-width: none;
@@ -6198,14 +6192,7 @@ html body[data-input-mode] .tv-playlist-directory-card.tv-title-card:is(:focus-v
 
 :root[data-theme="dark"] .tv-home-rails {
   --tv-rail-frost: color-mix(in srgb, var(--surface-soft) 44%, var(--surface-strong));
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--tv-rail-frost) 72%, transparent) 12%,
-    color-mix(in srgb, var(--tv-rail-frost) 90%, transparent) 34%,
-    color-mix(in srgb, var(--tv-rail-frost) 97%, transparent) 62%,
-    var(--tv-rail-frost) 100%
-  );
+  background: url("../assets/gradients/rail-frost-dark-1190.png") 0 0 / 100% 100% no-repeat;
 }
 
 .tv-home-rails::-webkit-scrollbar {
@@ -6547,28 +6534,14 @@ html body[data-input-mode] .tv-playlist-directory-card.tv-title-card:is(:focus-v
   height: 100%;
   min-width: 0;
   overflow: hidden;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--tv-rail-frost) 68%, transparent) 12%,
-    color-mix(in srgb, var(--tv-rail-frost) 88%, transparent) 34%,
-    color-mix(in srgb, var(--tv-rail-frost) 96%, transparent) 62%,
-    var(--tv-rail-frost) 100%
-  );
+  background: url("../assets/gradients/rail-frost-light-1190.png") 0 0 / 100% 100% no-repeat;
   /* No entrance of its own: the route transition (page-layout.css) owns it. A base animation here replayed (translateX
      60px, from opacity 0) the moment the route token expired, and on every first paint. */
 }
 
 :root[data-theme="dark"] .tv-rail-surface {
   --tv-rail-frost: color-mix(in srgb, var(--surface-soft) 44%, var(--surface-strong));
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in srgb, var(--tv-rail-frost) 72%, transparent) 12%,
-    color-mix(in srgb, var(--tv-rail-frost) 90%, transparent) 34%,
-    color-mix(in srgb, var(--tv-rail-frost) 97%, transparent) 62%,
-    var(--tv-rail-frost) 100%
-  );
+  background: url("../assets/gradients/rail-frost-dark-1190.png") 0 0 / 100% 100% no-repeat;
 }
 
 .tv-rail-surface.is-vertical-tracks {
@@ -7260,8 +7233,20 @@ html body[data-input-mode] .tv-playlist-directory-card.tv-title-card:is(:focus-v
   }
 }
 
-.tv-search-form input::placeholder {
+/* The hint is real text (a placeholder is drawn by the engine and cannot be measured): it sits in the input's grid cell, below the caret. */
+.tv-search-form input,
+.tv-search-placeholder {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.tv-search-placeholder {
+  min-width: 0;
+  overflow: hidden;
   color: var(--ink-muted);
+  font-size: clamp(0.78rem, calc(0.92 * var(--vw)), 1.12rem);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .tv-search-form input::-webkit-search-cancel-button {
@@ -7533,8 +7518,34 @@ html body[data-input-mode] .tv-playlist-directory-card.tv-title-card:is(:focus-v
   content: "";
   pointer-events: none;
   background:
-    linear-gradient(90deg, color-mix(in srgb, var(--bg) 94%, transparent), transparent 25%),
-    linear-gradient(0deg, color-mix(in srgb, var(--bg) 90%, transparent), transparent 26%);
+    linear-gradient(90deg, var(--bg), transparent 25%),
+    linear-gradient(0deg, var(--bg), transparent 26%);
+}
+
+/* The TV stage (exactly 1920x1080) draws the page background and the ::before edge fades from one pre-rendered image
+   (scripts/generate-gradient-assets.mjs): CSS gradients are dithered per engine, a decoded PNG is the same bytes everywhere.
+   Every other viewport keeps the CSS gradients above (the image would stretch). */
+@media (width: 1920px) and (height: 1080px) {
+  .profiles-page {
+    background: url("../assets/gradients/profiles-bg-light-1920x1080.png") 0 0 / 100% 100% no-repeat;
+  }
+
+  :root[data-theme="dark"] .profiles-page {
+    background: url("../assets/gradients/profiles-bg-dark-1920x1080.png") 0 0 / 100% 100% no-repeat;
+  }
+
+  .profiles-page::before {
+    content: none;
+  }
+
+  /* The Sign in circle: its 242px padding box (the avatar width clamped to 244px, less the border) is one pre-rendered image. */
+  .profile-add .profile-avatar {
+    background: url("../assets/gradients/profile-add-light-242.png") 0 0 / 100% 100%;
+  }
+
+  :root[data-theme="dark"] .profile-add .profile-avatar {
+    background: url("../assets/gradients/profile-add-dark-242.png") 0 0 / 100% 100%;
+  }
 }
 
 .profiles-heading {
@@ -10950,9 +10961,13 @@ body[data-input-mode="remote"] .quality-matrix.is-player .quality-matrix-choice:
   z-index: -1;
   inset: -14% -22% -14% -40%;
   pointer-events: none;
-  background: linear-gradient(90deg, transparent 0%, var(--dp-scrim) 22%, var(--dp-scrim) 80%, transparent 100%);
-  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
-  mask-image: linear-gradient(180deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  /* Pre-rendered (scripts/generate-gradient-assets.mjs): the surface scrim at 94% between 22% and 80% across, faded to
+     transparent over the top and bottom 10% (the former edge mask), in one image. */
+  background: url("../assets/gradients/details-scrim-light-737x359.png") 0 0 / 100% 100% no-repeat;
+}
+
+:root[data-theme="dark"] .details-panel::before {
+  background: url("../assets/gradients/details-scrim-dark-737x359.png") 0 0 / 100% 100% no-repeat;
 }
 
 .details-panel h2,

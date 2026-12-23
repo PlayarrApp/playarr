@@ -29,6 +29,7 @@ enum DesignTokens {
             })
         }
 
+
         static let bg = adaptive(light: 0xf5f3f2, dark: 0x151315)
         static let surface = adaptive(light: 0xfbfaf9, dark: 0x1b181b)
         static let surfaceStrong = adaptive(light: 0xffffff, dark: 0x211d21)
@@ -177,7 +178,14 @@ enum DesignTokens {
         /// `0.4rem` ≈ 6.4px at 16px root
         static let navPaddingInline: CGFloat = 6
         /// Gap inside `.app-nav-group` (0.6rem)
-        static let navGroupGap: CGFloat = 10
+        static let navGroupGap: CGFloat = 9.6
+        /// Gap between `.app-nav-group` panels (web: 13.6)
+        static let navGroupSeparation: CGFloat = 13.6
+        /// `.app-nav-group` padding: 7.72 above and below, 6.75 at the sides (the panel is 77.5 wide)
+        static let navGroupPaddingV: CGFloat = 7.72
+        static let navGroupPaddingH: CGFloat = 6.75
+        /// The rail's scroll content starts this far under the shell inset (the first panel's top is then 119.1)
+        static let navRailScrollInset: CGFloat = 6
         static let navGroupRadius: CGFloat = 22
         static let navGroupPadding: CGFloat = 7
         static let userAvatarSize: CGFloat = 34
@@ -316,13 +324,11 @@ enum DesignTokens {
         static let searchPromptTopGap: CGFloat = 54
         /// Empty-state art circle: `clamp(86px, 8vw, 132px)` → 132
         static let searchEmptyArtSize: CGFloat = 132
-        /// Best AE empty-state circle centre @ 1920×1080 (full44/46 suite).
-        /// Circle-fit on SPA ref alone is ~(1378, 434) but that worsens AE;
-        /// layout centre that matches native chrome stack is ~(1226, 379).
-        static let searchEmptyCenterX: CGFloat = 1226
-        static let searchEmptyCenterY: CGFloat = 379
-        /// Gap between art and copy; 22 matches best AE (CSS clamp max 42 overshoots).
-        static let searchEmptyGap: CGFloat = 22
+        /// Empty-state circle centre @ 1920×1080 (web DOM: circle at 1124.6, 311.8, 132 wide).
+        static let searchEmptyCenterX: CGFloat = 1190.59
+        static let searchEmptyCenterY: CGFloat = 377.78
+        /// Gap between art and copy (CSS clamp max).
+        static let searchEmptyGap: CGFloat = 42
         /// Right rail is 62% of stage (`.tv-rail-surface` width).
         static let searchRailWidthFraction: CGFloat = 0.62
 
@@ -336,8 +342,8 @@ enum DesignTokens {
         static let libraryHeadingTop: CGFloat = 56
         /// Count label size ~ `clamp(0.5rem, 0.58vw, 0.72rem)` → 11
         static let libraryCountSize: CGFloat = 11
-        /// Grid panel width 65% (`.tv-library-grid-panel`)
-        static let libraryGridWidthFraction: CGFloat = 0.65
+        /// Grid panel width 62% (1190.4 from x 729.6, `.tv-library-grid-panel`)
+        static let libraryGridWidthFraction: CGFloat = 0.62
         /// First card art top-left (measured @ 1920×1080 SPA frame).
         static let libraryCardOriginX: CGFloat = 783.5
         static let libraryCardOriginY: CGFloat = 162

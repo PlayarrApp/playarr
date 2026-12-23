@@ -30,6 +30,7 @@ import {useTheme} from '../../theme/ThemeProvider';
 import {Button} from '../../tv/forms';
 import {BalancedT, Box, T, u} from '../../tv/kit';
 import {legacySnapshot, planItemActions} from '../../lib/calendarActions';
+import {lx} from '../../debug/layoutMarks';
 
 export type EntryStateName = 'inLibrary' | 'monitored' | 'notMonitored';
 
@@ -118,7 +119,7 @@ export function StatusPill({tone, label, size = 13.44}: {tone: EntryPillTone | '
       style={{
         height: u(26.6),
         paddingHorizontal: u(10.4),
-        borderRadius: 999,
+        borderRadius: u(13.3),
         borderWidth: 1,
         borderColor: mix(tint, 0.6),
         backgroundColor: blend(tint, colour.surface, 0.14),
@@ -168,6 +169,7 @@ export function EntryCard({item, width, wrap, selected, today, onFocus, onPress,
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={itemTitle(item)}
+      {...lx('button', [itemTitle(item), subtitle, time ? new Intl.DateTimeFormat(locale, {timeStyle: 'short'}).format(time) : t('pages.calendar.allDay'), t(RELEASE_KEYS[first.release_type]), item.kind === 'series' ? null : t(KIND_KEYS[first.media_kind]), t(PILL_KEYS[tone])].filter(Boolean).join(' '), 12)}
       hasTVPreferredFocus={hasTVPreferredFocus}
       onLayout={onLayout}
       onFocus={() => {
@@ -182,7 +184,7 @@ export function EntryCard({item, width, wrap, selected, today, onFocus, onPress,
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: u(8),
-        paddingLeft: u(13),
+        paddingLeft: u(wrap ? 12 : 13),
         paddingRight: u(11),
         borderRadius: u(12),
         borderWidth: 1,
@@ -193,7 +195,7 @@ export function EntryCard({item, width, wrap, selected, today, onFocus, onPress,
         backgroundColor: colour.surfaceStrong,
       }}
     >
-      <View style={{width: u(40), height: u(60), borderRadius: u(6), overflow: 'hidden', backgroundColor: colour.surfaceSoft}}>
+      <View {...lx('image', '', 6)} style={{width: u(40), height: u(60), borderRadius: u(6), overflow: 'hidden', backgroundColor: colour.surfaceSoft}}>
         {first.poster_url ? <ArtworkImage uri={first.poster_url} accessToken={undefined} style={{width: '100%', height: '100%'}} resizeMode="cover" /> : null}
       </View>
       <View style={{marginLeft: u(14.4), flex: 1}}>
@@ -209,18 +211,18 @@ export function EntryCard({item, width, wrap, selected, today, onFocus, onPress,
         ) : null}
         <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-start', marginTop: u(2.4)}}>
           <View style={{marginRight: u(12)}}>
-            <T size={12.8} weight={400} lh={19.2} dy={-1} color={colour.inkMuted}>
+            <T size={12.8} weight={400} lh={19.2} color={colour.inkMuted}>
               {time ? new Intl.DateTimeFormat(locale, {timeStyle: 'short'}).format(time) : t('pages.calendar.allDay')}
             </T>
           </View>
           <View style={{marginRight: u(12)}}>
-            <T size={12.8} weight={400} lh={19.2} dy={-1} color={colour.inkMuted}>
+            <T size={12.8} weight={400} lh={19.2} color={colour.inkMuted}>
               {t(RELEASE_KEYS[first.release_type])}
             </T>
           </View>
           {item.kind === 'series' ? null : (
             <View style={{marginRight: u(12)}}>
-              <T size={12.8} weight={400} lh={19.2} dy={-1} color={colour.inkMuted}>
+              <T size={12.8} weight={400} lh={19.2} color={colour.inkMuted}>
                 {t(KIND_KEYS[first.media_kind])}
               </T>
             </View>
@@ -260,12 +262,12 @@ export function AgendaDetails({item, locale, today, onOpen}: {item: CalendarItem
   const overview = item.kind === 'single' ? first.overview?.trim() : undefined;
   const soft = blend(colour.ink, colour.surface, 0.88);
   return (
-    <Box x={153.6} y={259.2} w={455} pointerEvents="box-none">
+    <Box x={153.6} y={263.2} w={455} pointerEvents="box-none">
       <T size={12.288} weight={860} ls={0.983} color={colour.stageKicker} upper lh={18.4} lines={1}>
         {`${t(KIND_KEYS[first.media_kind])} · ${t(RELEASE_KEYS[first.release_type])}`}
       </T>
-      <View style={{marginTop: u(25.9), left: u(2.5), top: u(3)}}>
-        <BalancedT key={itemTitle(item)} width={373.2} size={69.12} weight={560} ls={-4.9766} lh={62.2} color={colour.ink}>
+      <View style={{marginTop: u(25.9)}}>
+        <BalancedT heading={false} key={itemTitle(item)} width={373.2} size={69.12} weight={560} ls={-4.9766} lh={62.2} color={colour.ink}>
           {itemTitle(item)}
         </BalancedT>
       </View>
@@ -350,7 +352,7 @@ export function ItemDetails({item, locale, onOpen, width = 571.2}: {item: Calend
       ) : null}
       <View style={{marginTop: u(14.4)}}>
         <Label>{t('pages.calendar.sheetWhen')}</Label>
-        <T size={19.2} weight={400} lh={26.2} dy={4} color={colour.ink}>
+        <T size={19.2} weight={400} lh={26.2} color={colour.ink}>
           {when}
         </T>
       </View>
@@ -381,14 +383,15 @@ function WatchlistPill({listed, onPress}: {listed: boolean | null; onPress: () =
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...lx('button', label, 999)}
       disabled={listed === null}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
       style={{
         height: u(58),
-        paddingHorizontal: u(21),
-        borderRadius: 999,
+        paddingHorizontal: u(20),
+        borderRadius: u(29),
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',

@@ -183,8 +183,8 @@ const TOP_RAIL_MORE_SERIES: string = 'moreSeries';
  * (12/10) -- `design/components/PosterCard.ets`'s own header comment names
  * these as the documented touch override, matching `pages/DesignGallery.ets`'s
  * `touchRailItem` demo exactly. */
-const TOUCH_CARD_TITLE_FONT_SIZE: number = 8;
-const TOUCH_CARD_SUBTITLE_FONT_SIZE: number = 7;
+const TOUCH_CARD_TITLE_FONT_SIZE: number = 8.8; // web dump
+const TOUCH_CARD_SUBTITLE_FONT_SIZE: number = 6.88; // web dump
 
 /** `TouchGeometryTokens` has no dedicated rail-to-rail spacing field (only
  * `railItemGap`, the gap BETWEEN cards inside one rail) -- a reasoned,
@@ -197,13 +197,14 @@ const TOUCH_RAIL_GAP: number = 50;
 /** Where the first heading sits under the dimmed backdrop (web phone Home). */
 const TOUCH_RAILS_TOP: number = 94;
 /** The touch card's caption block under the art (name and kind line). */
-const TOUCH_CARD_CAPTION_HEIGHT: number = 63;
+// Web phone rail: the list below the art is 63.685 vp (web DOM dump: rail to rail 218.56 with the 88.875 vp art, caption 24.68)
+const TOUCH_CARD_CAPTION_HEIGHT: number = 63.685;
 /** Web phone poster card (`--card-w`, `--card-w-cover`): the page less a 16 vp gutter each side (Home has no letter rail), split into
  * 2 + artwork-size-step columns 12 vp apart. Landscape cards are 16:9, Covers 2:3; the Home screen artwork setting picks which. */
 const TOUCH_GUTTER: number = 16;
 const TOUCH_CARD_GAP: number = 12;
 const TOUCH_RAIL_HEADING_SIZE: number = 16;
-const TOUCH_RAIL_HEADING_GAP: number = 22;
+const TOUCH_RAIL_HEADING_GAP: number = 18;
 
 /** Extra bottom clearance under the touch rails column so the last rail's
  * cards are never obscured by the floating `NavPill` (brief 9: "rails
@@ -421,6 +422,9 @@ function heroKickerFor(hero: HomeCardItem | undefined): string {
   return hero.genres.length > 0 ? `${workKindKicker(hero.kind)} · ${hero.genres[0]}` : workKindKicker(hero.kind);
 }
 
+/** The TV rails' list ends this far short of the screen edge; web's rails run on to it (the edge fade is drawn at the screen edge). */
+const TV_RAIL_BLEED: number = 9;
+
 function heroTitleFor(hero: HomeCardItem | undefined): string {
   if (hero === undefined) {
     return '';
@@ -523,7 +527,7 @@ export struct Home {
   }
 
   private touchListHeight(): number {
-    return Math.round(this.touchCardHeight()) + TOUCH_CARD_CAPTION_HEIGHT;
+    return this.touchCardHeight() + TOUCH_CARD_CAPTION_HEIGHT;
   }
 
   /** The card every rail uses (web `--card-w` / `--card-w-cover`): landscape thumbnails or portrait covers. */
@@ -874,6 +878,12 @@ export struct Home {
    * `pages/DesignGallery.ets`'s own `touchRailItem` demo exactly. No
    * `.nextFocus()` wiring -- touch has no D-pad "Up escapes to the nav rail"
    * concept, `NavPill` is always visible instead (brief 9). */
+  /** Phone: web focuses the first card of the first rail on open. */
+  private isFirstTouchCard(id: string): boolean {
+    const first: HomeCardItem | undefined = this.continueWatchingItems[0] ?? (this.serverRails.length > 0 ? this.serverRails[0].items[0] : undefined);
+    return first !== undefined && first.id === id;
+  }
+
   @Builder
   private touchCardItemBuilder(item: MediaRailItem, index: number, activeRailFactor: number): void {
 
@@ -885,10 +895,11 @@ export struct Home {
       artwork: (item as HomeCardItem).artwork,
       unseen: this.unseenFor(item as HomeCardItem),
       cardWidth: this.touchCardWidth(),
-      cardHeight: Math.round(this.touchCardHeight()),
-      artworkRadius: Radii.homeCardArtworkTouch,
+      cardHeight: this.touchCardHeight(),
+      artworkRadius: 8, // web dump: 8
       titleFontSize: TOUCH_CARD_TITLE_FONT_SIZE,
       softCaption: true,
+      focusedCaption: this.isFirstTouchCard((item as HomeCardItem).id),
       subtitleFontSize: TOUCH_CARD_SUBTITLE_FONT_SIZE,
       activeRailFactor: activeRailFactor,
       onSelect: ((): void => {
@@ -910,6 +921,7 @@ export struct Home {
         ForEach([railKey('continue', this.continueWatchingItems)], (_key: string) => {
         MediaRail({
           railId: 'home-continue-watching-tv',
+          bleedEnd: TV_RAIL_BLEED,
           headingGap: tv(TvGeometry.homeRailsHeadingGap),
           listHeight: this.railListHeight(),
           heading: t('pages.home.rail.onDeck', 'On deck'),
@@ -925,6 +937,7 @@ export struct Home {
       ForEach(this.serverRails, (rail: HomeServerRail) => {
         MediaRail({
           railId: `home-${rail.id}-tv`,
+          bleedEnd: TV_RAIL_BLEED,
           headingGap: tv(TvGeometry.homeRailsHeadingGap),
           listHeight: this.railListHeight(),
           heading: rail.title,
@@ -937,6 +950,7 @@ export struct Home {
       if (this.serverRails.length === 0 && this.newMovieItems.length > 0) {
         MediaRail({
           railId: 'home-new-movies-tv',
+          bleedEnd: TV_RAIL_BLEED,
           headingGap: tv(TvGeometry.homeRailsHeadingGap),
           listHeight: this.railListHeight(),
           heading: 'New Movies',
@@ -949,6 +963,7 @@ export struct Home {
       if (this.serverRails.length === 0 && this.newSeriesItems.length > 0) {
         MediaRail({
           railId: 'home-new-series-tv',
+          bleedEnd: TV_RAIL_BLEED,
           headingGap: tv(TvGeometry.homeRailsHeadingGap),
           listHeight: this.railListHeight(),
           heading: 'New Series',
@@ -961,6 +976,7 @@ export struct Home {
       if (this.serverRails.length === 0 && this.moreMovieItems.length > 0) {
         MediaRail({
           railId: 'home-more-movies-tv',
+          bleedEnd: TV_RAIL_BLEED,
           headingGap: tv(TvGeometry.homeRailsHeadingGap),
           listHeight: this.railListHeight(),
           heading: 'More Movies',
@@ -973,6 +989,7 @@ export struct Home {
       if (this.serverRails.length === 0 && this.moreSeriesItems.length > 0) {
         MediaRail({
           railId: 'home-more-series-tv',
+          bleedEnd: TV_RAIL_BLEED,
           headingGap: tv(TvGeometry.homeRailsHeadingGap),
           listHeight: this.railListHeight(),
           heading: 'More Series',
@@ -1003,7 +1020,7 @@ export struct Home {
           itemGap: TouchGeometry.railItemGap,
           listHeight: this.touchListHeight(),
           headingSize: TOUCH_RAIL_HEADING_SIZE,
-          headingWeight: 500, // web's phone rail heading is lighter than the TV's 600
+          headingWeight: 610, // web's phone rail heading weight
           headingGap: TOUCH_RAIL_HEADING_GAP,
           bleedEnd: TOUCH_GUTTER + atLeast(Spacing.md, this.safeRight), // the rail sits in the 16 vp gutter: run on to the screen edge so the next card peeks as on web
           allowFocusedOverflow: true,
@@ -1021,7 +1038,7 @@ export struct Home {
           itemGap: TouchGeometry.railItemGap,
           listHeight: this.touchListHeight(),
           headingSize: TOUCH_RAIL_HEADING_SIZE,
-          headingWeight: 500, // web's phone rail heading is lighter than the TV's 600
+          headingWeight: 610, // web's phone rail heading weight
           headingGap: TOUCH_RAIL_HEADING_GAP,
           bleedEnd: TOUCH_GUTTER + atLeast(Spacing.md, this.safeRight), // the rail sits in the 16 vp gutter: run on to the screen edge so the next card peeks as on web
           allowFocusedOverflow: true,
@@ -1170,7 +1187,7 @@ export struct Home {
       // to the page surface over its first 8%. Keep this underlay aligned to
       // that viewport without changing the Scroll's content geometry.
       Column() {
-        Blank().height(58)
+        Blank().height(72)
         Column()
           .width('100%')
           .layoutWeight(1)
@@ -1207,6 +1224,7 @@ export struct Home {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(toResourceColor(activeColors().surface)) // web: the page layer on `surface` over the base
   }
 
   build() {

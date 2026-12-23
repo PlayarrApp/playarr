@@ -12,7 +12,7 @@
 // paths assume the web's filters panel; the D-pad checks themselves press real keys.
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -113,7 +113,7 @@ export async function createDriver() {
   const requireTestAccount = async () => {
     const nonce = randomUUID().replaceAll("-", "");
     run("identity", nonce);
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
       const result = accountProbeResult(trace(), nonce);
       if (result === "match") return;
@@ -148,8 +148,8 @@ export async function createDriver() {
 
   return {
     endCrops: true, cropIds: ["filters-language", "filters-list"], // the open language flyout, then the List view (it persists, so it goes last)
-    // The drawer's focus starts on List (web: the Close button). Picking a view reloads the page, so the List crop reopens the drawer.
-    cropKeys: { "filters-language": ["down*3", "select"], "filters-list": ["select"] },
+    // The drawer's focus starts on Close (as web). Picking a view reloads the page, so the List crop reopens the drawer.
+    cropKeys: { "filters-list": ["down", "left*2", "select"] }, // the drawer opens on Close, as on web: the language crop uses the suite keys
     async afterCropKeys(id) { if (id === "filters-list") { await sleep(9000); await click(1877, 187, 3); } },
     async start() { run("write", "parity.on", "1"); },
     async setTheme(t) {
@@ -172,7 +172,7 @@ export async function createDriver() {
       await requireTestAccount();
       run("move", 1919, 600);
     },
-    async route(path) {
+    async route(path, opts = {}) {
       const [base, query] = path.split("?");
       if (base === "/profiles") { await coldStart(); return; }
       if (base === "/") return;
@@ -228,21 +228,33 @@ export async function createDriver() {
       const lib = base.split("/").slice(0, 2).join("/");
       if (!RAIL[lib]) throw new Error(`no route for ${path}`);
       const kind = expectedLibraryKind(lib);
-      await click(...RAIL[lib], 25);
-      if (kind) {
-        const focusDeadline = Date.now() + 30000;
-        let libraryTrace = trace();
+      // The hosted runner sometimes ignores the rail click or leaves the focus on the rail: click again, then give the grid time.
+      let libraryTrace = {};
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await click(...RAIL[lib], attempt === 0 ? 25 : 12);
+        if (!kind) break;
+        const focusDeadline = Date.now() + (attempt < 2 ? 20000 : 30000);
+        libraryTrace = trace();
         while (Date.now() < focusDeadline && !libraryFocusReady(libraryTrace, kind)) {
           await sleep(500);
           libraryTrace = trace();
         }
-        if (!libraryFocusReady(libraryTrace, kind)) {
-          throw new Error(`refusing library capture before initial grid focus is ready (${libraryFocusSummary(libraryTrace)})`);
-        }
+        if (libraryFocusReady(libraryTrace, kind)) break;
+      }
+      if (kind && !libraryFocusReady(libraryTrace, kind)) {
+        throw new Error(`refusing library capture before initial grid focus is ready (${libraryFocusSummary(libraryTrace)})`);
       }
       if (/^\/(movies|series)\/[^/]+\/?$/.test(base) || base.endsWith("/:id")) await click(...FIRST_CARD, 8);
       else if (base.startsWith("/player")) throw new Error("player-controls requires the guarded direct-play route");
-      else if (query?.includes("panel=filters")) await click(1877, 187, 3);
+      else if (opts.screenId === "actions") {
+        // The web opens the second library card's actions with a long press (suite keys: right, select:long).
+        await this.key("right");
+        await this.key("select", { long: true });
+      } else if (query?.includes("panel=filters")) {
+        // The web reaches the Filters button with right,right from the first card, so its details panel shows the third title.
+        for (let i = 0; i < 2; i++) { await requireTestAccount(); run("key", "right"); await sleep(1200); }
+        await click(1877, 187, 3);
+      }
     },
     async key(name, { long } = {}) {
       await requireTestAccount();
@@ -250,6 +262,15 @@ export async function createDriver() {
       // A page opened with select loads its grid over the network: give it time before the next key.
       await sleep(name === "select" && !long ? 9000 : 1200);
     },
+    async clickAt(x, y, wait = 4) { await click(x, y, wait); },
+    // The web's D-pad checks start with the video playing, controls up and focus on play/pause.
+    async playerReady() {
+      await requireTestAccount();
+      run("write", "parity.resume", "1");
+      await until((t) => t.screen === "playback" && t.play === "playing" && /play|pause/.test(t.focus ?? ""), 30, "the player playing with focus on play/pause");
+    },
+    async playhead() { return trace().pos ?? 0; },
+    async panelOpen() { return trace().playerPanel === true; },
     async location() { return location(); },
     async focused() { const t = trace(); return t.focus && t.position ? { label: t.focus, position: t.position } : (t.focus ?? null); },
     async screenshot(file) {
@@ -260,9 +281,50 @@ export async function createDriver() {
       run("move", 1919, 600); await sleep(500);
       await requireTestAccount();
       mkdirSync(dirname(file), { recursive: true });
-      // Luminance guard (exit 4 from the helper): a light frame is refused in a dark run and the reverse. The player is black in both.
-      run("shot", file, ...(theme && t.screen !== "playback" ? [theme] : []));
-      writeFileSync(file.replace(/\.png$/i, ".trace.json"), `${JSON.stringify(focusCaptureSidecar(t), null, 2)}\n`);
+      // The app hashes its own render of the screen before the screenshot and again with the layout export; the layout belongs to the
+      // captured frame only when the hashes are equal (no animation, focus or data change between the two).
+      const request = async (screen, mode) => {
+        const nonce = randomUUID().replaceAll("-", "");
+        await requireTestAccount();
+        run("write", "parity.layout", `${theme},${screen},${nonce}${mode ? `,${mode}` : ""}`); // a comma: a pipe would reach cmd.exe
+        const deadline = Date.now() + 90000; // the full export renders the screen once per exported element
+        while (Date.now() < deadline) {
+          await sleep(500);
+          try {
+            const answer = JSON.parse(run("read", "layout.json"));
+            if (answer.layoutNonce === nonce) { delete answer.layoutNonce; return answer; }
+          } catch { /* not written yet */ }
+        }
+        throw new Error("the app did not answer the layout request");
+      };
+      const id = file.replace(/^.*[\\/]/, "").replace(/\.png$/i, "");
+      const layoutFile = file.replace(/\.png$/i, ".layout.json");
+      // Settle first (images still arriving or a focus animation change the render), then bracket the screenshot with the hash.
+      for (let attempt = 1; ; attempt++) {
+        let before = null;
+        if (theme) {
+          try { unlinkSync(layoutFile); } catch { /* none yet */ }
+          try {
+            before = (await request(id, "frame")).frame;
+            for (let i = 0; i < 20; i++) {
+              await sleep(700);
+              const again = (await request(id, "frame")).frame;
+              if (again === before) break;
+              before = again;
+            }
+          } catch (e) { throw new Error(`layout export failed: ${String(e.message).split("\n")[0]}`); }
+        }
+        // Luminance guard (exit 4 from the helper): a light frame is refused in a dark run and the reverse. The player is black in both.
+        run("shot", file, ...(theme && t.screen !== "playback" ? [theme] : []));
+        writeFileSync(file.replace(/\.png$/i, ".trace.json"), `${JSON.stringify(focusCaptureSidecar(t), null, 2)}\n`);
+        if (!theme) return;
+        // Layout export (docs/parity/LAYOUT.md): the app walks its visual tree for this exact state; <id>.layout.json sits beside the PNG.
+        try {
+          const layout = await request(id);
+          if (layout.frame === before) { writeFileSync(layoutFile, `${JSON.stringify(layout, null, 1)}\n`); return; }
+          if (attempt >= 3) throw new Error("the screen changed between the screenshot and the layout export");
+        } catch (e) { throw new Error(`layout export failed: ${String(e.message).split("\n")[0]}`); }
+      }
     },
     // Plays media file `c.file` through the app's parity.play request; judged from the player's own position.
     async play(c, expect) {

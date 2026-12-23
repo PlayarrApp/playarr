@@ -1,5 +1,9 @@
 package io.playarr.mobile.ui
 
+import io.playarr.shared.designsystem.page.parityBackground
+import io.playarr.shared.designsystem.page.parityShape
+import io.playarr.shared.designsystem.page.parityBox
+import io.playarr.shared.designsystem.page.parityPainted
 import io.playarr.shared.designsystem.page.playarrEdgeFades
 import io.playarr.shared.designsystem.page.PlayarrRingShape
 import io.playarr.shared.designsystem.page.playarrFocusRing
@@ -31,7 +35,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import io.playarr.shared.designsystem.theme.FocusMotion
-import androidx.compose.foundation.background
+import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -40,6 +44,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -59,6 +64,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBars
@@ -117,8 +123,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import io.playarr.shared.designsystem.page.Surface
+import io.playarr.shared.designsystem.page.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -175,13 +181,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
@@ -331,6 +342,19 @@ internal val webIsDark: Boolean get() = PlayarrWebTheme.palette.dark
  * and television all use them.
  */
 internal var webFontFamily: androidx.compose.ui.text.font.FontFamily? = null
+/**
+ * The few symbols Nunito Sans lacks (play, download, check, chevron, the playback glyph, circle): the web draws them from DejaVu Sans, the
+ * browser's own fallback on the reference host, so a subset of it is bundled (clients/android/licenses). Android's own fallback has other advances.
+ */
+internal val webSymbolFamily: androidx.compose.ui.text.font.FontFamily by lazy {
+    androidx.compose.ui.text.font.FontFamily(androidx.compose.ui.text.font.Font(io.playarr.mobile.R.font.dejavu_sans_symbols))
+}
+/** A symbol drawn from [webSymbolFamily] inside a Nunito Sans text, as a browser falls back for one missing glyph (the line keeps Nunito's metrics). */
+internal fun webSymbol(glyph: String): androidx.compose.ui.text.AnnotatedString =
+    // Basic Latin (a plain "+") is in Nunito Sans: web draws it from the primary font, so it stays in the text's own family.
+    if (glyph.all { it.code < 0x80 }) androidx.compose.ui.text.AnnotatedString(glyph) else
+    androidx.compose.ui.text.buildAnnotatedString { withStyle(androidx.compose.ui.text.SpanStyle(fontFamily = webSymbolFamily)) { append(glyph) } }
+
 internal var webMonoFamily: androidx.compose.ui.text.font.FontFamily? = null
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
@@ -406,6 +430,14 @@ internal val WebAccent get() = PlayarrWebTheme.palette.accent
 internal val WebPink get() = WebAccent
 
 /** Clears the series' remembered resume answers (web "Ask again"); provided by the detail screen. */
+/** Network fetches and parsing leave Main on at most two shared workers: more threads only add per-thread allocator arenas (memory). */
+private val PlayarrFetchDispatcher = Dispatchers.Default.limitedParallelism(2)
+/** Detail page Play pill focus hooks: negotiate the playback info early (web's dwell prefetch) and release it when focus leaves. */
+internal class PlayarrPlayPrewarm(val prewarm: (String, PlayarrPlaybackLaunchSettings?) -> Unit, val release: (String) -> Unit)
+internal val LocalPlayPrewarm = androidx.compose.runtime.staticCompositionLocalOf<PlayarrPlayPrewarm?> { null }
+private const val PREWARM_RELEASE_GRACE_MS = 2_000L
+/** Focus dwell before the playback info is negotiated, so a D-pad pass over Play opens no session. */
+private const val PLAY_PREWARM_DWELL_MS = 250L
 internal val LocalResumeAskAgain = androidx.compose.runtime.staticCompositionLocalOf<((String) -> Unit)?> { null }
 
 /**
@@ -456,15 +488,21 @@ private fun Modifier.tabletHeroBackdrop(stage: Float): Modifier = layout { measu
     layout(width + start, constraints.maxHeight) { placeable.place(start, 0) }
 }
     .graphicsLayer { scaleX = 1.04f; scaleY = 1.04f; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+    .parityBox("image", opacity = heroArtOpacity(webIsDark))
     .heroBackdropFade(true)
 
 private fun Modifier.tvHeroBackdrop(): Modifier =
     run {
-        // Web `.tv-key-art img`: 52% wide, 106% tall, scaled 1.04, masked to fade out over the last 28%.
-        fillMaxWidth(0.52f)
-            .wrapContentHeight(Alignment.Top, unbounded = true)
-            .height(1144.8.dp)
-            .graphicsLayer { scaleX = 1.04f; scaleY = 1.04f }
+        // Web `.tv-key-art img`: starts at the nav clearance (133.03 px), is 865.35 px wide and 106% (1144.8 px) tall, scaled 1.04
+        // from its left centre (so it paints 900 x 1190.6 from x 133), masked to fade out over the last 28%. The box is placed for
+        // real: its measured bounds are what the layout export reads.
+        layout { measurable, constraints ->
+            val start = 133.03.dp.roundToPx()
+            val placeable = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(865.35.dp.roundToPx(), 1144.8.dp.roundToPx()))
+            layout(start + placeable.width, constraints.maxHeight) { placeable.place(start, 0) }
+        }
+            .graphicsLayer { scaleX = 1.04f; scaleY = 1.04f; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+            .parityBox("image", opacity = heroArtOpacity(webIsDark))
             .heroBackdropFade(true)
     }
 
@@ -811,7 +849,7 @@ internal class PlayarrExperienceViewModel @Inject constructor(
     fun refreshProgress() {
         viewModelScope.launch {
             progressStamp.begin()
-            runCatching { api.listWatchProgress() }.getOrNull()?.let {
+            withContext(PlayarrFetchDispatcher) { runCatching { api.listWatchProgress() }.getOrNull() }?.let {
                 _progress.value = it
                 _progressLoaded.value = true
             }
@@ -828,6 +866,10 @@ internal class PlayarrExperienceViewModel @Inject constructor(
     val accessToken = tokenStore.accessToken.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val currentUserId = tokenStore.currentUserId.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
     val currentUserName = tokenStore.currentUserName.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** The user whose session the first loads below ran with (the saved one), read once the store answers. */
+    private val initialLoadUserId = viewModelScope.async { tokenStore.currentUserId.first() }
+    private var initialLoadPending = true
 
     init {
         loadAvailableKinds()
@@ -893,7 +935,9 @@ internal class PlayarrExperienceViewModel @Inject constructor(
     }
 
     private fun launchHome(silent: Boolean): Job {
+        // Fetch and parse on Default: Main is busy composing Home's first frame; only the state writes below go back to Main.
         return viewModelScope.launch {
+            android.os.Trace.beginSection("pl:launchHome_start"); android.os.Trace.endSection()
             homeStamp.begin()
             if (!silent) _home.value = ExperienceLoad.Loading
             val progressRequest = async { runCatching { api.listWatchProgress() }.getOrNull() }
@@ -951,16 +995,41 @@ internal class PlayarrExperienceViewModel @Inject constructor(
                     }
                 }
             val onDeck = (fromRows + fromPlans).awaitAll().filterNotNull()
-            _progress.value = progress
-            if (progressRows != null) _progressLoaded.value = true
-            homeByKind = byKind
-            homeOnDeck = onDeck
-            serverRails = railsRequest.await()
-            _home.value = ExperienceLoad.Ready(buildPlayarrHomeRails(byKind, onDeck, serverRails))
+            val rails = railsRequest.await()
+            android.os.Trace.beginSection("pl:launchHome_fetched"); android.os.Trace.endSection()
+            val ready = android.os.Trace.beginSection("pl:buildHomeRails").let {
+                try { ExperienceLoad.Ready(buildPlayarrHomeRails(byKind, onDeck, rails)) } finally { android.os.Trace.endSection() }
+            }
+            withContext(Dispatchers.Main.immediate) {
+                android.os.Trace.beginSection("pl:home_state_set"); android.os.Trace.endSection()
+                _progress.value = progress
+                if (progressRows != null) _progressLoaded.value = true
+                homeByKind = byKind
+                homeOnDeck = onDeck
+                serverRails = rails
+                _home.value = ready
+            }
         }
     }
 
-    fun reloadForProfile() {
+    /**
+     * The signed-in user changed (or appeared). The first user the screen sees is normally the saved session whose data the
+     * ViewModel's own initial loads already fetch: loading it all a second time only competes with Home's first paint.
+     */
+    fun reloadForProfile(userId: String) {
+        viewModelScope.launch {
+            if (initialLoadPending) {
+                initialLoadPending = false
+                if (initialLoadUserId.await() == userId) {
+                    refreshProfileAvatar()
+                    return@launch
+                }
+            }
+            reloadForProfileNow()
+        }
+    }
+
+    private fun reloadForProfileNow() {
         // Libraries a screen has already asked for are reloaded for the new profile; otherwise a library opened as the
         // first screen (a restored route) was left without data.
         val openLibraries = (libraryJobs.keys + _libraries.value.keys).toSet()
@@ -1395,14 +1464,8 @@ internal val WebTextStyle: androidx.compose.ui.text.TextStyle
     // Chromium lays glyphs out with unhinted, fractional advances; Compose's default hints them (about 4% narrower at
     // 11 sp). The animated text motion turns hinting off and positions glyphs at subpixel offsets.
     textMotion = if (webFontFamily != null) androidx.compose.ui.text.style.TextMotion.Animated else null,
-    lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-        alignment = if (webFontFamily != null) {
-            androidx.compose.ui.text.style.LineHeightStyle.Alignment(0.3f)
-        } else {
-            androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center
-        },
-        trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
-    ),
+    // The phone derives the line box from Chromium's rules per size (PlayarrWebText); the tablet keeps the plain centre.
+    lineHeightStyle = if (webFontFamily != null) io.playarr.shared.designsystem.page.WebLineBox else androidx.compose.ui.text.style.LineHeightStyle(androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center, androidx.compose.ui.text.style.LineHeightStyle.Trim.None),
 )
 
 /**
@@ -1536,7 +1599,7 @@ internal fun PlayarrExperience(
     val entry by navController.currentBackStackEntryAsState()
     val currentRoute = entry?.destination?.route.orEmpty().substringBefore('?')
     var detailSectionRoute by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(currentRoute, detailSectionRoute) { parityLog("route=$currentRoute section=${detailSectionRoute.orEmpty()}") }
+    LaunchedEffect(currentRoute, detailSectionRoute) { parityCurrentRoute = currentRoute; parityLog("route=$currentRoute section=${detailSectionRoute.orEmpty()}") }
     // Detail pages highlight the section they belong to (Series for a series, etc.), as the web rail does.
     val activeNavRoute = if (currentRoute.startsWith("experience-detail")) detailSectionRoute ?: currentRoute else currentRoute
     val token by viewModel.accessToken.collectAsState()
@@ -1578,7 +1641,7 @@ internal fun PlayarrExperience(
         }
     }
     LaunchedEffect(currentUserId) {
-        if (currentUserId != null) viewModel.reloadForProfile()
+        currentUserId?.let(viewModel::reloadForProfile)
     }
     val household by viewModel.household.collectAsState()
     val householdBlock = householdBlockState(household)
@@ -1841,17 +1904,17 @@ internal fun PlayarrExperience(
                     modifier = Modifier.align(Alignment.BottomStart),
                 )
                 if (isTelevision) {
-                    PlayarrLogo(
-                        modifier = Modifier.align(Alignment.TopStart).padding(start = 59.dp, top = 60.dp),
-                    )
+                    ShellLogo(Modifier.align(Alignment.TopStart))
                     // Web `.app-clock` is right-aligned to x = 710.4 (its left edge moves with the text width).
-                    Box(Modifier.align(Alignment.TopStart).padding(top = 68.2.dp).width(634.dp), contentAlignment = Alignment.TopEnd) { ExperienceClock() }
+                    if (LocalStageScale.current == 1f) Box(Modifier.align(Alignment.TopStart).padding(top = 68.2.dp).width(634.dp), contentAlignment = Alignment.TopEnd) { ExperienceClock() }
+                    // Web `.app-clock` (page-layout.css): top `--page-header-top`, as tall as the 44 px page controls, its grid centred in that height, gap 0.7 rem.
+                    else Box(Modifier.align(Alignment.TopStart).padding(top = webVu(34f, 5.2f, 66f)).height((44f / LocalStageScale.current).dp).width(634.dp), contentAlignment = Alignment.CenterEnd) { ExperienceClock() }
                 }
             }
         }
         if (isTelevision) {
             // Keep the TV layout tree and its focus order unchanged.
-            Box(modifier = Modifier.fillMaxSize().background(WebBackground).onFocusChanged { appFocusState.value = it.hasFocus }) {
+            Box(modifier = Modifier.fillMaxSize().parityBackground("container", WebBackground).onFocusChanged { appFocusState.value = it.hasFocus }) {
                 backgroundContent()
                 if (shouldShowPlayarrMiniPlayer(isPlayer, activePlaybackItem != null, persistentPlayerState is ExperienceLoad.Ready && !playbackFailed)) {
                     PlayarrMiniPlayer(
@@ -1867,7 +1930,7 @@ internal fun PlayarrExperience(
                 }
             }
         } else {
-            Box(modifier = Modifier.fillMaxSize().background(WebBackground).onFocusChanged { appFocusState.value = it.hasFocus }) {
+            Box(modifier = Modifier.fillMaxSize().parityBackground("container", WebBackground).onFocusChanged { appFocusState.value = it.hasFocus }) {
                 Box(
                     Modifier.fillMaxSize()
                         .graphicsLayer {
@@ -2078,6 +2141,14 @@ internal fun NavHostController.openExperienceTopLevel(route: String) {
     }
 }
 
+/** Web phone `.app-nav` css: bar height, padding, link gap, link box and icon size. */
+private const val NAV_BAR_HEIGHT_CSS = 58f
+private const val NAV_PAD_CSS = 5f
+private const val NAV_GAP_CSS = 2f
+private const val NAV_LINK_CSS = 44f
+private const val NAV_LINK_HEIGHT_CSS = 46f
+private const val NAV_ICON_CSS = 21f
+
 @Composable
 private fun ExperienceNavigation(
     destinations: List<ExperienceDestination>,
@@ -2119,58 +2190,71 @@ private fun ExperienceNavigation(
     Surface(
         modifier = Modifier
             .then(if (isTelevision) Modifier else Modifier.fillMaxWidth())
-            .glass(phoneNavShape, if (isTelevision) WebGlass.NavGroup else WebGlass.PhoneNav),
+            .glass(phoneNavShape, if (isTelevision) WebGlass.NavGroup else WebGlass.PhoneNav)
+            .parityBox("container", radius = if (isTelevision) 0f else 20f),
         color = Color.Transparent,
         shape = phoneNavShape,
         tonalElevation = 0.dp,
     ) {
-        LazyRow(
-            modifier = Modifier.padding(start = 5.dp, end = 5.dp, top = if (isTelevision) 5.dp else 7.dp, bottom = 5.dp).fillMaxWidth(),
-            // A short list (a household-limited profile) is centred in the bar; a long one scrolls from the start.
-            horizontalArrangement = Arrangement.spacedBy(0.dp, Alignment.CenterHorizontally),
-            contentPadding = PaddingValues(0.dp),
-        ) {
-            if (tvProfile != null) item(key = "profile") {
-                Surface(
-                    onClick = tvProfile.onClick,
-                    color = Color.Transparent,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.height(46.dp).semantics { contentDescription = tvProfile.description },
-                ) {
-                    Box(Modifier.width(46.dp), contentAlignment = Alignment.Center) {
-                        PlayarrProfileAvatar(userId = tvProfile.userId, preference = tvProfile.avatar, modifier = Modifier.size(21.2.dp), glyphSize = 13.sp) // web: 39 device px
-                    }
-                }
-            }
-            items(destinations, key = { it.route }) { destination ->
-                val selected = currentRoute == destination.route
-                val label = playarrString(destination.label)
-                // Web phone bar: the selected pill is 43.4 css px wide inside a 46 px slot, and idle icons are the muted ink.
-                Box(Modifier.width(46.dp).height(46.dp), contentAlignment = Alignment.Center) {
-                Surface(
-                    onClick = { onNavigate(destination.route) },
-                    color = if (selected) WebInk else Color.Transparent,
-                    contentColor = if (selected) WebBackground else PlayarrWebTheme.palette.webInkMuted,
-                    shape = RoundedCornerShape(if (isTelevision) 16.dp else 14.dp),
-                    modifier = Modifier.width(43.4.dp).height(46.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = if (selected && isTelevision) 16.dp else if (isTelevision) 12.dp else 11.2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
+        // Web `.app-nav` (max-width 760px): left/right `max(10px, safe inset)`, bottom `max(8px, safe inset)`, 58px high, padding 5px, 2px gap,
+        // links 44 x 46 (`flex: 0 0 44px`), centred in the 48px content height, icon 21px centred in the link. Every box is placed at its
+        // summed css position and snapped once (WebAbsoluteLayout); the row scrolls sideways when the links overflow, else it spreads (`space-around`).
+        val density = LocalDensity.current.density
+        val heightPx = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics.heightPixels
+        val barLeftCss = maxOf(10.dp, sideInsets.calculateLeftPadding(androidx.compose.ui.platform.LocalLayoutDirection.current)).value
+        val barWidthCss = Math.round(androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics.widthPixels / density).toFloat() - barLeftCss - maxOf(10.dp, sideInsets.calculateRightPadding(androidx.compose.ui.platform.LocalLayoutDirection.current)).value
+        val barTopCss = Math.round(heightPx / density).toFloat() - maxOf(8.dp, systemBottom).value - NAV_BAR_HEIGHT_CSS
+        val vwCss = androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics.widthPixels / density / 100f
+        val profileNameCss = (0.46f * vwCss).coerceIn(0.42f * 16f, 0.56f * 16f)
+        val slots = (if (tvProfile != null) 1 else 0) + destinations.size
+        val linksWidthCss = slots * NAV_LINK_CSS + (slots - 1) * NAV_GAP_CSS
+        val innerCss = barWidthCss - 2 * NAV_PAD_CSS
+        // `justify-content: space-around`: a negative free space falls back to the start edge.
+        val free = innerCss - linksWidthCss
+        val around = if (free > 0f) free / slots else 0f
+        fun linkLeft(slot: Int) = barLeftCss + NAV_PAD_CSS + around / 2f + slot * (NAV_LINK_CSS + NAV_GAP_CSS + around)
+        val linkTop = barTopCss + (NAV_BAR_HEIGHT_CSS - NAV_LINK_HEIGHT_CSS) / 2f
+        val contentWidthCss = maxOf(barWidthCss, linksWidthCss + 2 * NAV_PAD_CSS)
+        Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            WebAbsoluteLayout(barLeftCss, barTopCss, contentWidthCss, NAV_BAR_HEIGHT_CSS) {
+                if (tvProfile != null) {
+                    val left = linkLeft(0)
+                    Surface(
+                        onClick = tvProfile.onClick,
+                        color = Color.Transparent,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.webAbs(left, linkTop, NAV_LINK_CSS, NAV_LINK_HEIGHT_CSS).semantics { contentDescription = tvProfile.description }.parityShape(14f),
                     ) {
-                        Icon(destination.icon, contentDescription = label, modifier = Modifier.size(21.dp))
-                        AnimatedVisibility(visible = selected && isTelevision) {
-                            Text(
-                                label.uppercase(LocalPlayarrLanguage.current.locale),
-                                modifier = Modifier.padding(start = 8.dp),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp,
+                        // Web's profile link is a flex column (justify-content: center, gap 0) holding the 21px avatar and the name label (font-size clamp(0.42rem, 0.46vw, 0.56rem), line-height 1, display block by the profile-link rule), so the
+                        // avatar sits (46 - 21 - NAV_PROFILE_NAME_CSS) / 2 under the link top; its box is snapped from css edges.
+                        WebAbsoluteLayout(left, linkTop, NAV_LINK_CSS, NAV_LINK_HEIGHT_CSS) {
+                            PlayarrProfileAvatar(
+                                userId = tvProfile.userId, preference = tvProfile.avatar,
+                                modifier = Modifier.webAbs(left + (NAV_LINK_CSS - NAV_ICON_CSS) / 2f, linkTop + (NAV_LINK_HEIGHT_CSS - NAV_ICON_CSS - profileNameCss) / 2f, NAV_ICON_CSS, NAV_ICON_CSS).parityBox("container", radius = 999f, cssShortSide = NAV_ICON_CSS),
+                                artworkModifier = Modifier.parityBox("image"), glyphSize = 13.sp,
                             )
                         }
                     }
                 }
+                destinations.forEachIndexed { navIndex, destination ->
+                    val selected = currentRoute == destination.route
+                    val label = playarrString(destination.label)
+                    val left = linkLeft(navIndex + (if (tvProfile != null) 1 else 0))
+                    Surface(
+                        onClick = { onNavigate(destination.route) },
+                        color = if (selected) WebInk else Color.Transparent,
+                        contentColor = if (selected) WebBackground else PlayarrWebTheme.palette.webInkMuted,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.webAbs(left, linkTop, NAV_LINK_CSS, NAV_LINK_HEIGHT_CSS).semantics { contentDescription = label }.parityShape(14f),
+                    ) {
+                        WebAbsoluteLayout(left, linkTop, NAV_LINK_CSS, NAV_LINK_HEIGHT_CSS) {
+                            // The icon is decoration (the link is named); web's svg has no name of its own.
+                            Icon(
+                                destination.icon, contentDescription = null,
+                                modifier = Modifier.webAbs(left + (NAV_LINK_CSS - NAV_ICON_CSS) / 2f, linkTop + (NAV_LINK_HEIGHT_CSS - NAV_ICON_CSS) / 2f, NAV_ICON_CSS, NAV_ICON_CSS).parityBox("image"),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2223,14 +2307,14 @@ private class TvNavMetrics(
             return TvNavMetrics(
                 left = (2.2f * vw).coerceIn(18f, 44f).dp,
                 top = ((5.2f * vu).coerceIn(34f, 66f) + 44f + (1.2f * vu).coerceIn(6.4f, 14.4f)).dp,
-                bottom = (3.2f * vu).coerceIn(22f, 46f).dp,
+                bottom = ((3.2f * vu).coerceIn(22f, 46f) - 2.3f).dp, // the version label ends 2.3 css px lower in web
                 groupGap = (1.26f * vu).coerceIn(4f, 13.6f).dp,
                 groupPadding = PaddingValues(horizontal = 6.76.dp, vertical = ((if (short) 4.48f else 6.72f) + 1f).dp),
                 linkGap = (if (short) 4f else (0.889f * vu).coerceIn(2.4f, 9.6f)).dp,
                 linkHeight = linkHeight.dp,
                 labelSize = labelSize.sp,
                 iconTop = iconTop.dp,
-                labelGap = iconGap.dp,
+                labelGap = (iconGap - 2.3f).coerceAtLeast(0f).dp, // measured: the web label sits 2.3 css px higher than the icon gap alone puts it
             )
         }
     }
@@ -2247,6 +2331,9 @@ private fun TelevisionNavigationContent(
     web: TvNavMetrics?,
 ) {
     val groups = televisionDestinationGroups(destinations)
+    // On a tablet the rail is drawn in css px: web puts the profile group 6.9 px lower, closer to the version label.
+    val tabletStage = LocalStageScale.current
+    val tabletPull = if (web != null && tabletStage != 1f) 6.9f else 0f
     // Web `.app-nav`: the groups start at y 119.1 under the logo; the profile group and the version sit at its foot.
     Column(
         modifier = modifier.fillMaxHeight().padding(
@@ -2282,22 +2369,29 @@ private fun TelevisionNavigationContent(
                     onClick = profile.onClick,
                     entryFocus = null,
                     description = profile.description,
+                    slotIsImage = false,
                 ) {
-                    PlayarrProfileAvatar(userId = profile.userId, preference = profile.avatar, modifier = Modifier.size(20.dp), glyphSize = 10.sp)
+                    PlayarrProfileAvatar(userId = profile.userId, preference = profile.avatar, modifier = Modifier.size(20.dp).parityBox("container", radius = 999f), artworkModifier = Modifier.parityBox("image"), glyphSize = 10.sp, artworkFraction = 1f)
                 }
             }
             Text(
                 profileVersionLabel(BuildConfig.VERSION_NAME),
                 color = WebInk,
-                fontSize = 8.sp,
-                lineHeight = 8.sp,
+                fontSize = if (web == null) 8.sp else 6.08.sp,
+                lineHeight = if (web == null) 8.sp else 6.08.sp,
                 fontWeight = FontWeight.Bold,
-                letterSpacing = 0.32.sp,
+                letterSpacing = if (web == null) 0.32.sp else 0.2432.sp,
                 fontFamily = webMonoFamily,
                 softWrap = false,
                 maxLines = 1,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = if (web == null) 2.6.dp else 5.6.dp).width(77.5.dp).wrapContentWidth(unbounded = true).clearAndSetSemantics { },
+                modifier = Modifier.padding(top = if (web == null) 2.6.dp else (8.4f - minOf(8.4f, tabletPull)).dp)
+                    .layout { measurable, constraints ->
+                        // Tablet web: the profile group ends 1.4 css px above the version, the rail drew it 8.3 px above (see tabletPull).
+                        val cut = (tabletPull - 8.4f).coerceAtLeast(0f).dp.roundToPx()
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, (placeable.height - cut).coerceAtLeast(0)) { placeable.place(0, -cut) }
+                    }
+                    .width(77.5.dp).wrapContentWidth(unbounded = true),
             )
         }
     }
@@ -2320,7 +2414,7 @@ internal fun tvProfileTileLabel(displayName: String): String =
 private fun TvNavGroup(padding: PaddingValues, content: @Composable ColumnScope.() -> Unit) {
     val groupShape = RoundedCornerShape(22.dp)
     Surface(
-        modifier = Modifier.glass(groupShape, WebGlass.NavGroup),
+        modifier = Modifier.glass(groupShape, WebGlass.NavGroup).parityBox("container", radius = 22f),
         color = Color.Transparent,
         shape = groupShape,
     ) {
@@ -2336,6 +2430,8 @@ private fun TvNavTile(
     entryFocus: FocusRequester?,
     description: String? = null,
     web: TvNavMetrics? = null,
+    /** The icon slot is a measured image; an avatar slot hooks its own preset artwork instead. */
+    slotIsImage: Boolean = true,
     icon: @Composable () -> Unit,
 ) {
     val contentEntry = LocalTvContentEntry.current
@@ -2344,7 +2440,7 @@ private fun TvNavTile(
     val navScale = rememberPlayarrFocusScale(
         focused = focused,
         focusedScale = if (tabletNav) 1.1f else FocusMotion.navFocusScale,
-        unfocusedScale = if (selected && tabletNav) FocusMotion.navSelectedScale else FocusMotion.restScale, // TV web: the current link is not scaled
+        unfocusedScale = if (selected) FocusMotion.navSelectedScale else FocusMotion.restScale, // static web refs: the current link is 1.05 on TV too (67.2 px)
         label = "tvNavFocus",
     )
     Surface(
@@ -2357,6 +2453,7 @@ private fun TvNavTile(
         modifier = Modifier
             .size(width = 64.dp, height = web?.linkHeight ?: 64.dp)
             .scale(navScale)
+            .parityShape(16f)
             .webFocusRing(focused && !tabletNav, radius = 16.dp, offset = 2.dp)
             .then(if (entryFocus != null) Modifier.focusRequester(entryFocus) else Modifier)
             .onFocusChanged { focused = it.isFocused }
@@ -2378,12 +2475,12 @@ private fun TvNavTile(
         // Web `.app-nav-link`: the 20 px icon 15.2 px down, the 8.832 px label 4.8 px under it.
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Top) {
             Spacer(Modifier.height(web?.iconTop ?: 15.2.dp))
-            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
+            Box(Modifier.size(20.dp).then(if (slotIsImage) Modifier.parityBox("image") else Modifier), contentAlignment = Alignment.Center) { icon() }
             Text(
                 label,
                 fontSize = web?.labelSize ?: 8.832.sp,
                 lineHeight = web?.labelSize ?: 8.832.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight(680),
+                fontWeight = FontWeight(680),
                 letterSpacing = 0.309.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2395,7 +2492,7 @@ private fun TvNavTile(
                         ),
                     ),
                 ),
-                modifier = Modifier.padding(top = (web?.labelGap ?: 2.3.dp) + if (selected && web == null) 3.dp else 0.dp, start = 4.dp, end = 4.dp),
+                modifier = Modifier.padding(top = (web?.labelGap ?: 3.3.dp), start = 4.dp, end = 4.dp),
             )
         }
     }
@@ -2412,7 +2509,7 @@ private fun ExperienceClock(modifier: Modifier = Modifier) {
             now = playarrNow()
         }
     }
-    Row(modifier.offset(1.dp, 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.2.dp)) {
+    Row(modifier.offset(1.dp, 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (LocalStageScale.current != 1f) (9.2f + 4.7f / LocalStageScale.current).dp else 9.2.dp)) {
         Text(
             now.format(DateTimeFormatter.ofPattern("HH:mm")),
             color = WebInk,
@@ -2420,6 +2517,8 @@ private fun ExperienceClock(modifier: Modifier = Modifier) {
             fontSize = webVw(13.12f, 0.9f, 17.6f).value.sp,
             fontWeight = FontWeight(760),
             letterSpacing = (-0.03f * webVw(13.12f, 0.9f, 17.6f).value).sp,
+            lineHeight = (1.5f * webVw(13.12f, 0.9f, 17.6f).value).sp,
+            modifier = Modifier,
         )
         Text(
             dateFormatter.format(now.toLocalDate()).uppercase(locale),
@@ -2427,6 +2526,8 @@ private fun ExperienceClock(modifier: Modifier = Modifier) {
             fontSize = webVw(8.32f, 0.58f, 11.52f).value.sp,
             fontWeight = FontWeight(640),
             letterSpacing = (0.04f * webVw(8.32f, 0.58f, 11.52f).value).sp,
+            lineHeight = (1.1f * webVw(8.32f, 0.58f, 11.52f).value).sp,
+            modifier = Modifier.offset(y = (-0.4).dp),
         )
     }
 }
@@ -2495,7 +2596,7 @@ private fun ProfileControl(
             }
         }
         Box(
-            modifier = Modifier.width(if (isTelevision) 36.dp else 42.dp).padding(top = if (isTelevision) 3.dp else 3.8.dp, start = if (isTelevision) 7.8.dp else 0.dp),
+            modifier = Modifier.width(if (isTelevision) 36.dp else 42.dp).padding(top = if (isTelevision) 4.61.dp else 3.8.dp, start = if (isTelevision) 7.8.dp else 0.dp),
             contentAlignment = if (isTelevision) Alignment.CenterStart else Alignment.Center,
         ) {
             Text(
@@ -2516,13 +2617,29 @@ private fun ProfileControl(
 
 internal fun profileVersionLabel(versionName: String): String = "v$versionName"
 
+/** Web `.tv-stage-chrome-logo` (global.css): 60.6 / 60.2 dp on the 1920 television; on a tablet size clamp(30, 2.35 vw, 42), centred on the nav tile column and in the 44 px control row, in css px. */
+@Composable
+internal fun ShellLogo(modifier: Modifier = Modifier) {
+    val st = LocalStageScale.current
+    if (st == 1f) { PlayarrLogo(modifier.padding(start = 60.6.dp, top = 60.2.dp)); return }
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val widthCss = config.screenWidthDp * st
+    val logoCss = (2.35f * widthCss / 100f).coerceIn(30f, 42f)
+    val navEdgeCss = (2.2f * widthCss / 100f).coerceIn(18f, 44f)
+    val topCss = (5.2f * (config.screenHeightDp * st) / 100f).coerceIn(34f, 66f)
+    PlayarrLogo(
+        modifier = modifier.padding(start = ((navEdgeCss + 6.4f + 32f + 1f - logoCss / 2f) / st).dp, top = ((topCss + (44f - logoCss) / 2f) / st).dp),
+        iconSize = (logoCss / st).dp,
+    )
+}
+
 @Composable
 internal fun PlayarrLogo(modifier: Modifier = Modifier, iconSize: Dp = 42.dp) {
     Icon(
         painter = painterResource(R.drawable.playarr_mark),
         contentDescription = null,
         tint = Color.Unspecified,
-        modifier = modifier.size(iconSize),
+        modifier = modifier.size(iconSize).parityBox("image"),
     )
 }
 
@@ -2544,6 +2661,14 @@ private fun ExperienceNavHost(
     // Debug parity launches on a detail route sit on top of Movies (on Home), as web's Back from a deep-linked film does.
     val detailOnHome = parityRoute != null && initialRoute.startsWith("experience-detail")
     if (detailOnHome) LaunchedEffect(Unit) { navController.navigate("movies"); navController.navigate(initialRoute) }
+    val playerDefaultsForPrewarm = LocalPlayarrDisplayPreferences.current.playerDefaults
+    val playPrewarm = remember(playerViewModel, playerDefaultsForPrewarm) {
+        PlayarrPlayPrewarm(
+            prewarm = { id, settings -> playerViewModel.prewarmNext(id, playerDefaultsForPrewarm, settings) },
+            release = playerViewModel::releasePrewarmLater,
+        )
+    }
+    CompositionLocalProvider(LocalPlayPrewarm provides playPrewarm) {
     NavHost(navController, startDestination = if (detailOnHome) "home" else initialRoute, modifier = Modifier.fillMaxSize()) {
         composable("home") {
             ExperienceOnlineGate(isOnline, isTelevision, "home") {
@@ -2806,6 +2931,7 @@ private fun ExperienceNavHost(
             }
         }
     }
+    }
 }
 
 internal fun restorableExperienceRoute(
@@ -2980,6 +3106,13 @@ private fun ExperienceHomeScreen(
                 return
             }
             val allWorks = current.value.flatMap(HomeRail::works)
+            // Marker for the device performance A/B (scripts/parity/android-tv/perf-ab.sh): Home content is on screen.
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                withFrameNanos { }
+                android.os.Trace.beginSection("pl:home_ready"); android.os.Trace.endSection()
+                android.util.Log.i("PlayarrPerf", "home_ready")
+            }
             val selectedId = savedSelectedId?.takeIf { id -> allWorks.any { it.id == id } } ?: allWorks.first().id
             val activeRailKey = savedRailKey?.takeIf { key -> current.value.any { it.key == key } } ?: current.value.first().key
             var contextWork by remember { mutableStateOf<Work?>(null) }
@@ -3167,7 +3300,7 @@ private fun ExperienceStage(
     feature: @Composable () -> Unit,
     rails: @Composable () -> Unit,
 ) {
-    Box(modifier = Modifier.fillMaxSize().background(WebSurface)) {
+    Box(modifier = Modifier.fillMaxSize().parityBackground("container", WebSurface)) {
         HeroBackdropStack {
         if (!isTelevision) {
             PhoneKeyArt(selected, serverUrl, accessToken, Modifier.fillMaxSize())
@@ -3194,13 +3327,16 @@ private fun ExperienceStage(
             Box(
                 // Television: web `.tv-home-rails` starts where the Library grid panel starts (--card-rail-vw, 62%).
                 // At 1280 x 800 it starts where the Library rail does (522 css px, 40.8% of the width).
-                Modifier.fillMaxHeight().then(if (LocalStageScale.current != 1f) Modifier.fillMaxWidth(0.5922f) else Modifier.fillMaxWidth(0.62f)).align(Alignment.CenterEnd).background(
+                Modifier.fillMaxHeight().fillMaxWidth(0.62f).align(Alignment.CenterEnd).parityBox("container").background(
                     webRailSurfaceBrush(),
                 ),
-            ) { rails() }
+            ) {
+                // Tablet web: the panel starts at 486.4 css px (62%) but its rails start 35.6 css px in, at the Library rail's 522.
+                Box(Modifier.fillMaxSize().padding(start = if (LocalStageScale.current != 1f) (35.61f / LocalStageScale.current).dp else 0.dp)) { rails() }
+            }
         } else {
             Box(Modifier.fillMaxSize()) {
-                Box(Modifier.padding(top = 58.dp + webPhoneInsets().asPaddingValues().calculateTopPadding()).fillMaxSize().background(phoneHomePanelBrush()))
+                Box(Modifier.padding(top = 58.dp + webPhoneInsets().asPaddingValues().calculateTopPadding()).fillMaxSize().parityBox("container").background(phoneHomePanelBrush()))
                 rails()
             }
         }
@@ -3266,14 +3402,15 @@ internal fun WebClampedText(
  * 62.208 dp box with the glyphs centred, which is where CSS puts them.
  */
 @Composable
-internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines: Int = 2) {
+internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines: Int = 2, exportRole: String = "heading") {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = LocalDensity.current
     val style = androidx.compose.ui.text.TextStyle(
         color = WebInk,
         fontSize = 69.12.sp,
         fontWeight = FontWeight(560),
-        letterSpacing = (-4.977).sp,
+        // Web -0.072em is -4.977 px; Android lays this size 0.067 px per glyph wider than the browser (measured against HarfBuzz and the web run widths).
+        letterSpacing = (-5.044).sp,
         fontFamily = webFontFamily,
         textMotion = if (webFontFamily != null) androidx.compose.ui.text.style.TextMotion.Animated else null,
     )
@@ -3328,6 +3465,8 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
         while (at < tokens.size && left > 0) { val end = solve(at, left)!!.second; out += lineText(at, end); at = end; left-- }
         return@remember out
     }
+    val widest = remember(lines, style) { lines.maxOfOrNull { measurer.measure(it, style, softWrap = false, maxLines = 1).let { m -> m.getLineRight(0) - m.getLineLeft(0) } + style.letterSpacing.value } ?: 0f }
+    // Web run bounds: the glyph box of the first to the last line (the 62.2 px line boxes are shorter than the 94 px glyph box).
     Column(modifier.semantics(mergeDescendants = true) { contentDescription = title }) {
         lines.forEach { line ->
             Box(Modifier.height(62.208.dp)) {
@@ -3336,7 +3475,7 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
                     style = style,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true),
+                    modifier = Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true).then(if (exportRole == "heading") Modifier.semantics { heading() } else Modifier),
                 )
             }
         }
@@ -3376,20 +3515,23 @@ private fun FeatureCopy(work: Work, isTelevision: Boolean = false, style: Featur
                 letterSpacing = 0.983.sp,
                 lineHeight = 18.432.sp,
                 style = glow,
+                modifier = Modifier.offset(y = 1.dp),
             )
             WebHeroTitle(work.title, Modifier.padding(top = 25.9.dp + (if (tabletHero) 3.7.dp else 0.dp)))
             val runtime = runtimeMs?.let { formatPlayarrVideoRuntime(it, language) }
             if (library) {
-                Row(Modifier.padding(top = 27.dp + (if (tabletHero) 4.5.dp else 0.dp)), horizontalArrangement = Arrangement.spacedBy(12.8.dp + (if (tabletHero) 6.dp else 0.dp))) {
-                    // The release year, never the library added date (ruling 2026-10-08); web adds the runtime last.
+                // The release year, never the library added date (ruling 2026-10-08); web adds the runtime last. Series show their run ("2011\u20132017") as web does.
+                val metaStyle = glow.merge(androidx.compose.ui.text.TextStyle(fontSize = metaFont.sp, lineHeight = (metaFont * 1.5f).sp, fontWeight = FontWeight(600)))
+                WebInlineRow(
                     listOfNotNull(
-                        // Series show their run ("2011\u20132017") as web does.
                         playarrYearRange(work.releaseDate, work.endDate),
                         work.genres.take(2).joinToString(" \u00B7 ").ifBlank { kind },
                         runtime,
-                    ).forEach {
-                        Text(it, color = soft, fontSize = metaFont.sp, lineHeight = (metaFont * 1.5f).sp, fontWeight = FontWeight(600), style = glow)
-                    }
+                    ),
+                    gap = 12.8.dp + (if (tabletHero) 6.dp else 0.dp), style = metaStyle,
+                    modifier = Modifier.padding(top = 27.dp + (if (tabletHero) 4.5.dp else 0.dp)),
+                ) {
+                    Text(it, color = soft, fontSize = metaFont.sp, lineHeight = (metaFont * 1.5f).sp, fontWeight = FontWeight(600), style = glow)
                 }
             } else if (runtime != null) {
                 // Web Home `DetailsPanel` meta: the runtime alone.
@@ -3465,7 +3607,6 @@ internal fun ExperienceMediaRail(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (isTelevision && railIndex > 0) Modifier.padding(bottom = 2.dp) else Modifier)
             .onFocusChanged { if (it.hasFocus) onRailFocused() }
     ) {
         if (isTelevision) {
@@ -3474,13 +3615,16 @@ internal fun ExperienceMediaRail(
             // LazyColumn content top y=389.9dp. The TV context maps dp 1:1 to pixels, so translate the
             // heading's drawing by that measured difference without changing its line box or card origin.
             val headingInkOffset = 402.dp - 389.9.dp
+            // Web clamp(0.76rem, 0.92 vw, 1.18rem): 17.664 px at 1920, 12.16 css px on a 1280 tablet (stage units).
+            val headingSize = webVw(12.16f, 0.92f, 18.88f).value
             Text(
                 railTitle,
                 color = WebInk,
-                fontSize = 17.664.sp,
+                fontSize = headingSize.sp,
                 fontWeight = FontWeight(610),
-                lineHeight = 26.5.sp,
-                modifier = Modifier.graphicsLayer { translationY = headingInkOffset.toPx() },
+                letterSpacing = (-0.03f * headingSize).sp,
+                lineHeight = (if (LocalStageScale.current != 1f) headingSize * 1.316f else headingSize * 1.5f).sp,
+                modifier = Modifier.graphicsLayer { translationY = headingInkOffset.toPx() - (if (railIndex > 0) 2.2.dp.toPx() else 0f) }.semantics { heading() },
             )
         } else {
             // Web phone rail heading: 24 px tall, 16 px / 610; the active rail's title is drawn 1.16x, lifted 1 px.
@@ -3488,7 +3632,7 @@ internal fun ExperienceMediaRail(
                 Text(
                     railTitle, color = WebInk, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight(610), letterSpacing = (-0.48).sp,
                     style = WebTextStyle, maxLines = 1,
-                    modifier = Modifier.graphicsLayer {
+                    modifier = Modifier.semantics { heading() }.graphicsLayer {
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
                         if (active) { scaleX = 1.16f; scaleY = 1.16f; translationY = -1.dp.toPx() }
                     },
@@ -3520,9 +3664,9 @@ internal fun ExperienceMediaRail(
         val trackModifier = if (isTelevision) {
             Modifier.fillMaxWidth().extendStart(trackGutter).padding(top = tvOuterTopPadding)
                 // Tablet static refs (1280 x 800): the cards sit 6.4 css px higher than the 1080 tuning gives.
-                .then(if (LocalStageScale.current != 1f) Modifier.offset(y = -(6.4f * cssDp).dp) else Modifier)
+                .then(if (LocalStageScale.current != 1f) Modifier.offset(y = -(7.4f * cssDp).dp) else Modifier)
         } else {
-            Modifier.fillMaxWidth().padding(end = 5.dp).layout { measurable, constraints ->
+            Modifier.fillMaxWidth().layout { measurable, constraints ->
                 // Web `.tv-media-track-scroll` adds 24px above and 80px below the card for focus shadows, then uses
                 // matching negative margins so the card origin and following-rail position do not move. Give the
                 // LazyRow that paint headroom while reporting the original outer height to its parent.
@@ -3562,7 +3706,13 @@ internal fun ExperienceMediaRail(
                 val onDeck = rail.onDeckByWork[work.id]
                 val episode = onDeck?.episode
                 ExperienceLandscapeCard(
-                    modifier = if (rails != null) Modifier.tvRailItem(rails, railIndex, itemIndex) else Modifier,
+                    modifier = (if (rails != null) Modifier.tvRailItem(rails, railIndex, itemIndex) else Modifier)
+                        // `.tv-home-card > small { height: 1.3em; margin: 0.16rem 0 calc(-1.3em - 0.16rem) }` hangs below the card box, but the flex row still
+                        // lays the card out with it: the rail is taller than the card rect by the small's margin-top plus its line (6.88 px * 1.3).
+                        .then(if (!isTelevision && homeView == PlayarrHomeViewPreference.Thumbnail) Modifier.layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            layout(placeable.width, placeable.height + (webLayoutUnit(0.16f * 16f) + webLayoutUnit(1.3f * 6.88f)).dp.roundToPx()) { placeable.placeRelative(0, 0) }
+                        } else Modifier),
                     work = work,
                     serverUrl = serverUrl,
                     accessToken = accessToken,
@@ -3575,6 +3725,7 @@ internal fun ExperienceMediaRail(
                     homeView = homeView,
                     webPhone = !isTelevision && homeView == PlayarrHomeViewPreference.Thumbnail,
                     webHome = true,
+                    strongCaption = !isTelevision && railIndex == 0 && itemIndex == 0 && !markSelected,
                     showUnwatched = true,
                     selected = markSelected && selectedId == work.id,
                     progress = onDeck?.progress ?: progressByWork[work.id],
@@ -3585,6 +3736,9 @@ internal fun ExperienceMediaRail(
                     mediaFileId = episode?.mediaFileId ?: onDeck?.progress?.mediaFileId?.takeIf { work.kind == WorkKind.Artist },
                     stackCount = onDeck?.resumePlan?.takeIf { it.isStacked }?.options?.size ?: 0,
                     webTvStyle = isTelevision,
+                    contentLabel = (episode?.title?.takeIf(String::isNotBlank) ?: work.title) + " " + (episode?.let {
+                        playarrString(PlayarrString.HomeEpisodeProvider, "title" to work.title, "season" to it.seasonNumber.toString().padStart(2, '0'), "episode" to it.episodeNumber.toString().padStart(2, '0'))
+                    } ?: work.playarrKindYearLabel()),
                     displayTitle = episode?.title?.takeIf(String::isNotBlank)
                         ?: episode?.let {
                             playarrString(PlayarrString.HomeEpisodeLabel, "number" to it.episodeNumber)
@@ -3628,6 +3782,8 @@ internal fun ExperienceLandscapeCard(
     webPhone: Boolean = false,
     /** With [webPhone]: the Home rail variant (title and kind line, lifted 6 px when selected) instead of the library's. */
     webHome: Boolean = false,
+    /** Web phone: the first card (default selection) draws its caption in the strong ink (#fff / #000). */
+    strongCaption: Boolean = false,
     /** With [webPhone]: the Search result variant (darker art tile, kind and year in capitals). */
     webSearch: Boolean = false,
     /** Television home rails: web `.tv-home-card` motion (lift 6 px, art scale 1.025), radius and type sizes. */
@@ -3655,6 +3811,7 @@ internal fun ExperienceLandscapeCard(
     val scale = if (webPhone) 1f else animatedScale
     // Web remote mode (`body[data-input-mode="remote"]`, which is always the case on a TV): no lift, no scale and no
     // selected state; the focused card's art gets a 3 px ring and a deeper shadow, and nothing else changes.
+    val phoneDensity = androidx.compose.ui.platform.LocalDensity.current.density
     val visualFocus = focused && !suppressFocusVisuals
     val liftActive = visualFocus
     val artScale by animateFloatAsState(if (visualFocus && (webTvStyle || webPhoneRemoteFocus)) 1.025f else 1f, tween(240), label = "homeArtScale")
@@ -3664,6 +3821,8 @@ internal fun ExperienceLandscapeCard(
     Box(
         modifier = modifier
             .width(width)
+            // The home card's box ends 29.36 px under its art while the caption hangs out; the rail's row pitch still needs the whole caption.
+            .padding(bottom = if (webTvStyle && !webTvLibrary) (if (LocalStageScale.current != 1f) 15.9.dp - (4.57f / LocalStageScale.current).dp else 15.9.dp) else 0.dp)
             .then(
                 if (webPhone) {
                     Modifier.graphicsLayer { scaleX = scale; scaleY = scale; translationY = 0f }
@@ -3687,7 +3846,7 @@ internal fun ExperienceLandscapeCard(
                     )
                 },
             )
-            .then(if (contentLabel != null) Modifier.semantics { contentDescription = contentLabel } else Modifier),
+            .then(if (contentLabel != null) Modifier.clearAndSetSemantics { contentDescription = contentLabel } else Modifier),
     ) {
     // The lift is applied here, inside the focus target, so focus search keeps the unlifted bounds.
     val webPhoneMotion = when {
@@ -3730,10 +3889,12 @@ internal fun ExperienceLandscapeCard(
                     },
                 )
                 .scale(artScale),
-            innerModifier = Modifier.background(if (webSearch) WebSurfaceStrong else WebSurfaceSoft)
+            innerModifier = Modifier.parityBackground("container", if (webSearch) WebSurfaceStrong else WebSurfaceSoft, radius = if (webPhone) 8f else if (webTvStyle) 12.48f else 10f)
                 .then(if (!webPhone && !webTvStyle && (focused || selected)) Modifier.border(1.dp, WebInk.copy(alpha = 0.62f), RoundedCornerShape(10.dp)) else Modifier),
         ) {
-            AuthenticatedArtwork(
+            // A loaded thumbnail (opaque) covers the artwork under it, so the artwork is composed only until then.
+            var thumbnailLoaded by remember(mediaFileId, homeView) { mutableStateOf(false) }
+            if (!thumbnailLoaded) AuthenticatedArtwork(
                 work = work,
                 placeholderSize = if (webPhone) (if (webHome) 9.28.sp else if (webSearch) 8.96.sp else 10.88.sp) else 12.sp,
                 kinds = if (homeView == PlayarrHomeViewPreference.Cover) {
@@ -3744,7 +3905,7 @@ internal fun ExperienceLandscapeCard(
                 serverUrl = serverUrl,
                 accessToken = accessToken,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().parityBox("image"),
             )
             if (mediaFileId != null && homeView == PlayarrHomeViewPreference.Thumbnail) {
                 AuthenticatedMediaThumbnail(
@@ -3753,15 +3914,17 @@ internal fun ExperienceLandscapeCard(
                     accessToken = accessToken,
                     contentDescription = displayTitle,
                     modifier = Modifier.fillMaxSize(),
+                    onLoaded = { thumbnailLoaded = true },
                 )
             }
             progress?.takeIf { it.state != WatchState.Unseen }?.let {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.28f))) {
-                    Box(Modifier.fillMaxWidth(it.fraction).fillMaxHeight().background(WebAccent))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(if (webTvStyle) (if (LocalStageScale.current != 1f) (3f / LocalStageScale.current).dp else 3.08.dp) else 3.dp).parityBackground("image", Color.White.copy(alpha = 0.2f)).semantics { role = Role.Image }) {
+                    // Web `.tv-watch-progress` (white 20%) and its `i` fill: `--brand` (#cf3157) in both themes.
+                    Box(Modifier.fillMaxWidth(it.fraction).fillMaxHeight().parityBackground("container", Color(0xFFCF3157)))
                 }
             }
             if (showUnwatched && stackCount <= 1 && shouldShowPlayarrUnwatchedDot(progress, progressLoaded = true)) {
-                PlayarrUnwatchedDot(Modifier.align(Alignment.TopEnd).padding(if (webPhone) 7.dp else if (webTvStyle) 10.5.dp else 8.dp), size = if (webPhone) 9.dp else if (webTvStyle) 13.dp else 12.dp, halo = webPhone)
+                PlayarrUnwatchedDot(Modifier.align(Alignment.TopEnd).padding(if (webPhone) 7.dp else if (webTvStyle) 10.5.dp else 8.dp).then(if (webTvStyle && !webPhone) Modifier.offset(x = 1.dp) else Modifier), size = if (webPhone) 9.dp else if (webTvStyle) 13.dp else 12.dp, halo = webPhone)
             }
             if (stackCount > 1) {
                 Text(
@@ -3782,23 +3945,37 @@ internal fun ExperienceLandscapeCard(
             // A tablet takes the viewport's own clamp: title clamp(8.8, 0.62 vw, 12.48) and the fixed 0.72 rem (11.52 px) gap, in stage units.
             val tabletCard = LocalStageScale.current != 1f
             val titleSize = if (tabletCard) webVw(8.8f, 0.62f, 12.48f).value.sp else 11.904.sp
-            Text(displayTitle, color = WebInk, fontSize = titleSize, fontWeight = FontWeight(610), lineHeight = if (tabletCard) titleSize * 1.504f else 17.9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletCard) (11.52f / LocalStageScale.current).dp else 11.5.dp, start = 1.9.dp))
+            Text(displayTitle, color = if (focused || selected) Color.White else WebInk, fontSize = titleSize, fontWeight = FontWeight(610), letterSpacing = if (tabletCard) (-0.015f * titleSize.value).sp else (-0.17856).sp, lineHeight = if (tabletCard) titleSize * 1.504f else 17.9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletCard) (11.52f / LocalStageScale.current).dp else 10.5.dp, start = 1.9.dp, bottom = if (tabletCard) 0.dp else 0.4.dp))
         } else if (webTvStyle) {
             // Web `.tv-home-card` copy: strong 11.328 px / 630, small 8.64 px, 9.9 px under the art.
-            Text(displayTitle, color = WebInk, fontSize = 11.328.sp, fontWeight = FontWeight(630), lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 9.9.dp))
-            Text(resolvedSubtitle, color = WebInkMuted, fontSize = 8.64.sp, lineHeight = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.6.dp))
+            // Static web refs: strong 11.904 px / 610 with -0.18 px tracking, small 8.832 px / 400 (both white under the focused card).
+            // Web's card box ends 29.36 px under the art: the small line hangs out of it, so the link's box is that tall, not the copy's.
+            // A tablet takes the viewport's own clamps (title 0.55 rem min 8.8 css px, meta 6.88 css px, 0.72 rem and 0.16 rem gaps), in stage units.
+            val tabletHome = LocalStageScale.current != 1f
+            val homeScale = LocalStageScale.current
+            val homeTitle = if (tabletHome) webVw(8.8f, 0.62f, 12.48f).value else 11.904f
+            val homeMeta = if (tabletHome) webVw(6.88f, 0.46f, 8.96f).value else 8.832f
+            Column(Modifier.height(if (tabletHome) ((11.52f + homeTitle * homeScale * 1.504f) / homeScale).dp else 29.36.dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
+            Text(displayTitle, color = if (focused) Color.White else WebInk, fontSize = homeTitle.sp, fontWeight = FontWeight(610), letterSpacing = (if (tabletHome) -0.015f * homeTitle else -0.17856f).sp, lineHeight = (if (tabletHome) homeTitle * 1.504f else 17.856f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (11.52f / homeScale).dp else 9.9.dp, start = 1.9.dp))
+            Text(resolvedSubtitle, color = if (focused) Color.White else WebInkMuted, fontSize = homeMeta.sp, lineHeight = (if (tabletHome) homeMeta * 1.3f else 13.248f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (2.56f / homeScale).dp else 2.6.dp, start = 1.9.dp))
+            }
         } else if (webPhone && webHome) {
-            // Web `.tv-home-card > strong` (8.8 px / 610) and `> small` (6.88 px, 2.56 px below; it hangs under the card, so the rail gap below is shorter).
-            Text(
-                displayTitle, color = WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
-                letterSpacing = (-0.132).sp, style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 1.9.dp, top = 9.7.dp),
-            )
-            Text(
-                resolvedSubtitle, color = PlayarrWebTheme.palette.phoneInkMuted, fontSize = 6.88.sp, lineHeight = 10.32.sp,
-                style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 1.9.dp, top = 2.56.dp),
-            )
+            // Web `.tv-home-card`: the card box ends under the one title line (padding-top --card-copy-gap 0.72rem, 8.8 px / 610 at line-height 1.5, inline padding
+            // --card-copy-inset 0.12rem); the `small` (6.88 px, 2.56 px below) hangs out of that box, so the box is that tall and the small line overflows it.
+            val strongInk = if (webIsDark) Color.White else Color.Black
+            val copyInset = webLayoutUnit(0.12f * 16f).dp
+            Column(Modifier.height(phoneLibraryCopyCss(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()).dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
+                Text(
+                    displayTitle, color = if (strongCaption) strongInk else WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
+                    letterSpacing = (-0.132).sp, style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = copyInset, top = webLayoutUnit(0.72f * 16f).dp),
+                )
+                Text(
+                    resolvedSubtitle, color = if (strongCaption) strongInk else PlayarrWebTheme.palette.phoneInkMuted, fontSize = 6.88.sp, lineHeight = 10.32.sp,
+                    style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = copyInset, top = 2.56.dp),
+                )
+            }
         } else if (webPhone && webSearch) {
             // Web `.tv-search-result` caption on phones (live dom dump): 8.8 px title at y +11.5, 6.4 px upper-case meta 2 px below.
             Text(
@@ -3813,10 +3990,10 @@ internal fun ExperienceLandscapeCard(
             )
         } else if (webPhone) {
             Text(
-                displayTitle, color = WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
+                displayTitle, color = if (strongCaption) (if (webIsDark) Color.White else Color.Black) else WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
                 letterSpacing = (-0.132).sp, style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 // Web library caption: 1 px lower than before (measured against the fresh phone refs); the row gap below gives it back.
-                modifier = Modifier.padding(start = 1.9.dp, top = 12.dp),
+                modifier = Modifier.padding(start = webLayoutUnit(0.12f * 16f).dp, top = webLayoutUnit(0.72f * 16f).dp), // --card-copy-inset 0.12rem, --card-copy-gap 0.72rem
             )
         } else {
         Text(displayTitle, color = WebInk, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 7.dp))
@@ -3840,9 +4017,13 @@ internal fun WebDetailPill(
     enabled: Boolean = true,
     /** The ink pill web uses for Start and Resume on series (`.tv-detail-watchlist .tv-detail-play`). */
     ink: Boolean = false,
+    /** The accessible name the web gives this control (layout export only). */
+    exportLabel: String? = null,
+    exportRole: String? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale = rememberPlayarrFocusScale(focused = focused, focusedScale = 1.06f, label = "detailPillFocus")
+    val pillFill = if (focused) (if (ink || primary) Color(0xFFA52745) else WebInk.copy(alpha = 0.88f)) else if (ink) WebInk else if (primary) WebKicker else WebSurfaceStrong.copy(alpha = 0.72f)
     Surface(
         onClick = onClick,
         enabled = enabled,
@@ -3861,8 +4042,13 @@ internal fun WebDetailPill(
                 ambientColor = Color(0xFF382621).copy(alpha = 0.12f), spotColor = Color(0xFF382621).copy(alpha = if (primary) 0.18f else 0.12f),
             ))
             .scale(scale)
+            .parityShape(999f)
+            // The glyph is decoration: the control is named by its label (or the web aria-label the caller passes).
+            .semantics { contentDescription = exportLabel ?: label }
             .webFocusRing(focused, offset = 2.dp)
-            .onFocusChanged { focused = it.isFocused },
+            .onFocusChanged { focused = it.isFocused }
+            // The accessible name is the words alone: the decorative glyph beside them is not read.
+            .semantics { contentDescription = exportLabel ?: label },
     ) {
         Row(
             Modifier.padding(horizontal = if (primary) 21.6.dp else 16.dp),
@@ -3870,12 +4056,13 @@ internal fun WebDetailPill(
             horizontalArrangement = Arrangement.spacedBy(if (primary) 11.1.dp else 8.9.dp, Alignment.CenterHorizontally),
         ) {
             glyph?.let {
-                Text(it, color = if (focused && (ink || primary)) Color.White else if (ink) WebBackground else if (primary) Color.White else WebKicker, fontSize = if (primary) 10.118.sp else 12.806.sp)
+                Text(webSymbol(it), color = if (focused && (ink || primary)) Color.White else if (ink) WebBackground else if (primary) Color.White else PlayarrWebTheme.palette.brandInk, fontSize = if (primary) 10.118.sp else 12.806.sp)
             }
             Text(label, fontSize = (if (primary) webVw(8.64f, 0.62f, 12.48f) else webVw(8f, 0.58f, 11.52f)).value.sp, fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
+
 /** Web `WatchStateOverlay` crimson; the app's accent is neutral grey, so it cannot be reused here. */
 private val UnwatchedDotColour = Color(0xFFCF3157)
 
@@ -3890,9 +4077,10 @@ private fun PlayarrUnwatchedDot(modifier: Modifier = Modifier, size: Dp = 12.dp,
                 .shadow(4.dp, CircleShape, clip = false, ambientColor = Color(0xFF1F0E14), spotColor = Color(0xFF1F0E14))
                 .drawBehind { drawCircle(UnwatchedDotColour.copy(alpha = 0.35f), radius = size.toPx() / 2f + 1.dp.toPx() * 0.5f, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())) }
             else Modifier)
-            .background(UnwatchedDotColour, CircleShape)
+            // Television web exports the dot as `img`; the phone (halo) export reads it as an image.
+            .parityBackground(if (halo) "image" else "img", UnwatchedDotColour, CircleShape, radius = 999f)
             .border(2.dp, Color.White.copy(alpha = 0.94f), CircleShape)
-            .semantics { contentDescription = label },
+            .semantics { role = Role.Image; contentDescription = label },
     )
 }
 
@@ -3944,14 +4132,17 @@ internal fun LibraryResults(
         LibraryViewMode.Screen -> {
         val phoneViewportDp = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
         val phoneColumns = fixedColumns ?: phonePosterColumns(artworkSize, phoneViewportDp)
-        val phoneRowPitchPx = if (!isTelevision && phoneViewportDp < 540) 136f * LocalDensity.current.density else tvRowPitchPx
+        val phoneGridTopCss = PHONE_LIBRARY_GRID_TOP_CSS
+        val phoneCardCss = phoneLibraryCardCss(phonePosterCardWidth().value, phoneViewportDp.toFloat())
+        val phoneRowPitchCss = phoneCardCss + PHONE_LIBRARY_ROW_GAP_CSS
         LazyVerticalGrid(
             columns = fixedColumns?.let { GridCells.Fixed(it) } ?: if (isTelevision) GridCells.Adaptive(landscapeWidth) else GridCells.Fixed(phonePosterColumns(artworkSize, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp)),
             state = gridState,
-            modifier = Modifier.fillMaxSize().then(if (isTelevision) Modifier.playarrEdgeFades(gridState.canScrollBackward, gridState.canScrollForward, androidx.compose.foundation.gestures.Orientation.Vertical) else Modifier),
+            // Phone too: web's scroll-edge mask (floor 0.3) dims the grid at both edges over the page background.
+            modifier = Modifier.fillMaxSize().playarrEdgeFades(gridState.canScrollBackward, gridState.canScrollForward, androidx.compose.foundation.gestures.Orientation.Vertical, panel = if (isTelevision) null else WebBackground),
             contentPadding = screenPadding,
             horizontalArrangement = Arrangement.spacedBy(if (isTelevision) tvRail?.gap ?: 25.92.dp else 12.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isTelevision) tvRowGap else 23.32.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isTelevision) tvRowGap else 0.dp),
         ) {
             itemsIndexed(works, key = { _, work -> work.id }) { index, work ->
                 val openLabel = playarrString(PlayarrString.LibraryOpenWork, "title" to work.title)
@@ -3963,21 +4154,34 @@ internal fun LibraryResults(
                     selected = work.id == selectedId,
                     onSelected = { onSelected(work) },
                     onClick = { onOpen(work) },
-                    modifier = (if (grid != null) Modifier.tvGridItem(grid, index) else Modifier).fillMaxWidth()
-                        .then(if (phoneRowPitchPx > 0f) Modifier.layout { measurable, constraints ->
-                            // Web's rows sit 136 css px apart (fractional device pixels); Lazy grids round every row to whole pixels,
-                            // which drifts 0.3 px per row. Trim a pixel from the rows where the drift crosses one.
+                    modifier = (if (grid != null) Modifier.tvGridItem(grid, index) else Modifier)
+                        // Web's cards are 327.17 px wide at 1080p; the grid hands out whole-pixel cells of 328 and 327, so the poster would be 1 px too tall in every other column.
+                        .then(if (tvRowPitchPx > 0f) Modifier.requiredWidth(327.17.dp) else Modifier.fillMaxWidth())
+                        .then(if (tvRowPitchPx > 0f) Modifier.layout { measurable, constraints ->
+                            // Web's rows sit apart by a fractional device pixel count; Lazy grids round every row to whole pixels, which drifts. Trim a pixel from the rows where the drift crosses one.
                             val placeable = measurable.measure(constraints)
                             val row = index / phoneColumns
-                            val pitch = placeable.height + (if (isTelevision) tvRowGap else 23.32.dp).roundToPx()
-                            val cut = pitch - (Math.round((row + 1) * phoneRowPitchPx) - Math.round(row * phoneRowPitchPx))
+                            val pitch = placeable.height + tvRowGap.roundToPx()
+                            val cut = pitch - (Math.round((row + 1) * tvRowPitchPx) - Math.round(row * tvRowPitchPx))
                             layout(placeable.width, placeable.height - cut) { placeable.place(0, 0) }
+                        } else Modifier)
+                        .then(if (!isTelevision && phoneViewportDp < 540) Modifier.layout { measurable, constraints ->
+                            // Web phone `.tv-title-card`: the browser snaps each box edge once, from its summed css position. Row r starts at
+                            // grid top + r * pitch; the card is phoneCardCss tall and the row's cell runs to the next row's top.
+                            val d = density
+                            val rowTop = phoneGridTopCss + (index / phoneColumns) * phoneRowPitchCss
+                            val top = Math.round(rowTop * d)
+                            val cardPx = Math.round((rowTop + phoneCardCss) * d) - top
+                            val cellPx = Math.round((rowTop + phoneRowPitchCss) * d) - top
+                            val placeable = measurable.measure(constraints.copy(minHeight = cardPx, maxHeight = cardPx))
+                            layout(placeable.width, cellPx) { placeable.place(0, 0) }
                         } else Modifier),
-                    contentLabel = if (isTelevision) openLabel else null, // web: aria-label "Open <title>"
+                    contentLabel = openLabel, // web: aria-label "Open <title>"
                     progress = progressByWork[work.id],
                     onContext = { onContext(work) },
                     showUnwatched = progressLoaded,
                     webPhone = !isTelevision,
+                    strongCaption = !isTelevision && index == 0 && selectedId.isEmpty(),
                     webTvStyle = isTelevision,
                     webTvLibrary = isTelevision,
                     suppressFocusVisuals = suppressFocusedCardVisuals,
@@ -4080,6 +4284,17 @@ private fun LibraryCoverCard(
 }
 
 /**
+ * Web phone library grid, from page-layout.css: the grid's first row sits 84 css px down (`padding: 84px ...` of the grid, measured from the page top, status inset
+ * included) and the rows are 24 px apart (`gap: 24px var(--card-grid-gap)`). A card is the art (`aspect-ratio: 16 / 9` of the card width `--card-w`) plus the copy
+ * (`.tv-title-card-copy`: `padding-top: var(--card-copy-gap)` = 0.72rem, one line of `--card-title-size` = clamp(0.55rem, 0.62vw, 0.78rem) at line-height 1.5), every length a LayoutUnit.
+ */
+internal const val PHONE_LIBRARY_GRID_TOP_CSS = 84f
+internal const val PHONE_LIBRARY_ROW_GAP_CSS = 24f
+internal fun phoneLibraryCopyCss(viewportWidthCss: Float): Float =
+    webLayoutUnit(0.72f * 16f) + webLayoutUnit(1.5f * webClamp(0.55f * 16f, 0.62f * viewportWidthCss / 100f, 0.78f * 16f))
+internal fun phoneLibraryCardCss(cardWidthCss: Float, viewportWidthCss: Float): Float = webLayoutUnit(cardWidthCss * 9f / 16f) + phoneLibraryCopyCss(viewportWidthCss)
+
+/**
  * Web phone poster card width (`--card-w`, #924): the viewport less the 16 dp gutter and the 52 dp letter rail pad, split
  * into as many columns as a 110 dp minimum card and the 12 dp gap allow (1 below 300 dp, 2 from 300, 3 from 540).
  */
@@ -4125,13 +4340,14 @@ private fun LibraryFiltersDialog(
         onClose = onDismiss,
     ) {
         run {
-            Column(verticalArrangement = Arrangement.spacedBy(if (!playarrTvDrawer()) 23.1.dp else if (LocalTabletDrawerCssPx.current) webVu(22f, 2.8f, 34f) else 30.dp)) {
+            val filterBody: @Composable () -> Unit = {
                 LibraryFilterChoices(
                     playarrString(PlayarrString.LibraryView),
                     availableViewModes,
                     viewMode,
                     onViewMode,
                     icon = { mode, colour -> LibraryViewIcon(mode, colour) },
+                    originCss = PHONE_DRAWER_BODY_TOP_CSS,
                 ) {
                     playarrString(
                         when (it) {
@@ -4147,6 +4363,7 @@ private fun LibraryFiltersDialog(
                     listOf("title", "recent"),
                     sortMode,
                     onSortMode,
+                    originCss = PHONE_DRAWER_BODY_TOP_CSS + 94.22f,
                 ) {
                     playarrString(if (it == "title") PlayarrString.LibrarySortTitle else PlayarrString.LibrarySortDateAdded)
                 }
@@ -4155,6 +4372,7 @@ private fun LibraryFiltersDialog(
                     listOf(false, true),
                     descending,
                     onDescending,
+                    originCss = PHONE_DRAWER_BODY_TOP_CSS + 188.44f,
                 ) {
                     playarrString(
                         when {
@@ -4178,6 +4396,15 @@ private fun LibraryFiltersDialog(
                 if (!languageSelection.isEmpty) {
                     PlayarrChoice(playarrString(PlayarrString.LibraryClearLanguages), false) { onLanguageSelection(LanguageSelection()) }
                 }
+            }
+            if (playarrTvDrawer()) {
+                Column(verticalArrangement = if (playarrTvDrawer() && !LocalTabletDrawerCssPx.current) io.playarr.shared.designsystem.page.FractionalSpacedVertical(29.63.dp) else Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) webVu(22f, 2.8f, 34f) else 30.dp)) {
+                    filterBody()
+                }
+            } else {
+                // Web phone `.drawer-body`: sections 70.56 px tall (10.56 label, 12 gap, 48 choices) every 94.22 px (gap 2.8 vu = 23.66),
+                // the first at css y 95.02 (20 padding, 47.36 header, 23.66 gap, 4 body padding).
+                WebCssLayout(PHONE_DRAWER_BODY_TOP_CSS, listOf(0f, 94.22f, 188.44f), listOf(70.56f, 70.56f, 70.56f), 23.66f) { filterBody() }
             }
         }
     }
@@ -4240,22 +4467,23 @@ private fun TvLanguageMultiSelect(title: String, entries: List<LanguageFacetEntr
         runCatching { triggerFocus.requestFocus() }
     }
     val summarySize = if (LocalTabletDrawerCssPx.current) webVw(8.96f, 0.62f, 11.84f).value else 11.84f
-    Column(verticalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 12.dp else 13.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 12.dp else 12.dp)) {
         PlayarrTvDrawerHeading(title)
         Column(
-            Modifier.fillMaxWidth().background(WebSurfaceSoft.copy(alpha = 0.64f), RoundedCornerShape(12.dp))
-                .border(1.dp, io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.pillBorder, RoundedCornerShape(12.dp)).padding(6.4.dp),
+            // The app has no group semantics for this container: it is exported as the painted container it is, not as web's role=group.
+            Modifier.fillMaxWidth().parityShape(12f).parityBackground("container", WebSurfaceSoft.copy(alpha = 0.64f), RoundedCornerShape(12.dp), radius = 12f)
+                .border(1.dp, io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.pillBorder, RoundedCornerShape(12.dp)).padding(7.4.dp),
         ) {
             Row(
-                Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(10.dp))
-                    .focusRequester(triggerFocus).clickable(interactionSource = triggerInteractions, indication = null) {
+                Modifier.fillMaxWidth().height(44.dp).parityShape(10f).clip(RoundedCornerShape(10.dp))
+                    .focusRequester(triggerFocus).semantics { contentDescription = summary }.clickable(interactionSource = triggerInteractions, indication = null) {
                         if (!open) focusedLanguageCode = orderedEntries.firstOrNull()?.code
                         open = !open
                     }.webFocusRing(triggerFocused, radius = 10.dp, offset = 2.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.2.dp),
             ) {
                 Text(summary, color = WebInk, fontSize = summarySize.sp, lineHeight = (summarySize * 1.5f).sp, fontWeight = FontWeight(680), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(if (open) "⌃" else "⌄", color = WebInkSoft, fontSize = 8.96.sp, lineHeight = 13.44.sp, fontWeight = FontWeight(680))
+                Text(webSymbol(if (open) "⌃" else "⌄"), color = WebInkMuted, fontSize = summarySize.sp, lineHeight = (summarySize * 1.5f).sp, fontWeight = FontWeight(680))
             }
             if (open) {
                 Spacer(Modifier.height(6.dp))
@@ -4314,9 +4542,10 @@ private fun PhoneLanguageMultiSelect(title: String, entries: List<LanguageFacetE
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LibraryFilterLabel(title)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // The web box adds its 1 px border to the padding (6.4 + 1 px), where Compose draws the border inside.
             Column(
-                Modifier.fillMaxWidth().background(WebSurfaceSoft.copy(alpha = 0.64f), RoundedCornerShape(12.dp))
-                    .border(1.dp, io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.pillBorder, RoundedCornerShape(12.dp)).padding(6.4.dp),
+                Modifier.fillMaxWidth().parityShape(12f).background(WebSurfaceSoft.copy(alpha = 0.64f), RoundedCornerShape(12.dp))
+                    .border(1.dp, io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.pillBorder, RoundedCornerShape(12.dp)).padding(7.4.dp),
             ) {
                 FlowRow(
                     Modifier.fillMaxWidth(),
@@ -4344,6 +4573,7 @@ private fun PhoneLanguageMultiSelect(title: String, entries: List<LanguageFacetE
                     }
                     Row(
                         Modifier.defaultMinSize(minWidth = 128.dp).weight(1f).focusRequester(triggerFocus).clip(RoundedCornerShape(10.dp))
+                            .parityShape(10f)
                             .clickable(role = Role.Button) { open = !open }.heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.2.dp),
@@ -4358,7 +4588,7 @@ private fun PhoneLanguageMultiSelect(title: String, entries: List<LanguageFacetE
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Text("\u2304", color = WebInkSoft, fontSize = 8.96.sp, lineHeight = 13.44.sp, fontWeight = FontWeight(680), modifier = Modifier.graphicsLayer { rotationZ = chevronRotation })
+                        Text("\u2304", color = WebInkMuted, fontSize = 8.96.sp, lineHeight = 13.44.sp, fontWeight = FontWeight(680), modifier = Modifier.graphicsLayer { rotationZ = chevronRotation })
                     }
                 }
             }
@@ -4407,20 +4637,32 @@ private fun <T> LibraryFilterChoices(
     selected: T,
     onSelected: (T) -> Unit,
     icon: (@Composable (T, Color) -> Unit)? = null,
+    originCss: Float? = null,
     label: @Composable (T) -> String,
 ) {
     val language = LocalPlayarrLanguage.current
     if (playarrTvDrawer()) {
         // Web drawer segmented control: the segments share the row equally.
-        Column(verticalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 12.dp else 13.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 12.dp else 12.dp)) {
             PlayarrTvDrawerHeading(title)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 6.dp else 8.dp)) {
                 values.forEach { value -> PlayarrChoice(label(value), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) } }
             }
         }
         return
     }
-    // Web phone drawer: the same equal-width segments as the television one.
+    // Web phone drawer: the same equal-width segments as the television one. A section 70.56 px tall: 10.56 label, 12 gap, 48 choices.
+    if (originCss != null) {
+        WebCssLayout(originCss, listOf(0f, 22.56f), listOf(10.56f, 48f), 12f) {
+            LibraryFilterLabel(title)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                values.forEach { value ->
+                    PlayarrChoice(label(value), value == selected, Modifier.weight(1f).fillMaxHeight(), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
+                }
+            }
+        }
+        return
+    }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LibraryFilterLabel(title)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -4434,7 +4676,7 @@ private fun <T> LibraryFilterChoices(
 /** Web phone drawer section label (`h3`): 7.04 px / 720, 0.07em, uppercase, muted. */
 @Composable
 private fun LibraryFilterLabel(title: String) {
-    Text(title.uppercase(LocalPlayarrLanguage.current.locale), color = WebInkMuted, fontSize = 7.04.sp, lineHeight = 10.56.sp, fontWeight = FontWeight(720), letterSpacing = 0.4928.sp)
+    Text(title.uppercase(LocalPlayarrLanguage.current.locale), color = WebInkMuted, fontSize = 7.04.sp, lineHeight = 10.56.sp, fontWeight = FontWeight(720), letterSpacing = 0.4928.sp, modifier = Modifier.semantics { heading() })
 }
 
 /** Web `.tv-view-icon`: outlined TV list bars, 20 x 3 screen blocks, and the existing tall cover blocks. */
@@ -4443,11 +4685,15 @@ private fun LibraryViewIcon(mode: LibraryViewMode, colour: Color) {
     val tv = playarrTvDrawer()
     val (count, w, h) = when (mode) {
         LibraryViewMode.List -> Triple(3, 20f, if (tv) 3f else 2f)
-        LibraryViewMode.Screen -> if (tv) Triple(3, 5.33f, 13f) else Triple(3, 5.5f, 3.9f)
+        LibraryViewMode.Screen -> if (tv) Triple(3, 5.46f, 13.13f) else Triple(3, 5.5f, 3.9f)
         else -> Triple(3, 4f, 13f)
     }
     val list = mode == LibraryViewMode.List
-    val bar = Modifier.size(w.dp, h.dp).let { if (list && !tv) it.background(colour, RoundedCornerShape(1.dp)) else it.border(1.dp, colour, RoundedCornerShape(1.dp)) }
+    // Web `.tv-view-icon i { border: 1px solid currentColor }`: every bar is an outlined box with no fill, and the browser floors a border to whole device px.
+    val borderWidth = with(LocalDensity.current) { if (tv) 1.dp else kotlin.math.floor(density).coerceAtLeast(1f).toDp() }
+    val bar = Modifier.size(w.dp, h.dp).let {
+        it.parityBackground("container", Color.Transparent, RoundedCornerShape(1.dp), radius = 1f, drawsBorder = true).border(borderWidth, colour, RoundedCornerShape(1.dp))
+    }
     if (list) Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { repeat(count) { Box(bar) } }
     else Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) { repeat(count) { Box(bar) } }
 }
@@ -4522,21 +4768,21 @@ private fun ExperienceLibraryScreen(
     when (val state = states[kind] ?: ExperienceLoad.Loading) {
         ExperienceLoad.Loading -> PlayarrPageLayout(
             pageId = PlayarrPageId.Library,
-            header = playarrPageHeader(title = plural, onBack = { navController.openExperienceTopLevel("home") }),
+            header = playarrPageHeader(title = plural, backLabel = playarrString(PlayarrString.CommonBackToHome), onBack = { navController.openExperienceTopLevel("home") }),
             // Television: skeletons with the final geometry (owner rule), never a centred "Loading" screen.
             state = if (isTelevision) null else PlayarrPageState.Loading(playarrString(PlayarrString.LibraryLoading, "label" to plural)),
             body = if (isTelevision) PlayarrPageBody.Bleed else PlayarrPageBody.Panel,
         ) { if (isTelevision) TvLibrarySkeleton(playarrString(PlayarrString.LibraryLoading, "label" to plural)) }
         is ExperienceLoad.Failed -> PlayarrPageLayout(
             pageId = PlayarrPageId.Library,
-            header = playarrPageHeader(title = plural, onBack = { navController.openExperienceTopLevel("home") }),
+            header = playarrPageHeader(title = plural, backLabel = playarrString(PlayarrString.CommonBackToHome), onBack = { navController.openExperienceTopLevel("home") }),
             state = playarrErrorState(state.message) { viewModel.loadLibrary(kind) },
         ) {}
         is ExperienceLoad.Ready -> {
             if (state.value.isEmpty()) {
                 PlayarrPageLayout(
                     pageId = PlayarrPageId.Library,
-                    header = playarrPageHeader(title = plural, onBack = { navController.openExperienceTopLevel("home") }),
+                    header = playarrPageHeader(title = plural, backLabel = playarrString(PlayarrString.CommonBackToHome), onBack = { navController.openExperienceTopLevel("home") }),
                     state = PlayarrPageState.Empty(
                         PlayarrEmptySpec(
                             playarrString(PlayarrString.LibraryEmptyTitle, "plural" to plural.lowercase(language.locale)),
@@ -4579,7 +4825,7 @@ private fun ExperienceLibraryScreen(
             val selected = filteredWorks.firstOrNull { it.id == selectedId } ?: filteredWorks.firstOrNull() ?: state.value.first()
             PlayarrPageLayout(
                 pageId = PlayarrPageId.Library,
-                header = playarrPageHeader(title = plural, onBack = { navController.openExperienceTopLevel("home") }, largeTitle = true, countLine = true,
+                header = playarrPageHeader(title = plural, backLabel = playarrString(PlayarrString.CommonBackToHome), onBack = { navController.openExperienceTopLevel("home") }, largeTitle = true, countLine = true,
                 // Web hides the header subtitle on phones (#1299).
                 subtitle = if (!isTelevision) null else playarrString(
                     PlayarrString.LibraryCollectionCount,
@@ -4608,7 +4854,7 @@ private fun ExperienceLibraryScreen(
                 if (!isTelevision) {
                     PhoneKeyArt(selected, serverUrl, accessToken, Modifier.fillMaxSize())
                     PhoneStageWash(Modifier.fillMaxSize())
-                    Box(Modifier.fillMaxSize().background(phonePanelBrush()))
+                    Box(Modifier.fillMaxSize().parityBox("container").background(phonePanelBrush()))
                 } else {
                 AuthenticatedArtwork(
                     work = selected,
@@ -4633,8 +4879,8 @@ private fun ExperienceLibraryScreen(
                 }
                 Column(
                     modifier = Modifier
-                        .then(if (isTelevision) Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd) else Modifier.fillMaxSize())
-                        .background(if (isTelevision) webRailSurfaceBrush() else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent)))
+                        .then(if (isTelevision) Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd).parityBox("container") else Modifier.fillMaxSize())
+                        .then(if (isTelevision) Modifier.background(webRailSurfaceBrush()) else Modifier)
                         .windowInsetsPadding(if (isTelevision) WindowInsets(0) else webPhoneBodyInsets())
                         .padding(top = if (isTelevision) 76.dp else 0.dp),
                 ) {
@@ -4654,7 +4900,8 @@ if (filteredWorks.isEmpty() && matchingIds != null) {
                         serverUrl = serverUrl,
                         accessToken = accessToken,
                         isTelevision = isTelevision,
-                        selectedId = selectedId,
+                        // Web phone: nothing is selected on load; the focus ring sits on the active letter of the index until a card is touched.
+                        selectedId = if (!isTelevision && savedSelectedId == null) "" else selectedId,
                         progressByWork = progressByWork,
                         progressLoaded = progressLoaded,
                         onSelected = { savedSelectedId = it.id },
@@ -4690,8 +4937,12 @@ if (filteredWorks.isEmpty() && matchingIds != null) {
                                 Modifier.height(25.dp).fillMaxWidth().clickable { activeLetter = letter },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (active) Box(Modifier.size(22.dp).clip(CircleShape).background(WebInk.copy(alpha = 0.78f)))
-                                Text(letter, color = if (active) WebBackground else WebInkSoft, fontSize = 8.96.sp, lineHeight = 9.sp, style = WebTextStyle.copy(fontWeight = FontWeight(700)))
+                                if (active) Box(Modifier.size(22.dp).parityShape(999f).then(if (savedSelectedId == null) Modifier.drawBehind {
+                                    // Web's letter ring is crimson, 2 css px, 1.5 px off the disc, and is drawn in touch mode too (programmatic focus).
+                                    val grow = 1.5.dp.toPx() + 1.dp.toPx()
+                                    drawCircle(UnwatchedDotColour, radius = size.minDimension / 2f + grow, style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
+                                } else Modifier).clip(CircleShape).parityBackground("container", WebInk.copy(alpha = 0.78f), CircleShape))
+                                Text(letter, color = if (active) WebBackground else PlayarrWebTheme.palette.phoneInkMuted, fontSize = 8.96.sp, lineHeight = 9.sp, style = WebTextStyle.copy(fontWeight = FontWeight(700)))
                             }
                         }
                     }
@@ -4714,23 +4965,33 @@ if (filteredWorks.isEmpty() && matchingIds != null) {
                             val shownLetter = if (activeLetter == "#") (filteredWorks.getOrNull(gridState.firstVisibleItemIndex) ?: selected).sortTitle.firstOrNull()?.uppercaseChar()?.takeIf { it in 'A'..'Z' }?.toString() ?: "#" else activeLetter
                             val active = shownLetter == letter
                             var letterFocused by remember { mutableStateOf(false) }
-                            Box(Modifier.size(44.dp * alphaCss), contentAlignment = Alignment.Center) {
+                            // Web: the button is the whole 44 px target (radius 22) and the 24 px disc inside it only marks the active letter, so the
+                            // target is the clickable and the focus holder; the disc and the ring are paint.
+                            Box(
+                                Modifier.size(44.dp * alphaCss)
+                                    .then(if (active) Modifier.focusRequester(letterFocus) else Modifier)
+                                    .onFocusChanged { letterFocused = it.isFocused }
+                                    .parityShape(999f)
+                                    .clip(CircleShape)
+                                    .clickable { activeLetter = letter },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                            val disc = WebInk.copy(alpha = 0.78f)
                             Box(
                                 modifier = Modifier
                                     .size(24.dp * alphaCss)
-                                    .then(if (active) Modifier.focusRequester(letterFocus) else Modifier)
                                     .webFocusRing(letterFocused, offset = 1.dp)
-                                    .onFocusChanged { letterFocused = it.isFocused }
                                     .clip(CircleShape)
-                                    .then(if (active) Modifier.background(WebInk.copy(alpha = 0.78f)) else Modifier)
-                                    .clickable { activeLetter = letter },
+                                    .then(if (active) Modifier.drawBehind { drawRect(disc) } else Modifier),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     letter,
                                     color = if (active) WebBackground else WebInkMuted,
-                                    fontSize = 9.216.sp,
+                                    fontSize = if (alphaTablet) (6.88f * alphaCss).sp else 9.216.sp,
                                     fontWeight = FontWeight.Normal,
+                                    // Chromium rounds the glyph box (12 px) and sets its baseline 0.5 dp higher than the unrounded 12.57 dp box Compose centres.
+                                    modifier = if (alphaTablet) Modifier else Modifier.offset(y = (-0.5).dp),
                                 )
                             }
                             }
@@ -4841,7 +5102,7 @@ private fun ExperienceSearchScreen(
     }
     PlayarrPageLayout(
         pageId = PlayarrPageId.Search,
-        header = playarrPageHeader(title = playarrString(PlayarrString.SearchTitle), onBack = { navController.openExperienceTopLevel("home") }, subtitle = if (isTelevision) resultStatus else null, filters = PlayarrFilterAction(
+        header = playarrPageHeader(title = playarrString(PlayarrString.SearchTitle), backLabel = playarrString(PlayarrString.CommonBackToHome), onBack = { navController.openExperienceTopLevel("home") }, subtitle = if (isTelevision) resultStatus else null, filters = PlayarrFilterAction(
             label = playarrString(PlayarrString.SearchFilters),
             onClick = { filtersOpen = !filtersOpen },
             active = filtersOpen,
@@ -5018,6 +5279,8 @@ private fun PhoneSearchContent(
                 // Web `.tv-search-form:has(input:focus-visible)`: the page focus ring (3px, offset 2px; 2px, offset 3px on phones) on the pill,
                 // with no rose border, scale or deeper shadow.
                 var fieldFocused by remember { mutableStateOf(false) }
+                val searchLabel = playarrString(PlayarrString.SearchPlaceholder)
+                val searchFill = WebSurfaceStrong.copy(alpha = 0.88f).compositeOver(WebSurface)
                 WebShadowedBox(
                     shadows = listOf(WebShadow(18.dp, 52.dp, Color(0xFF1F0E14).copy(alpha = 0.12f))),
                     shape = pillShape,
@@ -5029,24 +5292,25 @@ private fun PhoneSearchContent(
                 Row(
                     // Web's 50px min-height grows to 60px from the 44px input plus 14px padding and 2px border.
                     Modifier.fillMaxWidth().height(60.dp)
+                        .parityShape(999f)
                         .background(WebSurfaceStrong.copy(alpha = 0.88f), pillShape)
                         .border(1.dp, WebSearchBorder, pillShape)
-                        .padding(horizontal = 16.dp),
+                        .padding(horizontal = rememberWebSpan(16f, 33f)), // the web box adds its 1 px border to the padding; the icon lands on css x=33
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(PlayarrWebIcons.Search, contentDescription = null, tint = PlayarrWebTheme.palette.phoneInkMuted, modifier = Modifier.size(18.dp))
+                    Icon(PlayarrWebIcons.Search, contentDescription = null, tint = PlayarrWebTheme.palette.phoneInkMuted, modifier = Modifier.size(18.dp).parityBox("image"))
                     Spacer(Modifier.width(8.dp))
                     androidx.compose.foundation.text.BasicTextField(
                         value = query,
                         onValueChange = onQueryChange,
-                        modifier = Modifier.weight(1f).onFocusChanged { fieldFocused = it.isFocused },
+                        modifier = Modifier.weight(1f).height(44.dp).semantics { contentDescription = searchLabel }.onFocusChanged { fieldFocused = it.isFocused },
                         singleLine = true,
                         textStyle = androidx.compose.ui.text.TextStyle(fontFamily = webFontFamily, color = WebInk, fontSize = 16.sp, lineHeight = 24.sp),
                         cursorBrush = androidx.compose.ui.graphics.SolidColor(WebInk),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                         decorationBox = { inner ->
-                            Box(contentAlignment = Alignment.CenterStart) {
+                            Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.CenterStart) {
                                 if (query.isEmpty()) {
                                     Text(playarrString(PlayarrString.SearchPlaceholder), color = PlayarrWebTheme.palette.phoneInkMuted, fontSize = 16.sp, lineHeight = 24.sp, maxLines = 1)
                                 }
@@ -5134,13 +5398,13 @@ private fun PhoneSearchContent(
 @Composable
 private fun PhoneSearchIdleState(modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        val idleFill = WebSurfaceStrong.copy(alpha = 0.54f).compositeOver(WebSurface)
         Box(
-            Modifier.size(86.dp)
-                .background(WebSurfaceStrong.copy(alpha = 0.54f), CircleShape)
+            Modifier.size(86.dp).parityBackground("container", WebSurfaceStrong.copy(alpha = 0.54f), CircleShape, radius = 999f)
                 .border(1.dp, if (webIsDark) Color(0xFFDFDCDD).copy(alpha = 0.115f) else Color(0xFF382621).copy(alpha = 0.14f), CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(Modifier.size(width = 34.dp, height = (34f * 32f / 48f).dp)) {
+            Canvas(Modifier.size(width = 34.dp, height = (34f * 32f / 48f).dp).parityBox("image")) {
                 val pink = Color(0xFFCF3157)
                 val scale = size.width / 48f
                 val strokeWidth = 1.8f * scale
@@ -5225,27 +5489,31 @@ private fun TelevisionSearchBody(
                 val requested = runCatching { searchFieldFocus.requestFocus() }.getOrDefault(false)
                 if (requested) {
                     // Keep the web TV focus ring without covering the page with Android's soft keyboard.
-                    kotlinx.coroutines.delay(200)
-                    softwareKeyboardController?.hide()
+                    // The IME can still be sliding in when the first hide lands (a flaky keyboard in the capture), so keep hiding for a moment.
+                    repeat(8) {
+                        kotlinx.coroutines.delay(200)
+                        softwareKeyboardController?.hide()
+                    }
                 }
                 initialSearchFocusHandled = true
             }
         }
-        val ringPink = WebKicker
+        val searchPlaceholder = playarrString(PlayarrString.SearchPlaceholder)
+        // Web `.tv-search`: a 590 x 76 pill at (153.6, 172.8) with the 3 px ink ring 2 px outside it while the field has focus.
         Row(
             Modifier
-                .offset(x = 149.2.dp, y = 172.2.dp)
-                .size(598.8.dp, 77.1.dp)
-                .drawBehind {
-                    if (focused) drawRoundRect(ringPink.copy(alpha = 0.16f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2f + 4.dp.toPx()), topLeft = Offset(-4.dp.toPx(), -4.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width + 8.dp.toPx(), size.height + 8.dp.toPx()))
-                }
+                .offset(x = 153.6.dp, y = 172.8.dp)
+                .size(590.dp, 76.dp)
+                .parityShape(999f)
+                .webFocusRing(focused, radius = 38.dp, offset = 2.dp)
                 .clip(CircleShape)
-                .background(WebSurfaceStrong.copy(alpha = 0.88f))
-                .border(1.dp, if (focused) ringPink.copy(alpha = 0.72f) else WebInkMuted.copy(alpha = 0.3f), CircleShape)
-                .padding(start = 25.3.dp, end = 14.dp),
+                // Android has no search landmark: the pill is exported as the painted container it is, not as web's role=search.
+                .parityBackground("container", WebSurfaceStrong.copy(alpha = 0.88f), CircleShape, radius = 999f)
+                .border(1.dp, WebInkMuted.copy(alpha = 0.3f), CircleShape)
+                .padding(start = 25.dp, end = 22.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(PlayarrWebIcons.Search, contentDescription = null, tint = WebInkMuted, modifier = Modifier.size(24.4.dp))
+            Icon(PlayarrWebIcons.Search, contentDescription = null, tint = WebInkMuted, modifier = Modifier.size(24.dp).parityBox("image"))
             androidx.compose.foundation.text.BasicTextField(
                 value = query,
                 onValueChange = onQuery,
@@ -5255,8 +5523,9 @@ private fun TelevisionSearchBody(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
                 modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 13.dp)
+                    // Web `.tv-search input`: 506 x 60, 13 px after the icon, the field's own box.
+                    .semantics { contentDescription = searchPlaceholder }
+                    .padding(start = 13.dp).width(506.dp).height(60.dp)
                     .focusRequester(searchFieldFocus)
                     .onFocusChanged { focused = it.isFocused }
                     .onPreviewKeyEvent { event ->
@@ -5328,7 +5597,7 @@ private fun TelevisionSearchBody(
         if (query.isBlank() && !filtersOpen) {
             // Web `.tv-search-prompt`: the hint under the field while nothing is typed.
             Text(
-                playarrString(PlayarrString.SearchEmptyPrompt), color = WebInkSoft, fontSize = 13.824.sp, lineHeight = 21.427.sp,
+                playarrString(PlayarrString.SearchEmptyPrompt), color = WebInkMuted, fontSize = 13.824.sp, lineHeight = 21.427.sp,
                 style = WebTextStyle, modifier = Modifier.offset(x = 153.6.dp, y = 303.dp).width(282.dp),
             )
         }
@@ -5371,14 +5640,17 @@ private fun TelevisionSearchBody(
             }
         }
         // Results panel (x 729.6): results from x 825.6.
-        Box(Modifier.align(Alignment.CenterEnd).width(1190.4.dp).fillMaxHeight().background(webRailSurfaceBrush())) {
+        Box(Modifier.align(Alignment.CenterEnd).width(1190.4.dp).fillMaxHeight().parityBox("container").background(webRailSurfaceBrush())) {
             Box(Modifier.padding(start = 96.dp, top = 172.8.dp, end = 80.6.dp).fillMaxSize()) {
                 when (val current = state) {
                     ExperienceLoad.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = WebAccent) }
                     is ExperienceLoad.Failed -> PlayarrErrorState(current.message, onSubmit)
                     is ExperienceLoad.Ready -> if (query.isBlank()) {
                         // Web: the idle title beside the search art; the prompt sits under the search field.
-                        PlayarrEmptyState(PlayarrEmptySpec(playarrString(PlayarrString.SearchIdleTitle), art = PlayarrEmptyArt.Search))
+                        // Web centres the idle art and title across the whole results panel (729.6 to 1859), not only under the 96 dp result inset.
+                        Box(Modifier.fillMaxSize().offset(x = (-34.6).dp, y = (-3.7).dp)) {
+                            PlayarrEmptyState(PlayarrEmptySpec(playarrString(PlayarrString.SearchIdleTitle), art = PlayarrEmptyArt.Search))
+                        }
                     } else if (mediaFilter == PlayarrSearchMediaType.Game) {
                         DiscoveryExtrasSection(query = query.trim(), gamesOnly = true, navController = navController, modifier = Modifier.fillMaxSize())
                     } else if (current.value.works.isEmpty() && current.value.playlists.isEmpty() && !extrasEligible) {
@@ -5610,7 +5882,7 @@ private fun MediaContextDialog(
             navigationAbovePane = false,
             initialFocus = firstAction, // web: the drawer opens on its first action
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = if (playarrTvDrawer()) Arrangement.spacedBy(14.dp) else FractionalColumnArrangement(68.dp, 14.dp)) {
                 // Web `play`: resolve the title's playable leaves, prefer the one with progress, else the first.
                 if (onPlay != null) {
                     var resolvingPlay by remember(work.id) { mutableStateOf(false) }
@@ -5659,7 +5931,7 @@ private fun TvLibrarySkeleton(loadingLabel: String) {
             repeat(4) { PlayarrSkeleton(Modifier.size(330.dp, 13.dp)) }
         }
         Column(
-            Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd).background(webRailSurfaceBrush())
+            Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd).parityBox("container").background(webRailSurfaceBrush())
                 .padding(start = 51.3.dp, top = 140.dp, end = 105.7.dp),
             verticalArrangement = Arrangement.spacedBy(27.dp),
         ) {
@@ -5689,12 +5961,12 @@ private fun TvDrawerActionRow(glyph: String, label: String, onClick: () -> Unit,
         shape = RoundedCornerShape(14.dp),
         color = WebSurfaceSoft,
         contentColor = WebInk,
-        modifier = modifier.fillMaxWidth().height(68.dp).webFocusRing(focused, radius = 14.dp, offset = 0.dp).onFocusChanged { focused = it.isFocused },
+        modifier = modifier.fillMaxWidth().height(68.dp).parityShape(14f).webFocusRing(focused, radius = 14.dp, offset = 0.dp).semantics { contentDescription = label }.onFocusChanged { focused = it.isFocused },
     ) {
         Row(Modifier.padding(start = 18.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(glyph, color = WebKicker, fontSize = 19.52.sp, lineHeight = 29.28.sp, modifier = Modifier.width(42.dp)) // web: 1.22 rem in a 42 px column
+            Text(webSymbol(glyph), color = WebKicker, fontSize = 19.52.sp, lineHeight = 29.28.sp, modifier = Modifier.width(42.dp).then(if (glyph == "\uFF0B") Modifier.offset(y = (-1.5).dp) else Modifier)) // web: 1.22 rem in a 42 px column
             val cssTablet = LocalTabletDrawerCssPx.current
-            Text(label, fontSize = if (cssTablet) 16.sp else if (tv) 19.2.sp else 16.sp, lineHeight = if (cssTablet) 24.sp else if (tv) 28.8.sp else 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, fontSize = if (cssTablet) 16.sp else if (tv) 19.2.sp else 16.sp, lineHeight = if (cssTablet) 24.sp else if (tv) 28.8.sp else 24.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier)
         }
     }
 }
@@ -6080,7 +6352,7 @@ private fun ExperienceDetailScreen(
             PlayarrPageLayout(
                 pageId = PlayarrPageId.Detail,
                 // Web phone detail header: the back pill and the kind title only (live dom dump); the work title is a TV subtitle.
-                header = playarrPageHeader(title = detail.work.kind.playarrPluralLabel(), onBack = onBack, subtitle = detail.work.title.takeIf { isTelevision }, largeTitle = true, countLine = true),
+                header = playarrPageHeader(title = detail.work.kind.playarrPluralLabel(), onBack = onBack, subtitle = detail.work.title.takeIf { isTelevision }, largeTitle = true, countLine = true, backLabel = playarrString(PlayarrString.CommonBackToDestination, "destination" to detail.work.kind.playarrPluralLabel()), backAsButton = true),
                 body = PlayarrPageBody.Bleed,
             ) {
             Box(Modifier.fillMaxSize()) {
@@ -6501,6 +6773,7 @@ private fun ExperienceVideoDetailContent(
                 )
             } else if (mediaFileId != null) {
                 MovieDetailBrowser(
+                    workTitle = detail.work.title,
                     mediaFileId = mediaFileId,
                     chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L),
                     credits = credits,
@@ -6625,19 +6898,19 @@ private fun PhoneVideoDetailBody(
     val synopsis = episode?.overview?.takeIf(String::isNotBlank)
         ?: work.overview?.takeIf(String::isNotBlank)
         ?: playarrString(if (episode == null) PlayarrString.DetailNoSynopsis else PlayarrString.DetailNoEpisodeSynopsis)
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        // Web: the copy block starts 375 px down (kicker top) and the page scrolls under the fixed key art.
-        contentPadding = PaddingValues(top = 351.dp + webPhoneInsets().asPaddingValues().calculateTopPadding(), bottom = 112.dp),
-    ) {
-        item {
+    // Web: the copy block starts 375 px down (kicker top) and the page scrolls under the fixed key art. A plain scrolling column
+    // (two blocks, nothing to lazy-load) so the page surface has its real full height.
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+      Column(Modifier.fillMaxWidth().padding(top = 351.dp + webPhoneInsets().asPaddingValues().calculateTopPadding(), bottom = 82.dp)) {
+        run {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 Text(
                     (episodeCode ?: work.genres.firstOrNull() ?: work.kind.playarrSingularLabel()).uppercase(language.locale),
                     color = PlayarrWebTheme.palette.brandInk, fontSize = 10.56.sp, lineHeight = 15.84.sp, fontWeight = FontWeight(820), letterSpacing = 0.8448.sp, style = WebTextStyle,
+                    modifier = Modifier,
                 )
                 Spacer(Modifier.height(10.dp))
-                // The 36.66 px line box is shorter than the 39 px glyphs: CSS lets them overflow upwards, while Compose grows
+                // The 36.66 px line box is shorter than the 39 px glyphs (Chromium floors the negative half leading, see PlayarrWebText): pin the box height, the text is placed by that line box, not shifted by a constant. Compose grows
                 // the box to the font height, so pin the height and lift the text the way CSS centres it.
                 // Web phone `.tv-detail-title`: max-width 12ch, so a long title wraps to a second 36.66 px line (the stage-scaled tablet keeps one line).
                 val phoneTitle = LocalStageScale.current == 1f
@@ -6652,12 +6925,12 @@ private fun PhoneVideoDetailBody(
                     else balanceTitleWrap(work.title, titleMaxPx) { measurer.measure(it, spacedTitleStyle).size.width }
                 }
                 var titleLines by remember(work.title) { mutableStateOf(1) }
-                Box(Modifier.height((36.66f * titleLines).dp).wrapContentHeight(align = Alignment.Top, unbounded = true)) {
+                Box(Modifier.height((webLayoutUnit(36.66f) * titleLines).dp).wrapContentHeight(align = Alignment.Top, unbounded = true)) {
                     Text(
                         shownTitle, color = WebInk, fontSize = 39.sp, lineHeight = 36.66.sp, fontWeight = FontWeight(560), letterSpacing = (-2.808).sp,
                         style = WebTextStyle, maxLines = if (phoneTitle) 2 else 1, overflow = TextOverflow.Ellipsis,
                         onTextLayout = { titleLines = it.lineCount },
-                        modifier = (if (phoneTitle) Modifier.widthIn(max = titleMax) else Modifier).graphicsLayer { translationY = -10.4.dp.toPx() },
+                        modifier = (if (phoneTitle) Modifier.widthIn(max = titleMax) else Modifier).semantics { heading() },
                     )
                 }
                 if (episode != null) {
@@ -6666,15 +6939,15 @@ private fun PhoneVideoDetailBody(
                         episode.title ?: playarrString(PlayarrString.DetailEpisodeNumber, "number" to episode.episodeNumber),
                         color = WebInkSoft, fontSize = 14.4.sp, lineHeight = 16.56.sp, fontWeight = FontWeight(570), letterSpacing = (-0.504).sp,
                         style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.graphicsLayer { translationY = -1.15.dp.toPx() },
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
-                Spacer(Modifier.height(if (episode != null) 6.9.dp else 12.dp))
-                FlowRow(Modifier.offset(y = (-1.3).dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.height(12.dp)) // .tv-detail-meta margin-top: 12px
+                FlowRow(Modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     metaItems.forEachIndexed { index, item ->
                         Text(
                             item, color = if (index == 0) WebInkSoft else PlayarrWebTheme.palette.phoneInkMuted, fontSize = 10.24.sp, lineHeight = 15.36.sp,
-                            fontWeight = if (index == 0) FontWeight(680) else FontWeight.Normal, style = WebTextStyle, maxLines = 1,
+                            fontWeight = if (index == 0) FontWeight(680) else FontWeight.Normal, style = WebTextStyle, maxLines = 1, modifier = Modifier,
                         )
                     }
                 }
@@ -6689,8 +6962,8 @@ private fun PhoneVideoDetailBody(
                 } else {
                     Spacer(Modifier.height(10.dp))
                 }
-                WebClampedText(synopsis, color = PlayarrWebTheme.palette.phoneInkMuted, fontSize = 11.52.sp, lineHeight = 16.704.sp, fontWeight = FontWeight.Normal, style = WebTextStyle, maxLines = 3, minLines = if (episode != null) 3 else 1)
-                Spacer(Modifier.height(if (episode != null) 11.67.dp else 14.dp))
+                WebClampedText(synopsis, color = PlayarrWebTheme.palette.phoneInkMuted, fontSize = 11.52.sp, lineHeight = 16.704.sp, fontWeight = FontWeight.Normal, style = WebTextStyle, maxLines = 3, modifier = Modifier, minLines = if (episode != null) 3 else 1)
+                Spacer(Modifier.height(14.dp))
                 PhoneDetailActions(
                     work = work, episode = selectedEpisode, mediaFileId = mediaFileId, progress = progress, canDownload = canDownload,
                     posterUrl = posterUrl, launchSettings = launchSettings, onPlaybackSettings = onPlaybackSettings, onPlay = onPlay,
@@ -6698,9 +6971,9 @@ private fun PhoneVideoDetailBody(
                 )
             }
         }
-        item {
+        run {
             Column(
-                Modifier.padding(top = 30.33.dp).fillMaxWidth().then(if (webIsDark) Modifier.background(webRailSurfaceBrush()) else Modifier),
+                Modifier.padding(top = 30.33.dp).fillMaxWidth().then(if (webIsDark) Modifier.parityBox("container").background(webRailSurfaceBrush()) else Modifier),
             ) {
                 if (series != null) {
                     seasons.forEach { season ->
@@ -6754,7 +7027,7 @@ private fun PhoneVideoDetailBody(
                         ),
                     ) {
                         items(chapters, key = MediaChapter::index) { chapter ->
-                            PhoneChapterCard(chapter, mediaFileId, serverUrl, accessToken) { onPlay(mediaFileId, chapter.startMs, launchSettings) }
+                            PhoneChapterCard(chapter, work.title, mediaFileId, serverUrl, accessToken) { onPlay(mediaFileId, chapter.startMs, launchSettings) }
                         }
                     }
                 }
@@ -6762,6 +7035,7 @@ private fun PhoneVideoDetailBody(
                 if (similarWorks.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) { SimilarWorksRail(similarWorks, serverUrl, accessToken, onOpenWork) }
             }
         }
+    }
     }
 }
 
@@ -6778,7 +7052,7 @@ private fun PhoneDetailRail(
         Box(Modifier.fillMaxWidth().height(24.dp)) {
             Text(
                 title, color = WebInk, fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight(610), letterSpacing = (-0.48).sp,
-                style = WebTextStyle, maxLines = 1, modifier = Modifier.padding(start = 16.dp),
+                style = WebTextStyle, maxLines = 1, modifier = Modifier.padding(start = 16.dp).semantics { heading() },
             )
             // Web `.tv-season-download`: an icon-only button on the heading line (it overflows the 24 px line, as in CSS).
             if (action != null) {
@@ -6805,8 +7079,9 @@ private fun PhoneDetailRail(
 }
 
 @Composable
-private fun PhoneChapterCard(chapter: MediaChapter, mediaFileId: String, serverUrl: String, accessToken: String?, onClick: () -> Unit) {
-    Column(Modifier.width(179.4.dp).clickable(onClick = onClick)) {
+private fun PhoneChapterCard(chapter: MediaChapter, workTitle: String, mediaFileId: String, serverUrl: String, accessToken: String?, onClick: () -> Unit) {
+    val playName = playarrString(PlayarrString.DetailPlayTitleFrom, "title" to workTitle, "position" to playarrString(PlayarrString.DetailChapterNumber, "number" to chapter.index + 1))
+    Column(Modifier.width(179.4.dp).clickable(onClick = onClick).semantics { contentDescription = playName; role = Role.Button }) {
         PhoneEpisodeArt(
             badge = {
                 Text(
@@ -6823,11 +7098,12 @@ private fun PhoneChapterCard(chapter: MediaChapter, mediaFileId: String, serverU
             )
         }
         Row(Modifier.padding(top = 11.5.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.8.dp)) {
-            Text(formatPlayarrPlayerTime(chapter.startMs), color = WebInkMuted, fontSize = 9.92.sp, lineHeight = 14.88.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1)
+            Text(formatPlayarrPlayerTime(chapter.startMs), color = WebInkMuted, fontSize = 9.92.sp, lineHeight = 14.88.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1, modifier = Modifier)
             Text(
                 chapter.title ?: playarrString(PlayarrString.DetailChapterNumber, "number" to chapter.index + 1),
                 color = WebInk, fontSize = 12.48.sp, lineHeight = 18.72.sp, fontWeight = FontWeight(610), letterSpacing = (-0.1872).sp,
                 style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier,
             )
         }
     }
@@ -6892,19 +7168,19 @@ private fun PhoneDetailActions(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             // Series: the primary Start pill grows to fill the row, the watchlist pill follows.
             PhonePill(
-                onClick = onPlayClick, container = WebInk, fill = true,
+                onClick = onPlayClick, container = WebInk, fill = true, exportRole = if (series) "button" else "link", exportLabel = "$playLabel ${work.title}",
                 shadow = WebShadow(18.dp, 46.dp, Color(0xFF382621).copy(alpha = 0.18f)),
                 modifier = Modifier.weight(1f).focusRequester(firstPill),
             ) {
-                Text("▶", color = WebBackground, fontSize = 9.52.sp, lineHeight = 14.28.sp, style = WebTextStyle)
+                Text("▶", color = WebBackground, fontSize = 9.52.sp, lineHeight = 14.28.sp, style = WebTextStyle, modifier = Modifier)
                 Spacer(Modifier.width(10.dp))
-                Text(playLabel, color = WebBackground, fontSize = 11.2.sp, lineHeight = 16.8.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1)
+                Text(playLabel, color = WebBackground, fontSize = 11.2.sp, lineHeight = 16.8.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1, modifier = Modifier)
             }
             WatchlistToggleButton(work, webPhone = true)
-            PhonePill(onClick = { onAddToPlaylist(episode?.episode?.id) }, container = pillColor) {
-                Text("+", color = WebKicker, fontSize = 9.2.sp, lineHeight = 13.8.sp, style = WebTextStyle)
+            PhonePill(onClick = { onAddToPlaylist(episode?.episode?.id) }, container = pillColor, exportLabel = "+ Add to Playlist") {
+                Text("+", color = PlayarrWebTheme.palette.brandInk, fontSize = 9.2.sp, lineHeight = 13.8.sp, style = WebTextStyle, modifier = Modifier)
                 Spacer(Modifier.width(7.6.dp))
-                Text(playarrString(PlayarrString.ContextAddToPlaylist), color = WebInk, fontSize = 8.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1)
+                Text(playarrString(PlayarrString.ContextAddToPlaylist), color = WebInk, fontSize = 8.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1, modifier = Modifier)
             }
         }
         return
@@ -6912,35 +7188,35 @@ private fun PhoneDetailActions(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         run {
             if (canDownload) {
-                PhonePill(onClick = { onDownload(listOf(downloadCandidate)) }, container = pillColor, width = 104.dp, modifier = Modifier.focusRequester(firstPill)) {
-                    Text("⇩", color = WebKicker, fontSize = 9.2.sp, lineHeight = 13.8.sp, style = WebTextStyle)
+                PhonePill(onClick = { onDownload(listOf(downloadCandidate)) }, container = pillColor, width = 104.dp, exportLabel = "Download $title", modifier = Modifier.focusRequester(firstPill)) {
+                    Text("⇩", color = PlayarrWebTheme.palette.brandInk, fontSize = 9.2.sp, lineHeight = 13.8.sp, style = WebTextStyle, modifier = Modifier)
                     Spacer(Modifier.width(10.dp))
-                    Text(playarrString(PlayarrString.DetailDownloadButton), color = WebInk, fontSize = 8.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1)
+                    Text(playarrString(PlayarrString.DetailDownloadButton), color = WebInk, fontSize = 8.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1, modifier = Modifier)
                 }
             }
             onPlaybackSettings?.let { open ->
-                PhonePill(onClick = open, container = pillColor, width = 119.dp, modifier = if (canDownload) Modifier else Modifier.focusRequester(firstPill)) {
-                    Text("☷", color = WebKicker, fontSize = 12.88.sp, lineHeight = 19.32.sp, style = WebTextStyle)
+                PhonePill(onClick = open, container = pillColor, width = 119.dp, exportLabel = "Playback settings for $title", modifier = if (canDownload) Modifier else Modifier.focusRequester(firstPill)) {
+                    Text("☷", color = PlayarrWebTheme.palette.brandInk, fontSize = 12.88.sp, lineHeight = 19.32.sp, style = WebTextStyle, modifier = Modifier)
                     Spacer(Modifier.width(10.dp))
-                    Text(playarrString(PlayarrString.DetailPlayback), color = WebInk, fontSize = 11.2.sp, lineHeight = 16.8.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1)
+                    Text(playarrString(PlayarrString.DetailPlayback), color = WebInk, fontSize = 11.2.sp, lineHeight = 16.8.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1, modifier = Modifier)
                 }
             }
             // Web phone `.tv-detail-play`: the ink pill (no hover scale on touch) that fills what is left of the first row;
             // a long label such as "Resume from 0:02" wraps to two lines inside it.
             PhonePill(
-                onClick = onPlayClick, container = WebInk, width = 118.5.dp,
+                onClick = onPlayClick, container = WebInk, width = 118.5.dp, exportRole = if (series) "button" else "link", exportLabel = "$playLabel ${work.title}",
                 shadow = WebShadow(18.dp, 46.dp, Color(0xFF382621).copy(alpha = 0.18f)),
                 modifier = if (canDownload || onPlaybackSettings != null) Modifier else Modifier.focusRequester(firstPill),
             ) {
-                Text("▶", color = WebBackground, fontSize = 9.52.sp, lineHeight = 14.28.sp, style = WebTextStyle)
+                Text("▶", color = WebBackground, fontSize = 9.52.sp, lineHeight = 14.28.sp, style = WebTextStyle, modifier = Modifier)
                 Spacer(Modifier.width(10.dp))
-                Text(playLabel, color = WebBackground, fontSize = 11.2.sp, lineHeight = 16.8.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 2)
+                Text(playLabel, color = WebBackground, fontSize = 11.2.sp, lineHeight = 16.8.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 2, modifier = Modifier)
             }
             WatchlistToggleButton(work, webPhone = true)
-            PhonePill(onClick = { onAddToPlaylist(episode?.episode?.id) }, container = pillColor) {
-                Text("+", color = WebKicker, fontSize = 9.2.sp, lineHeight = 13.8.sp, style = WebTextStyle)
+            PhonePill(onClick = { onAddToPlaylist(episode?.episode?.id) }, container = pillColor, exportLabel = "+ Add to Playlist") {
+                Text("+", color = PlayarrWebTheme.palette.brandInk, fontSize = 9.2.sp, lineHeight = 13.8.sp, style = WebTextStyle, modifier = Modifier)
                 Spacer(Modifier.width(7.6.dp))
-                Text(playarrString(PlayarrString.ContextAddToPlaylist), color = WebInk, fontSize = 8.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1)
+                Text(playarrString(PlayarrString.ContextAddToPlaylist), color = WebInk, fontSize = 8.sp, lineHeight = 12.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1, modifier = Modifier)
             }
         }
     }
@@ -6996,6 +7272,7 @@ private fun VideoDetailCopy(
                 fontWeight = FontWeight(820),
                 letterSpacing = 0.983.sp,
                 lineHeight = 18.432.sp,
+                modifier = if (episodeNumber != null) Modifier else Modifier,
             )
             WebHeroTitle(work.title, Modifier.padding(top = 25.9.dp + (if (LocalStageScale.current != 1f) 3.7.dp else 0.dp)))
             episode?.episode?.title?.let { title ->
@@ -7005,18 +7282,20 @@ private fun VideoDetailCopy(
                     fontSize = 21.sp,
                     fontWeight = FontWeight(570),
                     letterSpacing = (-0.739).sp,
-                    modifier = Modifier.padding(top = 17.dp + (if (LocalStageScale.current != 1f) 2.3.dp else 0.dp)),
+                    modifier = Modifier.padding(top = 17.dp + (if (LocalStageScale.current != 1f) 2.3.dp else 0.dp)).semantics { heading() },
                 )
             }
             androidx.compose.foundation.layout.FlowRow(
-                modifier = Modifier.padding(top = 27.dp),
-                horizontalArrangement = Arrangement.spacedBy(13.6.dp),
+                modifier = Modifier.padding(top = 26.dp),
+                // 13.6 css px between chips; each chip's width is rounded up to a pixel, so the drift is cancelled by a gap 0.5 px shorter.
+                horizontalArrangement = io.playarr.shared.designsystem.page.FractionalSpacedArrangement(13.1.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 chips.forEachIndexed { index, item ->
                     Text(
                         item,
-                        color = WebInkSoft,
+                        modifier = Modifier,
+                        color = if (index == 0) WebInkSoft else WebInkMuted,
                         // Web `.tv-detail-meta`: clamp(7.68, 0.55 vw, 10.88) css px (10.56 at 1920).
                         fontSize = webVw(7.68f, 0.55f, 10.88f).value.sp,
                         lineHeight = (webVw(7.68f, 0.55f, 10.88f).value * 1.5f).sp,
@@ -7031,14 +7310,14 @@ private fun VideoDetailCopy(
                     ?: playarrString(
                         if (episode == null) PlayarrString.DetailNoSynopsis else PlayarrString.DetailNoEpisodeSynopsis,
                     ),
-                color = WebInkSoft,
+                color = WebInkMuted,
                 // Web `.tv-detail-synopsis`: clamp(9.28, 0.67 vw, 13.44) css px, line height 1.58 (12.864 / 20.325 at 1920).
                 fontSize = webVw(9.28f, 0.67f, 13.44f).value.sp,
-                lineHeight = (webVw(9.28f, 0.67f, 13.44f).value * 1.58f).sp,
+                                lineHeight = (webVw(9.28f, 0.67f, 13.44f).value * 1.58f).sp,
                 maxLines = 5,
                 overflow = TextOverflow.Ellipsis,
                 // Tablet web measured at 1280 x 800 for series episodes: the synopsis is 3 dp lower and 347 dp wide (the actions row below keeps its place).
-                modifier = Modifier.padding(top = (if (episode != null) 20.7.dp else 21.7.dp) + (if (LocalStageScale.current != 1f && episode != null) 3.dp else 0.dp)).widthIn(max = if (LocalStageScale.current != 1f && episode != null) 347.dp else 324.dp),
+                modifier = Modifier.padding(top = (if (episode != null) 21.7.dp else 22.7.dp) + (if (LocalStageScale.current != 1f && episode != null) 3.dp else 0.dp)).widthIn(max = if (LocalStageScale.current != 1f && episode != null) 347.dp else 324.dp),
             )
         }
         return
@@ -7209,6 +7488,27 @@ private fun VideoDetailActions(
         } else {
             playarrString(PlayarrString.DetailPlay)
         }
+        // Web dwell prefetch: negotiate the playback info shortly after Play gains focus so Select only prepares the player.
+        // Only the plain Play of a film or episode (no custom launch settings, no stacked chooser) is the request play() makes.
+        val playPrewarm = LocalPlayPrewarm.current
+        // A film's launch settings arrive with its playback options (a separate request): negotiating before they are known
+        // would open a second session once they land (the two requests differ), so wait for them.
+        val settingsPending = work.kind == WorkKind.Movie && episode == null && onPlaybackSettings == null
+        val prewarmTarget = if (settingsPending || (smartPlan != null && smartPlan.isStacked)) null
+            else smartPlan?.target?.mediaFileId?.let { it to null } ?: (mediaFileId to launchSettings)
+        var playFocused by remember { mutableStateOf(false) }
+        if (playPrewarm != null && prewarmTarget != null) {
+            LaunchedEffect(playFocused, prewarmTarget) {
+                if (playFocused) {
+                    kotlinx.coroutines.delay(PLAY_PREWARM_DWELL_MS)
+                    playPrewarm.prewarm(prewarmTarget.first, prewarmTarget.second)
+                }
+            }
+            DisposableEffect(playFocused, prewarmTarget.first) {
+                onDispose { if (playFocused) playPrewarm.release(prewarmTarget.first) }
+            }
+        }
+        val prewarmFocus = Modifier.onFocusChanged { playFocused = it.hasFocus }
         val playPill: @Composable () -> Unit = {
             WebDetailPill(
                 label = playLabel,
@@ -7224,7 +7524,9 @@ private fun VideoDetailActions(
                         else -> onPlay(mediaFileId, null, launchSettings)
                     }
                 },
-                modifier = Modifier.focusRequester(playFocus).then(
+                exportLabel = smartDescription ?: "Play $title",
+                exportRole = if (work.kind == WorkKind.Movie && episode == null) "link" else "button",
+                modifier = Modifier.focusRequester(playFocus).then(prewarmFocus).then(
                     if (smartDescription != null) Modifier.semantics { contentDescription = smartDescription } else Modifier,
                 ),
             )
@@ -7244,10 +7546,11 @@ private fun VideoDetailActions(
                         ),
                     )
                 },
+                exportLabel = downloadDescription,
                 modifier = Modifier.semantics { contentDescription = downloadDescription },
             )
         }
-        Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(modifier.then(if (episode == null) Modifier.offset(y = (-2).dp) else Modifier), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (episode == null && work.kind == WorkKind.Movie) {
                 // Web `.tv-detail-actions` is `width: max-content`: the pills overflow the 455 column rather than squeezing
                 // (and clipping "Resume from m:ss" to "Resume").
@@ -7258,7 +7561,7 @@ private fun VideoDetailActions(
                 ) {
                     if (canDownload) downloadPill()
                     onPlaybackSettings?.let { openSettings ->
-                        WebDetailPill(label = playarrString(PlayarrString.DetailPlayback), glyph = "\u2637", onClick = openSettings)
+                        WebDetailPill(label = playarrString(PlayarrString.DetailPlayback), glyph = "\u2637", onClick = openSettings, exportLabel = "Playback settings for $title")
                     }
                     playPill()
                 }
@@ -7498,8 +7801,8 @@ internal fun SeriesEpisodeBrowser(
         modifier = modifier
             .then(
                 if (isTelevision) {
-                    // shortcut: the web centres the first track in its scroll box, so a short stack (static seed) sits 222 dp lower than a tall one; only the short case is matched, upgrade with a clamped initial scroll.
-                    Modifier.background(webRailSurfaceBrush()).padding(start = 152.dp + 16.5.dp * tabletDetail, top = 357.dp + 244.5.dp * tabletDetail)
+                    // The web centres the first track in its scroll box (a short stack sits lower than a tall one); that content-dependent offset is not reproduced, so no static-seed shortcut is applied.
+                    Modifier.background(webRailSurfaceBrush()).padding(start = 152.dp + 16.5.dp * tabletDetail, top = 357.dp)
                 } else {
                     Modifier.glass(RoundedCornerShape(16.dp), WebGlass.Panel).padding(14.dp)
                 },
@@ -7627,7 +7930,7 @@ private fun WebSeasonHeading(
 ) {
     Row(Modifier.fillMaxWidth().height(46.dp)) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = WebInk, fontSize = 17.664.sp, fontWeight = FontWeight(610), letterSpacing = (-0.53).sp, lineHeight = 26.5.sp)
+            Text(title, color = WebInk, fontSize = 17.664.sp, fontWeight = FontWeight(610), letterSpacing = (-0.53).sp, lineHeight = 26.5.sp, modifier = Modifier.semantics { heading() })
             Text(count, color = WebInkMuted, fontSize = 9.984.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 4.dp))
         }
     }
@@ -7655,6 +7958,10 @@ private fun WebEpisodeDetailCard(
     val stage = LocalStageScale.current
     val tablet = stage != 1f
     val copyFont = webVw(8.64f, 0.6f, 11.84f).value
+    val cardLabel = episode.episode.episodeNumber.let { n ->
+        "${n.toString().padStart(2, '0')} S${seasonNumber.toString().padStart(2, '0')} \u00B7 E${n.toString().padStart(2, '0')} " +
+            (episode.episode.title ?: playarrString(PlayarrString.DetailEpisodeNumber, "number" to n))
+    }
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.foundation.LocalIndication provides (if (tablet) CalendarNoFocusFill else androidx.compose.foundation.LocalIndication.current),
     ) {
@@ -7662,8 +7969,12 @@ private fun WebEpisodeDetailCard(
         modifier
             .width(if (tablet) 270.dp else 268.dp)
             .onFocusChanged { state -> focused = state.isFocused; if (state.isFocused) onSelect() }
-            .clickable(enabled = available, onClick = onPlay),
+            .clickable(enabled = available, onClick = onPlay)
+            // The card reads as its visible copy (number, code, title), not as the artwork under it.
+            .semantics { contentDescription = cardLabel },
     ) {
+    val episodeCode = "S${seasonNumber.toString().padStart(2, '0')} \u00B7 E${episode.episode.episodeNumber.toString().padStart(2, '0')}"
+    val episodeTitle = episode.episode.title ?: playarrString(PlayarrString.DetailEpisodeNumber, "number" to episode.episode.episodeNumber)
     Column(Modifier.fillMaxWidth().mediaCardLift(lift, PlayarrCardMotions.Card.copy(lift = (7f / stage).dp))) {
         // `.tv-episode-art` box-shadow: a resting pair, and the larger pair while the episode is selected.
         WebShadowedBox(
@@ -7671,7 +7982,7 @@ private fun WebEpisodeDetailCard(
             shape = RoundedCornerShape(13.44.dp),
             focusGlow = focused,
             modifier = Modifier.fillMaxWidth().height(if (tablet) 151.9.dp else 150.8.dp).scale(artScale),
-            innerModifier = Modifier.background(WebSurfaceSoft),
+            innerModifier = Modifier.parityBackground("container", WebSurfaceSoft, radius = 13.44f),
         ) {
             WebEpisodeArt {
                 AuthenticatedArtwork(
@@ -7707,8 +8018,8 @@ private fun WebEpisodeDetailCard(
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 11.5.dp, bottom = 8.8.dp),
             )
             progress?.takeIf { it.state != WatchState.Unseen }?.let {
-                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.28f))) {
-                    Box(Modifier.fillMaxWidth(it.fraction).fillMaxHeight().background(WebAccent))
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).parityBackground("image", Color.White.copy(alpha = 0.28f)).semantics { role = Role.Image }) {
+                    Box(Modifier.fillMaxWidth(it.fraction).fillMaxHeight().parityBackground("container", WebAccent))
                 }
             }
             if (available && shouldShowPlayarrUnwatchedDot(progress, progressLoaded = true)) {
@@ -7718,7 +8029,7 @@ private fun WebEpisodeDetailCard(
         val code = "S${seasonNumber.toString().padStart(2, '0')} \u00B7 E${episode.episode.episodeNumber.toString().padStart(2, '0')}"
         val title = episode.episode.title ?: playarrString(PlayarrString.DetailEpisodeNumber, "number" to episode.episode.episodeNumber)
         // Web `.tv-episode-copy`: 0.72rem (11.52 css px) above one 1.5 line; the 46.6 dp code column grows with its font and the 0.55rem gap.
-        Row(Modifier.fillMaxWidth().height((11.52f / stage + copyFont * 1.5f).dp).padding(top = (11.52f / stage - (if (tablet) 6f else 0f)).dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height((11.52f / stage + copyFont * 1.5f).dp).padding(top = (11.52f / stage - (if (tablet) 6f else 0f)).dp).offset(y = if (tablet) 0.dp else (-4).dp), verticalAlignment = Alignment.CenterVertically) {
             Text(code, color = WebInkMuted, fontSize = webVw(6.8f, 0.46f, 8.832f).value.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.width(if (tablet) 58.5.dp else 46.6.dp))
             Text(
                 title,
@@ -7728,6 +8039,7 @@ private fun WebEpisodeDetailCard(
                 letterSpacing = (-0.173).sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = if (tablet) Modifier else Modifier.offset(y = (-1).dp),
             )
         }
     }
@@ -7790,10 +8102,11 @@ private fun PhoneEpisodeCard(
             }
         }
         Row(Modifier.padding(top = 11.5.dp), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.8.dp)) {
-            Text(code, color = WebInkMuted, fontSize = 9.92.sp, lineHeight = 14.88.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1)
+            Text(code, color = WebInkMuted, fontSize = 9.92.sp, lineHeight = 14.88.sp, fontWeight = FontWeight.Bold, style = WebTextStyle, maxLines = 1, modifier = Modifier)
             Text(
                 title, color = if (available) WebInk else WebInkMuted, fontSize = 12.48.sp, lineHeight = 18.72.sp,
                 fontWeight = FontWeight(610), letterSpacing = (-0.1872).sp, style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier,
             )
         }
         if (!available) Text(playarrString(PlayarrString.DetailUnavailable), color = WebInkMuted, fontSize = 10.sp)
@@ -7802,6 +8115,7 @@ private fun PhoneEpisodeCard(
 
 @Composable
 internal fun MovieDetailBrowser(
+    workTitle: String,
     mediaFileId: String,
     chapters: List<MediaChapter>,
     credits: WorkCreditsResponse,
@@ -7853,6 +8167,7 @@ internal fun MovieDetailBrowser(
                             onClick = { onPlay(mediaFileId, chapter.startMs, launchSettings) },
                             lead = formatPlayarrPlayerTime(chapter.startMs),
                             title = label,
+                            exportLabel = playarrString(PlayarrString.DetailPlayTitleFrom, "title" to workTitle, "position" to playarrString(PlayarrString.DetailChapterNumber, "number" to chapter.index + 1)),
                             badge = (chapter.index + 1).toString().padStart(2, '0'),
                         ) {
                             AuthenticatedMediaThumbnail(
@@ -7954,9 +8269,10 @@ private fun WebMediaTrack(
     val tabletTrack = if (LocalStageScale.current != 1f) 1f else 0f
     Column {
         Column(Modifier.padding(start = 0.dp).height(45.5.dp)) {
-            Text(title, color = WebInk, fontSize = 17.664.sp, fontWeight = FontWeight(610), letterSpacing = (-0.53).sp, lineHeight = 26.5.sp)
+            Text(title, color = WebInk, fontSize = 17.664.sp, fontWeight = FontWeight(610), letterSpacing = (-0.53).sp, lineHeight = 26.5.sp, modifier = Modifier.semantics { heading() })
             Text(count, color = WebInkMuted, fontSize = 9.984.sp, lineHeight = 15.sp, modifier = Modifier.padding(top = 4.dp))
         }
+        run {
         LazyRow(
             state = state ?: androidx.compose.foundation.lazy.rememberLazyListState(),
             // Measured against web at 1280 x 800: 10 css px more under the heading; the viewport reaches left so a focused first tile is not clipped.
@@ -7966,6 +8282,7 @@ private fun WebMediaTrack(
             horizontalArrangement = Arrangement.spacedBy(25.dp),
             content = cards,
         )
+        }
     }
 }
 
@@ -8017,6 +8334,7 @@ private fun WebSimilarTrack(
                 onClick = { onOpenWork(work.id) },
                 lead = null,
                 title = work.title,
+                exportLabel = playarrString(PlayarrString.LibraryOpenWork, "title" to work.title),
                 badge = null,
             ) {
                 AuthenticatedArtwork(
@@ -8043,6 +8361,7 @@ private fun WebEpisodeCard(
     cardWidth: Dp = 268.dp,
     artHeight: Dp = 150.8.dp,
     copyTopInset: Dp = 0.dp,
+    exportLabel: String? = null,
     art: @Composable () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -8050,7 +8369,9 @@ private fun WebEpisodeCard(
         modifier
             .width(cardWidth)
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick),
+            .clickable(onClick = onClick)
+            // The card reads as its visible copy: number, lead and title.
+            .semantics { contentDescription = listOfNotNull(badge, lead, title).joinToString(" ") },
     ) {
     Column(Modifier.fillMaxWidth().mediaCardLift(focused)) {
         WebShadowedBox(
@@ -8058,7 +8379,7 @@ private fun WebEpisodeCard(
             shape = RoundedCornerShape(13.44.dp),
             focusGlow = focused,
             modifier = Modifier.fillMaxWidth().height(artHeight),
-            innerModifier = Modifier.background(WebSurfaceSoft),
+            innerModifier = Modifier.parityBackground("container", WebSurfaceSoft, radius = 13.44f),
         ) {
             WebEpisodeArt { art() }
             badge?.let {
@@ -8072,13 +8393,13 @@ private fun WebEpisodeCard(
                 )
             }
         }
-        Row(Modifier.padding(top = copyTopInset).height(28.8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(top = copyTopInset).height(28.8.dp).offset(y = if (copyTopInset == 0.dp) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             if (lead != null) {
-                Text(lead, color = WebInkMuted, fontSize = 8.832.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.5.dp))
+                Text(lead, color = if (focused) Color.White else WebInkMuted, fontSize = 8.832.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.5.dp).offset(y = if (copyTopInset == 0.dp) 1.dp else 0.dp))
             } else {
                 Spacer(Modifier.width(33.dp))
             }
-            Text(title, color = WebInk, fontSize = 11.52.sp, fontWeight = FontWeight(610), letterSpacing = (-0.17).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (focused) Color.White else WebInk, fontSize = 11.52.sp, fontWeight = FontWeight(610), letterSpacing = (-0.17).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     }
@@ -9079,12 +9400,13 @@ internal class ExperiencePlayerViewModel @Inject constructor(
             return
         }
         activeRequest = request
+        android.os.Trace.beginSection("pl:play_entered"); android.os.Trace.endSection()
         prepareJob?.cancel()
         switchJob?.cancel()
         prepareJob = viewModelScope.launch {
             // The saved position and the server lookup are independent network calls: start both now, not one after the other.
-            val progressCall = async { runCatching { api.getWatchProgress(mediaFileId) }.getOrNull() }
-            val serverCall = async { runCatching { serverAccessResolver.forMedia(mediaFileId).serverUrl }.getOrNull() }
+            val progressCall = async(PlayarrFetchDispatcher) { runCatching { api.getWatchProgress(mediaFileId) }.getOrNull() }
+            val serverCall = async(PlayarrFetchDispatcher) { runCatching { serverAccessResolver.forMedia(mediaFileId).serverUrl }.getOrNull() }
             if (activeMediaFileId != null) persistProgress(ensureCompletion = true)
             closeActiveSessionAndWait(PlaybackStopReason.UserStopped)
             activeMediaFileId = mediaFileId
@@ -9131,17 +9453,19 @@ internal class ExperiencePlayerViewModel @Inject constructor(
 
             val selectedQuality = launchSettings?.qualityId ?: parsePlayarrQualityDefault(defaults.qualityId)
             val prewarmed = takePrewarm(mediaFileId, resumePosition, launchSettings)
-            _state.value = when (val result = prewarmed ?: getPlaybackInfo(
-                mediaFileId = mediaFileId,
-                containers = playarrAndroidContainers,
-                videoCodecs = playarrAndroidVideoCodecs,
-                audioCodecs = playarrAndroidAudioCodecs,
-                profile = launchSettings?.profile ?: selectedQuality.takeUnless { it == "original" },
-                forceTranscode = launchSettings?.forceTranscode ?: (selectedQuality != "original"),
-                startPositionMs = resumePosition,
-                audioStreamIndex = launchSettings?.audioStreamIndex,
-                ignoreSavedPreferences = launchSettings == null && selectedQuality == "original",
-            )) {
+            _state.value = when (val result = prewarmed ?: withContext(PlayarrFetchDispatcher) {
+                getPlaybackInfo(
+                    mediaFileId = mediaFileId,
+                    containers = playarrAndroidContainers,
+                    videoCodecs = playarrAndroidVideoCodecs,
+                    audioCodecs = playarrAndroidAudioCodecs,
+                    profile = launchSettings?.profile ?: selectedQuality.takeUnless { it == "original" },
+                    forceTranscode = launchSettings?.forceTranscode ?: (selectedQuality != "original"),
+                    startPositionMs = resumePosition,
+                    audioStreamIndex = launchSettings?.audioStreamIndex,
+                    ignoreSavedPreferences = launchSettings == null && selectedQuality == "original",
+                )
+            }) {
                 is PlayarrResult.Success -> {
                     prepareNegotiatedPlayback(
                         result.value,
@@ -9185,9 +9509,10 @@ internal class ExperiencePlayerViewModel @Inject constructor(
         val result: PlayarrResult<PlaybackInfoResponse>?,
     )
 
-    private class PlayarrPrewarm(val mediaFileId: String, val deferred: kotlinx.coroutines.Deferred<PlayarrPrewarmed>)
+    private class PlayarrPrewarm(val mediaFileId: String, val launchSettings: PlayarrPlaybackLaunchSettings?, val deferred: kotlinx.coroutines.Deferred<PlayarrPrewarmed>)
 
     private var prewarm: PlayarrPrewarm? = null
+    private var prewarmEpoch = 0
 
     /**
      * During the up-next countdown (never before STATE_ENDED, so it cannot
@@ -9196,17 +9521,19 @@ internal class ExperiencePlayerViewModel @Inject constructor(
      * opens the new item's own fresh session; [play] consumes it, anything
      * else closes it ([discardPrewarm]). Local downloads need no negotiation.
      */
-    fun prewarmNext(mediaFileId: String, defaults: PlayarrPlayerDefaults) {
-        if (prewarm?.mediaFileId == mediaFileId) return
+    fun prewarmNext(mediaFileId: String, defaults: PlayarrPlayerDefaults, launchSettings: PlayarrPlaybackLaunchSettings? = null) {
+        prewarmEpoch++
+        if (prewarm?.mediaFileId == mediaFileId && prewarm?.launchSettings == launchSettings) return
         if (castingMediaFileId.value != null) return
         discardPrewarm()
-        val deferred = viewModelScope.async {
+        val deferred = viewModelScope.async(PlayarrFetchDispatcher) {
             val resume = runCatching { api.getWatchProgress(mediaFileId) }.getOrNull()
                 ?.takeIf { it.state == WatchState.PartWatched }?.positionMs ?: 0L
             if (runCatching { downloadRepository.localFile(mediaFileId) }.getOrNull() != null) {
                 return@async PlayarrPrewarmed(resume, null)
             }
-            val quality = parsePlayarrQualityDefault(defaults.qualityId)
+            // The same request play() makes for these launch settings.
+            val quality = launchSettings?.qualityId ?: parsePlayarrQualityDefault(defaults.qualityId)
             PlayarrPrewarmed(
                 resume,
                 getPlaybackInfo(
@@ -9214,15 +9541,28 @@ internal class ExperiencePlayerViewModel @Inject constructor(
                     containers = playarrAndroidContainers,
                     videoCodecs = playarrAndroidVideoCodecs,
                     audioCodecs = playarrAndroidAudioCodecs,
-                    profile = quality.takeUnless { it == "original" },
-                    forceTranscode = quality != "original",
+                    profile = launchSettings?.profile ?: quality.takeUnless { it == "original" },
+                    forceTranscode = launchSettings?.forceTranscode ?: (quality != "original"),
                     startPositionMs = resume,
-                    audioStreamIndex = null,
-                    ignoreSavedPreferences = quality == "original",
+                    audioStreamIndex = launchSettings?.audioStreamIndex,
+                    ignoreSavedPreferences = launchSettings == null && quality == "original",
                 ),
             )
         }
-        prewarm = PlayarrPrewarm(mediaFileId, deferred)
+        prewarm = PlayarrPrewarm(mediaFileId, launchSettings, deferred)
+    }
+
+    /**
+     * The Play pill lost focus or left the screen: close its negotiation unless play() takes it. Select navigates away in the
+     * same frame, so the release waits for play() to claim it first.
+     */
+    fun releasePrewarmLater(mediaFileId: String) {
+        val epoch = prewarmEpoch
+        viewModelScope.launch {
+            delay(PREWARM_RELEASE_GRACE_MS)
+            // A re-focus (the pill briefly loses focus while the page lays out again) asks for it again and keeps it.
+            if (prewarm?.mediaFileId == mediaFileId && prewarmEpoch == epoch) discardPrewarm()
+        }
     }
 
     /** Drops an unused prewarmed negotiation and closes the session it opened. */
@@ -9247,7 +9587,7 @@ internal class ExperiencePlayerViewModel @Inject constructor(
         val got = runCatching { pending.deferred.await() }.getOrNull()
         val result = got?.result
         if (got != null && result is PlayarrResult.Success &&
-            playarrPrewarmUsable(pending.mediaFileId, got.resumePositionMs, mediaFileId, resumePositionMs, launchSettings != null)
+            playarrPrewarmUsable(pending.mediaFileId, got.resumePositionMs, mediaFileId, resumePositionMs, pending.launchSettings != launchSettings)
         ) {
             Log.i(PLAYBACK_STATS_TAG, "event=prewarm_used media_file_id=$mediaFileId")
             return result
@@ -9419,6 +9759,7 @@ internal class ExperiencePlayerViewModel @Inject constructor(
         val selectedAudioLanguage = playback.audioTracks
             .firstOrNull { it.id == playback.selectedAudioTrackId }
             ?.language
+        android.os.Trace.beginSection("pl:player_prepare"); android.os.Trace.endSection()
         player.prepare(
             resolvePlayarrPlaybackUrl(activeServerUrl, playback.url),
             if (playback.mode == io.playarr.shared.data.model.PlaybackMode.Hls) StreamFormat.Hls else StreamFormat.Direct,
@@ -9875,17 +10216,25 @@ private fun ExperiencePlayerScreen(
     LaunchedEffect(state, activeMediaFileId) {
         val pauseAt = parityPauseAtMs ?: return@LaunchedEffect
         if (state !is ExperienceLoad.Ready) return@LaunchedEffect
-        // Parity captures: wait until playback has advanced past the first frame, then pause in place (a seek re-buffers).
-        // Polled every 5 ms so the pause lands at the target, not up to 100 ms late (the web ref pauses at 0:02 exactly).
-        while (viewModel.timelineSnapshot().positionMs < pauseAt) kotlinx.coroutines.delay(5)
+        // Parity captures: never play-then-pause. Pause at once, seek to exactly the target and hold it there until the player reports
+        // that position, so the frame and the progress fill are the same on every run (the web ref shows frame 30 at 0:02.000).
         viewModel.player.pause()
+        viewModel.player.seekTo(pauseAt)
+        var held = 0
+        while (held < 20) {
+            kotlinx.coroutines.delay(50)
+            if (viewModel.timelineSnapshot().positionMs == pauseAt) held++ else { held = 0; viewModel.player.pause(); viewModel.player.seekTo(pauseAt) }
+        }
     }
     LaunchedEffect(state, activeMediaFileId) {
         if (state !is ExperienceLoad.Ready) return@LaunchedEffect
         var tick = 0
         while (true) {
             timeline = viewModel.timelineSnapshot()
-            if (++tick % 4 == 0) parityLog("player positionMs=${timeline.positionMs}")
+            if (++tick % 4 == 0) {
+                parityLog("player positionMs=${timeline.positionMs}")
+                parityLog("player bufferedMs=${timeline.bufferedPositionMs}")
+            }
             kotlinx.coroutines.delay(250)
         }
     }
@@ -9972,7 +10321,7 @@ private fun ExperiencePlayerScreen(
     }
     // Video minimises to Picture-in-Picture; Back closes the player (progress recorded).
     BackHandler(enabled = (localVideoShown || state is ExperienceLoad.Loading) && !inPip) { onBack() }
-    Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().parityBackground("container", Color.Black), contentAlignment = Alignment.Center) {
         when (val current = state) {
             // Play opens the player straight away: a black stage with only the standard buffering spinner.
             ExperienceLoad.Loading -> CircularProgressIndicator(color = Color.White, modifier = Modifier.size(38.dp))
@@ -10001,18 +10350,22 @@ private fun ExperiencePlayerScreen(
                         playing = playbackState.playWhenReady,
                     )
                 } else {
+                    // The surface is named for accessibility (release builds too): once on the Compose node and once on the native view TalkBack reaches.
+                    val videoSurfaceName = playarrString(PlayarrString.PlayerVideoSurface)
                     androidx.compose.ui.viewinterop.AndroidView(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().semantics { contentDescription = videoSurfaceName }.parityBox("video"),
                         factory = { context ->
                             androidx.media3.ui.PlayerView(context).apply {
                                 player = viewModel.player.rawPlayer
                                 useController = false
+                                contentDescription = videoSurfaceName
                             }
                         },
                         // Re-bind on every recomposition (layout and PiP size changes) so the surface
                         // never stays attached to a stale or detached player.
                         update = { view ->
                             if (view.player !== viewModel.player.rawPlayer) view.player = viewModel.player.rawPlayer
+                            if (view.contentDescription != videoSurfaceName) view.contentDescription = videoSurfaceName
                         },
                     )
                 }
@@ -10172,7 +10525,7 @@ private fun PlayarrMusicPlayerVisual(
 ) {
     val work = item.artworkWork
     val displayTitle = item.displayTitle(LocalPlayarrLanguage.current)
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().parityBackground("container", Color.Black)) {
         work?.let {
             AuthenticatedArtwork(
                 work = it,
@@ -10407,8 +10760,10 @@ internal fun AuthenticatedArtwork(
     var exposureGain by remember(resolved) { mutableStateOf(1f) }
     if (serverAccess == null || resolved == null) {
         if (serverAccess != null && resolved == null && captureToken != null) androidx.compose.runtime.SideEffect { PlayarrCaptureReadiness.imageFinished(captureToken, captureKey) }
-        Box(modifier.parityCaptureArtwork(captureToken, captureKey).background(WebSurfaceSoft), contentAlignment = Alignment.Center) {
-            Text(work.title, color = WebInkMuted, fontSize = placeholderSize, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(12.dp))
+        androidx.compose.runtime.CompositionLocalProvider(io.playarr.shared.designsystem.page.LocalParityImagePlaceholder provides true) {
+            Box(modifier.parityCaptureArtwork(captureToken, captureKey).background(WebSurfaceSoft), contentAlignment = Alignment.Center) {
+                Text(work.title, color = WebInkMuted, fontSize = placeholderSize, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(12.dp))
+            }
         }
         return
     }
@@ -10474,6 +10829,8 @@ internal fun AuthenticatedMediaThumbnail(
     artworkUrl: ((String) -> String)? = null,
     /** Shown centred behind the image while it loads and when it fails, so a tile is never an empty box. */
     fallbackLabel: String? = null,
+    /** Called once the picture has loaded and covers whatever is drawn under it. */
+    onLoaded: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val captureToken = parityCaptureGenerationToken()
@@ -10509,18 +10866,22 @@ internal fun AuthenticatedMediaThumbnail(
             model = request,
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
-            onSuccess = { PlayarrCaptureReadiness.imageFinished(captureToken, captureKey) },
+            onSuccess = { onLoaded(); PlayarrCaptureReadiness.imageFinished(captureToken, captureKey) },
             onError = { PlayarrCaptureReadiness.imageFinished(captureToken, captureKey, failed = true) },
             modifier = modifier.parityCaptureArtwork(captureToken, captureKey),
         )
     } else {
+        // The label stands in while the picture loads or fails; a loaded (opaque) thumbnail covers it, so it is no longer composed.
+        var loaded by remember(request) { mutableStateOf(false) }
+        // Capture readiness waits for the composition that has dropped the label: reporting at onSuccess let an export see the label still composed under the loaded picture.
+        androidx.compose.runtime.LaunchedEffect(loaded) { if (loaded) PlayarrCaptureReadiness.imageFinished(captureToken, captureKey) }
         Box(modifier.background(WebSurfaceSoft), contentAlignment = Alignment.Center) {
-            ThumbnailFallbackLabel(fallbackLabel)
+            if (!loaded) ThumbnailFallbackLabel(fallbackLabel)
             AsyncImage(
                 model = request,
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
-                onSuccess = { PlayarrCaptureReadiness.imageFinished(captureToken, captureKey) },
+                onSuccess = { loaded = true },
                 onError = { PlayarrCaptureReadiness.imageFinished(captureToken, captureKey) },
                 modifier = Modifier.fillMaxSize().parityCaptureArtwork(captureToken, captureKey),
             )
@@ -10806,9 +11167,12 @@ private fun rememberPlayarrNowPlayingArtwork(work: Work?, fallbackServerUrl: Str
             .apply { if (!token.isNullOrBlank()) httpHeaders(NetworkHeaders.Builder().set("Authorization", "Bearer $token").build()) }
             .build()
         val image = (coil3.SingletonImageLoader.get(context).execute(request) as? coil3.request.SuccessResult)?.image ?: return@LaunchedEffect
-        bytes = runCatching {
-            java.io.ByteArrayOutputStream().also { image.toBitmap().compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
-        }.getOrNull()
+        // Reading a hardware bitmap back and encoding it took ~120 ms on Main right as playback starts: do it off the UI thread.
+        bytes = withContext(Dispatchers.Default) {
+            runCatching {
+                java.io.ByteArrayOutputStream().also { image.toBitmap().compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+            }.getOrNull()
+        }
     }
     return bytes
 }
@@ -10821,3 +11185,17 @@ private fun homeStageVerticalScale(): Float =
 /** Web's rail `scroll-padding-inline` / end padding clamp(22, 2.4 vw, 46) css px: a tablet keeps it clear of the screen edge so the last card's ring and glow are not cut (television keeps its tuned value). */
 @Composable
 private fun tabletTrackEnd(tv: Dp): Dp = if (LocalStageScale.current == 1f) tv else webVw(22f, 2.4f, 46f)
+
+
+/**
+ * Rows of a fixed dp height with a dp gap, positioned from the running float pitch (a browser lays the rows out in fractional
+ * px; `Arrangement.spacedBy` rounds every row height and gap and drifts a pixel after a few rows).
+ */
+@androidx.compose.runtime.Immutable
+internal class FractionalColumnArrangement(private val item: androidx.compose.ui.unit.Dp, private val gap: androidx.compose.ui.unit.Dp) : Arrangement.Vertical {
+    override val spacing: androidx.compose.ui.unit.Dp get() = gap
+    override fun androidx.compose.ui.unit.Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        val pitch = item.toPx() + gap.toPx()
+        for (i in sizes.indices) outPositions[i] = Math.round(i * pitch)
+    }
+}

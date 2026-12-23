@@ -2,6 +2,7 @@
 use super::{bg, App};
 use crate::api::Client;
 use crate::icons::{self, Tone};
+
 use crate::model::Profile;
 use crate::{avatar, store, theme};
 use gtk4::prelude::*;
@@ -32,15 +33,15 @@ fn decorate_dropdown(d: &gtk4::DropDown, icon: &str) {
         return;
     };
     inner.set_halign(gtk4::Align::Center);
-    inner.set_spacing(8);
+    inner.set_spacing(0);
     if let Some(label) = inner.first_child() {
         label.set_hexpand(false);
     }
     if let Some(arrow) = inner.last_child() {
         arrow.set_visible(false);
     }
-    inner.prepend(&icons::image(icon, 14, Tone::Soft));
-    inner.append(&icons::image("chevron", 11, Tone::Soft));
+    inner.prepend(&icons::image(icon, 16, Tone::Soft));
+    inner.append(&icons::image("chevron", 12, Tone::Soft));
 }
 
 const THEMES: [(&str, &str); 3] = [("dark", "Dark"), ("light", "Light"), ("system", "Auto")];
@@ -68,12 +69,20 @@ pub fn build(app: Rc<App>, client: Client, from_shell: bool) -> gtk4::Widget {
     mark.set_margin_bottom(6);
     top.append(&mark);
     let names: Vec<&str> = THEMES.iter().map(|t| t.1).collect();
-    let theme_pick = gtk4::DropDown::from_strings(&names);
+    let theme_pick = gtk4::DropDown::builder()
+        .model(&gtk4::StringList::new(&names))
+        .accessible_role(gtk4::AccessibleRole::Button)
+        .build();
     theme_pick.add_css_class("pa-dropdown");
     theme_pick.set_size_request(112, 48);
     let current = store::load_settings().theme;
     theme_pick.set_selected(THEMES.iter().position(|t| t.0 == current).unwrap_or(0) as u32);
-    theme_pick.connect_selected_notify(|d| {
+    crate::layout::name(
+        &theme_pick,
+        &format!("Theme: {}", THEMES[theme_pick.selected() as usize].1),
+    );
+    theme_pick.connect_selected_notify(move |d| {
+        crate::layout::name(d, &format!("Theme: {}", THEMES[d.selected() as usize].1));
         let name = THEMES[d.selected() as usize].0;
         store::update_settings(|s| s.theme = name.into());
         theme::apply(name);
@@ -81,11 +90,15 @@ pub fn build(app: Rc<App>, client: Client, from_shell: bool) -> gtk4::Widget {
     // The web keeps the sun glyph in both themes.
     decorate_dropdown(&theme_pick, "sun");
     top.append(&theme_pick);
-    let lang = gtk4::DropDown::from_strings(&["Auto"]);
+    let lang = gtk4::DropDown::builder()
+        .model(&gtk4::StringList::new(&["Auto"]))
+        .accessible_role(gtk4::AccessibleRole::Button)
+        .build();
     lang.add_css_class("pa-dropdown");
     lang.set_size_request(112, 48);
     lang.set_tooltip_text(Some("The app follows this device's language."));
     decorate_dropdown(&lang, "globe");
+    crate::layout::name(&lang, "Auto");
     top.append(&lang);
     root.append(&top);
 
@@ -93,8 +106,8 @@ pub fn build(app: Rc<App>, client: Client, from_shell: bool) -> gtk4::Widget {
         .orientation(gtk4::Orientation::Vertical)
         .halign(gtk4::Align::Center)
         .margin_top(9)
-        // The web centres the heading about 15 px left of the page centre.
-        .margin_end(30)
+        // The web centres the heading about 16 px left of the page centre.
+        .margin_end(32)
         .build();
     heading.append(
         &gtk4::Label::builder()
@@ -105,17 +118,18 @@ pub fn build(app: Rc<App>, client: Client, from_shell: bool) -> gtk4::Widget {
     heading.append(
         &gtk4::Label::builder()
             .label("Who’s watching?")
+            .accessible_role(gtk4::AccessibleRole::Heading)
             .css_classes(["pa-who"])
             .build(),
     );
     root.append(&heading);
 
     let tiles = gtk4::Box::builder()
-        .spacing(16)
+        .spacing(19)
         // Left-aligned like the web row, whose avatar starts 20 px in.
         .halign(gtk4::Align::Start)
         .margin_start(20)
-        .margin_top(33)
+        .margin_top(30)
         .build();
     root.append(&tiles);
     let status = gtk4::Label::builder()
@@ -134,19 +148,20 @@ pub fn build(app: Rc<App>, client: Client, from_shell: bool) -> gtk4::Widget {
         .margin_top(21)
         .build();
     let settings = gtk4::Button::builder().css_classes(["pa-pill", "round"]).build();
-    settings.set_child(Some(&icons::image("settings", 16, Tone::Brand)));
+    settings.set_child(Some(&icons::image("settings", 18, Tone::Brand)));
+    crate::layout::name(&settings, "Device Test settings");
     {
         let (app, client) = (app.clone(), client.clone());
         settings.connect_clicked(move |_| app.push_settings(client.clone()));
     }
     let sign_out = gtk4::Button::builder().css_classes(["pa-pill", "small"]).build();
     // The web's Sign out pill is 3 px tighter on the left, 4 px on the right, and its icon sits 2 px further from the text.
-    let out_row = gtk4::Box::builder().spacing(8).build();
-    out_row.set_margin_start(-3);
-    out_row.set_margin_end(-4);
-    out_row.append(&icons::image("logout", 14, Tone::Ink));
+    let out_row = gtk4::Box::builder().spacing(7).build();
+
+    out_row.append(&icons::image("logout", 18, Tone::Ink));
     out_row.append(&gtk4::Label::new(Some("Sign out")));
     sign_out.set_child(Some(&out_row));
+    crate::layout::name(&sign_out, "Sign out Device Test");
     {
         let app = app.clone();
         sign_out.connect_clicked(move |_| app.sign_out());
@@ -184,6 +199,7 @@ pub fn build(app: Rc<App>, client: Client, from_shell: bool) -> gtk4::Widget {
         .build();
     // The web profiles page pins a Clients link to the bottom right corner.
     let clients = gtk4::Button::builder()
+        .accessible_role(gtk4::AccessibleRole::Link)
         .css_classes(["pa-pill", "small", "pa-clients-link"])
         .halign(gtk4::Align::End)
         .valign(gtk4::Align::End)
@@ -191,8 +207,11 @@ pub fn build(app: Rc<App>, client: Client, from_shell: bool) -> gtk4::Widget {
         .margin_bottom(22)
         .build();
     let clients_row = gtk4::Box::builder().spacing(9).build();
-    clients_row.append(&gtk4::Label::new(Some("Clients")));
-    clients_row.append(&gtk4::Label::builder().label("→").css_classes(["pa-back-arrow"]).build());
+    let clients_label = gtk4::Label::new(Some("Clients"));
+    clients_row.append(&clients_label);
+    let clients_arrow = gtk4::Label::builder().label("→").css_classes(["pa-pill-arrow"]).build();
+    crate::layout::decorative(&clients_arrow);
+    clients_row.append(&clients_arrow);
     clients.set_child(Some(&clients_row));
     clients.connect_clicked(|_| {
         let _ = gtk4::gio::AppInfo::launch_default_for_uri(
@@ -220,11 +239,24 @@ fn tile(
     };
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 7);
     col.set_halign(gtk4::Align::Center);
-    let av = avatar_widget(&preset, 156);
+    // The web's round ring is 156 px with the 132 px artwork inside; the link around them is 3 px tighter on every side.
+    let av = avatar_widget(&preset, 132);
+    let ring = gtk4::Box::builder()
+        .css_classes(["pa-avatar-ring"])
+        .halign(gtk4::Align::Center)
+        .build();
+    ring.set_size_request(156, 156);
+    av.set_hexpand(true);
+    av.set_halign(gtk4::Align::Center);
+    av.set_valign(gtk4::Align::Center);
+    ring.append(&av);
+    ring.set_margin_start(-3);
+    ring.set_margin_end(-3);
+    ring.set_margin_top(-3);
     if p.is_current {
-        av.add_css_class("current");
+        ring.add_css_class("current");
     }
-    col.append(&av);
+    col.append(&ring);
     col.append(
         &gtk4::Label::builder()
             .label(&p.display_name)
@@ -237,7 +269,7 @@ fn tile(
         col.append(
             &gtk4::Label::builder()
                 .label("WATCHING NOW")
-                .css_classes(["pa-tiny"])
+                .css_classes(["pa-tiny", "watching"])
                 .margin_top(5)
                 .build(),
         );
@@ -247,6 +279,19 @@ fn tile(
         .css_classes(["pa-plain", "pa-profile"])
         .valign(gtk4::Align::Start)
         .build();
+    // The web's avatar link starts 1.8 px in and 2.7 px down.
+    b.set_margin_start(2);
+    b.set_margin_top(3);
+    crate::layout::name(
+        &b,
+        &if p.is_current {
+            format!("{}, current profile", p.display_name)
+        } else {
+            p.display_name.clone()
+        },
+    );
+    // The web's avatar link starts 1.8 px in and 2.7 px down, and ends 3 px short of the label block; its round
+    // box and the avatar drawing inside it are separate elements.
     let (app, client, current, user_id) = (app.clone(), client.clone(), p.is_current, p.id.clone());
     b.connect_clicked(move |_| {
         if app.is_signing_out() {
@@ -383,15 +428,13 @@ fn add_tile(app: &Rc<App>) -> gtk4::Button {
     let circle = gtk4::Box::builder()
         .css_classes(["pa-add-circle"])
         .halign(gtk4::Align::Center)
-        // Bottom-aligned with the 162 px current avatar, as on the web.
-        .margin_top(15)
         .build();
     circle.set_size_request(144, 144);
-    let plus = icons::image("add", 28, Tone::Ink);
-    plus.set_opacity(0.7);
+    let plus = gtk4::Label::builder().label("+").css_classes(["pa-add-plus"]).build();
     // No vexpand: it would stretch the whole row and push Sign out to the page bottom.
     plus.set_hexpand(true);
     plus.set_valign(gtk4::Align::Center);
+    crate::layout::decorative(&plus);
     circle.append(&plus);
     col.append(&circle);
     col.append(
@@ -413,6 +456,9 @@ fn add_tile(app: &Rc<App>) -> gtk4::Button {
         .css_classes(["pa-plain", "pa-profile"])
         .valign(gtk4::Align::Start)
         .build();
+    crate::layout::name(&b, "Sign in Add another profile");
+    // Bottom-aligned with the 162 px current avatar, as on the web.
+    b.set_margin_top(15);
     let app = app.clone();
     b.connect_clicked(move |_| {
         if !app.is_signing_out() {

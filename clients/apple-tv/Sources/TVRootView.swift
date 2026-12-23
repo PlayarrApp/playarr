@@ -79,6 +79,7 @@ struct TVRootView: View {
     var body: some View {
         ZStack {
             TVStageBackground()
+                .parityBox("container", fill: DesignTokens.Stage.bg, bleed: true)
 
             if let file = TVParityLaunch.playFile {
                 TVPlayerView(mediaFileID: file, title: "Parity playback", apiClient: environment.apiClient)
@@ -316,6 +317,7 @@ private struct TVProductionShell<Stage: View>: View {
 #endif
     /// Who's watching, opened from the nav's profile tile (web `/profiles`).
     @State private var showProfiles = false
+    @State private var openedByLaunchArgument = false
     /// A full-screen page (the player) is showing: no nav, no clock.
     @State private var chromeHidden = false
     /// The stage's pushed pages (titles, playlists); a tab change starts from the root.
@@ -335,7 +337,7 @@ private struct TVProductionShell<Stage: View>: View {
 
     private var navColumn: CGFloat {
         DesignTokens.Shell.navItemSize
-            + DesignTokens.Shell.navGroupPadding * 2
+            + DesignTokens.Shell.navGroupPaddingH * 2
             + DesignTokens.Shell.navEdge * 2
     }
 
@@ -406,7 +408,8 @@ private struct TVProductionShell<Stage: View>: View {
 #if os(macOS)
                     // Web restores the card that opened a detail: remember it on the push, hand it back on the pop.
                     if newPath.count > oldPath.count, case .work(let opened) = newPath.last {
-                        MacFocusEngine.shared.returnWorkID = opened.id
+                        MacFocusEngine.shared.returnWorkID = openedByLaunchArgument ? nil : opened.id
+                        openedByLaunchArgument = false
                         MacFocusEngine.shared.returnReady = false
                     } else if newPath.count < oldPath.count, newPath.isEmpty {
                         MacFocusEngine.shared.returnReady = true
@@ -437,6 +440,7 @@ private struct TVProductionShell<Stage: View>: View {
                     // From the library, so Back returns to its grid like the web's history does.
                     nav = detail.work.kind == .series ? .series : .movies
                     try? await Task.sleep(for: .milliseconds(1500))
+                    openedByLaunchArgument = true // no card opened it: Back lands on the grid's first card, as the web history does
                     path = [.work(detail.work)]
                 }
                 .onChange(of: showProfiles) { _, open in if open { TVParityState.setProfiles(true) } else { TVParityState.setRoute(tab: tab, path: path) } }
@@ -528,6 +532,7 @@ private struct TVProductionShell<Stage: View>: View {
                     showProfiles = false
                 }
             )
+            .parityLayerScope()
         }
         #if os(macOS)
         .onAppear {
@@ -904,21 +909,24 @@ struct TVProfilesView: View {
 
             ZStack {
                 TVAuthStageBackground(palette: palette, style: .profiles)
+                    .parityBox("container", fill: palette.bg, bleed: true)
 
                 VStack(spacing: 0) {
                     // Web `.profiles-heading` top: clamp(104px, 15vh, 164px) @ 1080 → 162.
                     Color.clear.frame(height: 162 * s)
 
                     Text("PROFILES")
-                        .font(TVTheme.font(size: 10.37 * s, weight: .heavy))
+                        .font(TVTheme.font(size: 10.37 * s, css: 820))
                         .tracking(1.35 * s)
-                        .foregroundStyle(palette.brandPink)
+                        .foregroundStyle(palette.brandInk)
+                        .parityLayout(text: "PROFILES", size: 10.37 * s, weight: 820, color: palette.brandInk, tracking: 1.35 * s)
                         .frame(height: 15.6 * s)
 
                     Text("Who\u{2019}s watching?")
-                        .font(TVTheme.font(size: 80.64 * s, weight: .medium))
+                        .font(TVTheme.font(size: 80.64 * s, css: 500))
                         .tracking(-5.8 * s)
                         .foregroundStyle(palette.ink)
+                        .parityLayout(text: "Who\u{2019}s watching?", role: "heading", size: 80.64 * s, weight: 500, color: palette.ink, tracking: -5.8 * s)
                         .lineLimit(1)
                         .frame(height: 76.6 * s)
                         .padding(.top, 7.2 * s)
@@ -927,7 +935,7 @@ struct TVProfilesView: View {
                     // Never gate the empty household on isLoading — a spinner
                     // over the plate looked like a broken focus ornament.
                     profileRow(scale: s, avatarSize: size)
-                        .padding(.top, 120 * s)
+                        .padding(.top, 121.33 * s)
                         .opacity(isLoading && profiles.isEmpty ? 0.92 : 1)
 
                     if let loadError {
@@ -955,6 +963,7 @@ struct TVProfilesView: View {
                 )
             }
         }
+        .parityBackdrop(palette.bg)
         .ignoresSafeArea()
         .preferredColorScheme(displayPreferences.colorScheme)
         .task { await reload() }
@@ -1037,7 +1046,7 @@ struct TVProfilesView: View {
                     Task { await select(profile, pin: nil) }
                 }
             } label: {
-                VStack(spacing: 9 * s) {
+                VStack(spacing: 0) {
                     ZStack {
                         Circle()
                             .fill(
@@ -1059,10 +1068,11 @@ struct TVProfilesView: View {
                             )
                         TVProfileAvatar(
                             userID: profile.id.uuidString.lowercased(),
-                            size: size,
+                            size: size - 36 * s, // web: the avatar art sits 18 pt inside the plate
                             presetName: profile.isCurrent ? environment.currentAvatarPreset : nil,
                             customImage: profile.isCurrent ? environment.currentAvatarImage : nil
                         )
+                        .parityBox("image", fill: palette.bg)
                         if busy {
                             ProgressView().tint(.white)
                         }
@@ -1076,15 +1086,16 @@ struct TVProfilesView: View {
                         }
                     }
                     .frame(width: size, height: size)
-                    // Web: the selected avatar is 268 wide; the button style already scales
-                    // and lifts the whole label (1.045, -8), so the avatar adds the rest.
-                    .scaleEffect(active ? 1.05 : 1)
+                    // Reported inside the scale, so the box is the one drawn.
+                    .parityBox("container", radius: 999, fill: palette.bg)
+                    // Web: the button scales 1.045 and lifts 8 (the button style), the avatar adds 1.035 (263.9 wide).
+                    .scaleEffect(active ? 1.035 : 1)
                     .overlay(
                         Circle().stroke(
                             palette.lineStrong.opacity(0.66),
                             lineWidth: 1
                         )
-                        .scaleEffect(active ? 1.05 : 1)
+                        .scaleEffect(active ? 1.035 : 1)
                     )
                     .overlay {
                         if active {
@@ -1102,20 +1113,24 @@ struct TVProfilesView: View {
                     )
 
                     Text(profile.displayName.isEmpty ? profile.username : profile.displayName)
-                        .font(TVTheme.font(size: 17.28 * s, weight: .semibold))
+                        .font(TVTheme.font(size: 17.28 * s, css: 680))
                         .foregroundStyle(active ? palette.ink : palette.inkSoft)
                         .lineLimit(1)
-                        .offset(y: active ? 4.6 : 0)
+                        .parityLayout(text: profile.displayName.isEmpty ? profile.username : profile.displayName, size: 17.28 * s, weight: 680, color: active ? palette.ink : palette.inkSoft)
+                        .padding(.top, 9.8 * s)
 
                     Text(statusLabel(for: profile, busy: busy))
-                        .font(TVTheme.font(size: 9.41 * s, weight: .bold))
+                        .font(TVTheme.font(size: 9.41 * s, css: 690))
                         .tracking(0.42 * s)
                         .textCase(.uppercase)
                         .foregroundStyle(palette.inkMuted)
-                        .frame(minHeight: 12 * s)
-                        .offset(y: active ? 4.6 : 0)
+                        .parityLayout(text: statusLabel(for: profile, busy: busy).uppercased(), size: 9.41 * s, weight: 690, color: palette.inkMuted, tracking: 0.42 * s)
+                        .frame(height: 13 * s)
+                        .padding(.top, 10.1 * s)
+                        .padding(.bottom, 1.16 * s)
                 }
                 .frame(width: size)
+                .parityBox("button", text: (profile.displayName.isEmpty ? profile.username : profile.displayName) + (profile.isCurrent ? ", current profile" : ""), fill: palette.bg)
             }
             .buttonStyle(TVProfileCardButtonStyle(palette: palette, isSelected: selected))
             .focusEffectDisabled(true)
@@ -1134,8 +1149,9 @@ struct TVProfilesView: View {
                 if direction == .down, selected { focusedTarget = .settings }
             }
             .disabled(switchingID != nil)
-            .accessibilityLabel(profile.displayName.isEmpty ? profile.username : profile.displayName)
+            .accessibilityLabel((profile.displayName.isEmpty ? profile.username : profile.displayName) + (profile.isCurrent ? ", current profile" : ""))
             #if os(macOS)
+            .environment(\.macDownTo, selected ? "profile-gear" : nil) // web: Down from the avatar lands on the gear
             // The driver reads the focused profile from the Mac focus engine's tag (the household page reported none, so the
             // Down, Down, Select path of the Settings capture could not follow focus).
             .environment(\.macParityTag, MacParityTag(title: profile.displayName.isEmpty ? profile.username : profile.displayName,
@@ -1144,7 +1160,11 @@ struct TVProfilesView: View {
 
             if selected {
                 profileActions(for: profile, scale: s)
-                    .padding(.top, 20 * s)
+                    #if os(macOS)
+                    .padding(.top, 20.2 * s)
+                    #else
+                    .padding(.top, 19.66 * s)
+                    #endif
             }
         }
         .frame(width: size)
@@ -1152,7 +1172,7 @@ struct TVProfilesView: View {
 
     /// Web `.profile-actions` under the selected avatar only (never under add).
     private func profileActions(for profile: AvailableProfile, scale s: CGFloat) -> some View {
-        HStack(spacing: 9 * s) {
+        HStack(spacing: 8.8 * s) {
             // Web `.profile-settings-button` — 44×44 glass circle, pink gear.
             Button {
                 onSettings?()
@@ -1166,7 +1186,12 @@ struct TVProfilesView: View {
             .buttonStyle(TVProfileActionButtonStyle())
             .focusEffectDisabled(true)
             .focused($focusedTarget, equals: .settings)
-            .accessibilityLabel("Settings for \(profile.displayName)")
+            .accessibilityLabel("\(profile.displayName) settings")
+            .parityBox("button", text: "\(profile.displayName) settings", radius: 999, fill: palette.surface)
+            #if os(macOS)
+            .environment(\.macFocusName, "profile-gear")
+            .environment(\.macParityTag, MacParityTag(title: "Settings", id: "profile-settings", rail: 1, index: 0, gridPosition: nil))
+            #endif
 
             // Web `.profile-sign-out-button` — glass pill, danger on focus.
             Button {
@@ -1182,6 +1207,10 @@ struct TVProfilesView: View {
             .buttonStyle(TVProfileActionButtonStyle())
             .focusEffectDisabled(true)
             .accessibilityLabel("Sign out \(profile.displayName)")
+            .parityBox("button", text: "Sign out \(profile.displayName)", radius: 999, fill: palette.surface)
+            #if os(macOS)
+            .environment(\.macParityTag, MacParityTag(title: "Sign out", id: "profile-sign-out", rail: 1, index: 1, gridPosition: nil))
+            #endif
         }
     }
 
@@ -1223,7 +1252,9 @@ struct TVProfilesView: View {
                 moveFocusToChrome()
             }
         }
-        .accessibilityLabel("Sign in, add another profile")
+        // Web: the "+" is aria-hidden and the name is the DOM text ("Add another profile", upper-cased only by CSS).
+        .accessibilityLabel("Sign in Add another profile")
+        .parityBox("button", text: "Sign in Add another profile", fill: palette.bg)
     }
 
     private func statusLabel(for profile: AvailableProfile, busy: Bool) -> String {
@@ -1689,6 +1720,7 @@ struct TVAuthStageChrome: View {
             ZStack(alignment: .topLeading) {
                 PlayarrLogoMark(size: logoSize)
                     .frame(width: logoSize, height: logoSize)
+                    .parityBox("image", fill: palette.bg)
                     .position(
                         x: logoLeft + logoSize / 2,
                         y: logoTop + logoSize / 2 + 4 * scale
@@ -1784,7 +1816,7 @@ struct TVAuthStageChrome: View {
                 icon: "globe",
                 label: displayPreferences.languageTriggerLabel,
                 minWidth: 168 * scale,
-                accessibility: "Language: \(displayPreferences.languageTriggerLabel)"
+                accessibility: displayPreferences.languageTriggerLabel
             )
         }
         .buttonStyle(TVChromeMenuButtonStyle(palette: palette))
@@ -1808,16 +1840,23 @@ struct TVAuthStageChrome: View {
             Image(systemName: icon)
                 .font(.system(size: 14 * scale, weight: .semibold))
                 .foregroundStyle(palette.inkMuted)
+                .frame(width: 16 * scale, height: 16 * scale)
+                .parityBox("image", fill: palette.bg)
             Text(label)
-                .font(.system(size: 13.8 * scale, weight: .bold))
+                .font(TVTheme.font(size: 11.52 * scale, css: 720))
                 .foregroundStyle(palette.ink)
                 .lineLimit(1)
+                .parityLayout(text: label, size: 11.52 * scale, weight: 720, color: palette.ink)
+            Spacer(minLength: 0)
             Image(systemName: "chevron.down")
-                .font(.system(size: 11 * scale, weight: .semibold))
+                .font(.system(size: 10 * scale, weight: .semibold))
                 .foregroundStyle(palette.inkMuted)
+                .frame(width: 12 * scale, height: 12 * scale)
+                .parityBox("image", fill: palette.bg)
         }
-        .padding(.horizontal, 18.4 * scale)
-        .frame(minWidth: minWidth, minHeight: 48 * scale)
+        .padding(.horizontal, 19.4 * scale)
+        .frame(width: minWidth, height: 48 * scale)
+        .parityBox("button", text: accessibility, fill: palette.bg)
         .contentShape(Rectangle())
         .accessibilityLabel(accessibility)
     }

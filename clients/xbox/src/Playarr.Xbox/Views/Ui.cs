@@ -17,15 +17,16 @@ namespace Playarr.Xbox.Views
         public static Brush Res(string key) => (Brush)Application.Current.Resources[key];
 
         public static TextBlock Text(string text, double size, FontWeight weight, string brushKey, Thickness margin = default) =>
-            new TextBlock { Text = text, FontSize = size, FontWeight = weight, Foreground = Res(brushKey), Margin = margin };
+            new TextBlock { Text = text, FontSize = size, FontFamily = WebFont.Face(weight.Weight), FontWeight = WebFont.Weight(weight.Weight), Foreground = Res(brushKey), Margin = margin };
 
         /// <summary>The web page header: round Back button, title and an optional pink count line, at the shell content edge.</summary>
         public static PageHeaderParts PageHeader(Panel host, string title, string? subtitle, Action back)
         {
             var backButton = BackButton(back);
             host.Children.Add(backButton);
-            var titles = new StackPanel { Margin = new Thickness(228, 57, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-            var titleText = new TextBlock { Text = title, Style = (Style)Application.Current.Resources["PlayarrPageTitle"] };
+            var titles = new StackPanel { Margin = new Thickness(226.63, 58.16, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            var titleText = new TextBlock { Text = title, Style = (Style)Application.Current.Resources["PlayarrPageTitle"], FontSize = 33.6, FontFamily = WebFont.Face(580), FontWeight = WebFont.Weight(580), LineHeight = 46, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, CharacterSpacing = -52 };
+            LayoutExport.Heading(titleText);
             var subtitleText = new TextBlock { Text = subtitle ?? string.Empty };
             LayoutHeader(titles, titleText, subtitleText);
             host.Children.Add(titles);
@@ -68,8 +69,10 @@ namespace Playarr.Xbox.Views
 
             titles.Children.Clear();
             subtitle.Text = subtitle.Text.ToUpperInvariant();
-            subtitle.FontSize = 11.1; // web: clamp(0.62rem, 0.58vw, 0.72rem) at 1920
-            subtitle.FontWeight = FontWeights.Bold;
+            subtitle.FontSize = 11.14; // web: clamp(0.62rem, 0.58vw, 0.72rem) at 1920
+            WebFont.Apply(subtitle, 680);
+            subtitle.LineHeight = 15;
+            subtitle.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
             subtitle.CharacterSpacing = 45; // web: 0.045em
             subtitle.Foreground = Res("PlayarrInk");
             if (string.IsNullOrEmpty(subtitle.Text))
@@ -84,17 +87,17 @@ namespace Playarr.Xbox.Views
             {
                 var row = new StackPanel { Orientation = Orientation.Horizontal };
                 subtitle.VerticalAlignment = VerticalAlignment.Center;
-                subtitle.Margin = new Thickness(0, 6, 0, 0);
+                subtitle.Margin = new Thickness(0, -1.7, 0, 0);
                 row.Children.Add(title);
-                row.Children.Add(new Border { Width = 1, Height = 16, Margin = new Thickness(23, 8, 23, 0), Background = Res("PlayarrLineStrong"), VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new Border { Width = 1, Height = 16, Margin = new Thickness(23.5, 8, 22.5, 0), Background = Res("PlayarrLineStrong"), VerticalAlignment = VerticalAlignment.Center });
                 row.Children.Add(subtitle);
                 titles.Children.Add(row);
             }
             else
             {
-                subtitle.Margin = new Thickness(0, 6, 0, 0);
+                subtitle.Margin = new Thickness(0, 6.99, 0, 0);
                 titles.Children.Add(title);
-                titles.Children.Add(new Border { Height = 1, Background = Res("PlayarrLineStrong"), Margin = new Thickness(0, 6, 0, 0) });
+                titles.Children.Add(new Border { Height = 1, Background = Res("PlayarrLineStrong"), Margin = new Thickness(0, 6.99, 0, 0) });
                 titles.Children.Add(subtitle);
             }
         }
@@ -125,9 +128,12 @@ namespace Playarr.Xbox.Views
         public static Button BackButton(Action onClick)
         {
             var button = RoundButton("", onClick);
-            button.Margin = new Thickness(154, 56, 0, 0);
+            button.Margin = new Thickness(153.59, 56.16, 0, 0);
+            LayoutExport.Named(button, "Back to Home");
             button.HorizontalAlignment = HorizontalAlignment.Left;
             button.VerticalAlignment = VerticalAlignment.Top;
+            // The web draws Back as the text arrow, small and lightweight, not an icon-font arrow.
+            button.Content = new TextBlock { Text = "\u2190", FontSize = 17.28, FontFamily = WebFont.Face(720), FontWeight = WebFont.Weight(720), LineHeight = 23, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Res("PlayarrInkSoft"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(-2, 0.6, 0, 0), CharacterSpacing = 133 };
             return button;
         }
 
@@ -151,17 +157,20 @@ namespace Playarr.Xbox.Views
             return button;
         }
 
-        /// <summary>The web's three-slider Filters icon (one drawing for every page's Filters tile).</summary>
+        /// <summary>The web's Filters icon (icons.tsx "filters": 24 unit viewBox, 1.5 stroke, round caps, knobs filled with the strong surface).</summary>
         public static FrameworkElement FiltersIcon()
         {
-            var ink = Res("PlayarrInk");
-            var icon = new Windows.UI.Xaml.Controls.Canvas { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Center };
-            icon.Children.Add(new Windows.UI.Xaml.Shapes.Path { Stroke = ink, StrokeThickness = 1.4, Data = Rails() });
-            foreach (var (x, y) in new[] { (2, 1), (10, 6), (5, 11) })
+            var ink = Res("PlayarrInkMuted");
+            var icon = new Windows.UI.Xaml.Controls.Canvas { Width = 24, Height = 24, HorizontalAlignment = HorizontalAlignment.Center };
+            icon.Children.Add(new Windows.UI.Xaml.Shapes.Path
             {
-                var dot = new Windows.UI.Xaml.Shapes.Ellipse { Width = 4, Height = 4, Fill = ink };
-                Windows.UI.Xaml.Controls.Canvas.SetLeft(dot, x);
-                Windows.UI.Xaml.Controls.Canvas.SetTop(dot, y);
+                Stroke = ink, StrokeThickness = 1.5, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, Data = Rails(),
+            });
+            foreach (var (cx, cy) in new[] { (8.0, 6.0), (15.0, 12.0), (12.0, 18.0) })
+            {
+                var dot = new Windows.UI.Xaml.Shapes.Ellipse { Width = 3, Height = 3, Fill = Res("PlayarrSurfaceStrong"), Stroke = ink, StrokeThickness = 1.5 };
+                Windows.UI.Xaml.Controls.Canvas.SetLeft(dot, cx - 1.5);
+                Windows.UI.Xaml.Controls.Canvas.SetTop(dot, cy - 1.5);
                 icon.Children.Add(dot);
             }
 
@@ -171,9 +180,9 @@ namespace Playarr.Xbox.Views
         private static Geometry Rails()
         {
             var group = new GeometryGroup();
-            foreach (var y in new[] { 3.0, 8.0, 13.0 })
+            foreach (var (x1, x2, y) in new[] { (4.0, 20.0, 6.0), (7.0, 17.0, 12.0), (10.0, 14.0, 18.0) })
             {
-                group.Children.Add(new LineGeometry { StartPoint = new Windows.Foundation.Point(1, y), EndPoint = new Windows.Foundation.Point(15, y) });
+                group.Children.Add(new LineGeometry { StartPoint = new Windows.Foundation.Point(x1, y), EndPoint = new Windows.Foundation.Point(x2, y) });
             }
 
             return group;
@@ -182,18 +191,19 @@ namespace Playarr.Xbox.Views
         /// <summary>Shell action column tile (web .tv-filter-launcher look): 58x70 at the right edge, icon over a 9 px label.</summary>
         public static Button ActionTile(FrameworkElement icon, string label, double top, Action onClick)
         {
-            var tile = new StackPanel { Spacing = 8 };
+            var tile = new StackPanel { Spacing = 5.6 };
             tile.Children.Add(icon);
-            tile.Children.Add(new TextBlock { Text = label, FontSize = 9, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center });
+            tile.Children.Add(new TextBlock { Text = label, FontSize = 8.26, FontWeight = FontWeights.Bold, CharacterSpacing = 20, Foreground = Res("PlayarrInkMuted"), HorizontalAlignment = HorizontalAlignment.Center });
             var button = new Button
             {
-                Width = 58, Height = 70, Margin = new Thickness(0, top, 14, 0), Padding = new Thickness(0), CornerRadius = new CornerRadius(12),
+                Width = 62, Height = 72, Margin = new Thickness(0, top, 12.47, 0), Padding = new Thickness(0), CornerRadius = new CornerRadius(14),
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                Background = Res("PlayarrSurface"), BorderBrush = Res("PlayarrLine"), BorderThickness = new Thickness(1),
+                Background = Res("PlayarrSurfaceStrong"), BorderBrush = Res("PlayarrLine"), BorderThickness = new Thickness(1),
                 Content = tile,
                 FocusVisualPrimaryBrush = Theme.FocusRing, FocusVisualPrimaryThickness = new Thickness(3), FocusVisualSecondaryThickness = new Thickness(0),
             };
             button.Click += (s, e) => onClick();
+            LayoutExport.Named(button, label);
             return button;
         }
 
@@ -219,25 +229,29 @@ namespace Playarr.Xbox.Views
                 button.Click += (s, e) => onClick();
             }
 
+            // The web's pills are fully round, whatever their height.
+            button.SizeChanged += (s, e) => button.CornerRadius = new CornerRadius(e.NewSize.Height / 2);
             return button;
         }
 
         /// <summary>The detail page's secondary pill: a faint ink-tinted fill and no outline, as the web draws it.</summary>
         public static Button Filled(Button pill)
         {
-            pill.Background = new SolidColorBrush(Theme.IsLight ? Windows.UI.Color.FromArgb(235, 255, 255, 255) : Windows.UI.Color.FromArgb(15, 255, 255, 255));
+            pill.Background = new SolidColorBrush(Theme.IsLight ? Windows.UI.Color.FromArgb(235, 255, 255, 255) : Windows.UI.Color.FromArgb(4, 255, 255, 255));
             pill.BorderThickness = new Thickness(0);
             return pill;
         }
 
         /// <summary>The web action pill's brand-pink leading glyph ahead of the label (the pill's text stays settable).</summary>
-        public static Button WithIcon(Button pill, string glyph)
+        public static Button WithIcon(Button pill, string glyph, string brushKey = "PlayarrBrandInk", string? accessibleName = null)
         {
             var label = (TextBlock)pill.Content;
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-            row.Children.Add(Text(glyph, 12, FontWeights.SemiBold, "PlayarrBrand"));
+            label.FontSize = 11.14;
+            WebFont.Apply(label, 700);
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8.8 };
+            row.Children.Add(Text(glyph, 12.81, FontWeights.Normal, brushKey));
             row.Children.Add(label);
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(pill, label.Text);
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(pill, accessibleName ?? label.Text);
             pill.Content = row;
             return pill;
         }
@@ -255,7 +269,7 @@ namespace Playarr.Xbox.Views
             BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left,
-            Child = new TextBlock { Text = text, FontSize = web ? 12.7 : 9, FontWeight = web ? FontWeights.Bold : FontWeights.SemiBold, Foreground = web ? Res("PlayarrInk") : new SolidColorBrush(color) },
+            Child = new TextBlock { Text = text, FontSize = web ? 13.44 : 9, FontFamily = WebFont.Face(web ? 750 : 600), FontWeight = WebFont.Weight(web ? 750 : 600), LineHeight = web ? 19 : 0, LineStackingStrategy = web ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight, Foreground = web ? Res("PlayarrInk") : new SolidColorBrush(color) },
         };
     }
 }

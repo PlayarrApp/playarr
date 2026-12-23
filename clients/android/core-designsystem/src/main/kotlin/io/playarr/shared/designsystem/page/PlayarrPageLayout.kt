@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -12,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.height
@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -40,6 +39,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.playarr.shared.designsystem.theme.PlayarrWebTheme
+
+/** Web `--mobile-top-inset` floor in css px: `max(14px, env(safe-area-inset-top))`. */
+internal const val PHONE_TOP_INSET_CSS = 14f
 
 /**
  * Phone window insets for page chrome: web `--mobile-top-inset` is `max(14px, env(safe-area-inset-top))`. The app
@@ -82,7 +84,7 @@ fun PlayarrPageLayout(
     Box(
         Modifier
             .fillMaxSize()
-            .background(PlayarrWebTheme.palette.surface)
+            .parityBackground("container", PlayarrWebTheme.palette.surface)
             .then(if (tv || !panel) Modifier else Modifier.windowInsetsPadding(phoneInsets))
             .semantics { pageIdTag = pageId },
     ) {
@@ -111,7 +113,16 @@ fun PlayarrPageLayout(
                     .align(Alignment.TopStart)
                     .then(headerInsets)
                     // The row centres its items on the action tile: Back drops by half the difference.
-                    .padding(start = metrics.start, top = if (headerActions.isNotEmpty() && !tv) metrics.headerTop + (metrics.headerHeight - metrics.control) / 2 else metrics.headerTop),
+                    .padding(
+                        start = metrics.start,
+                        top = (if (headerActions.isNotEmpty() && !tv) metrics.headerTop + (metrics.headerHeight - metrics.control) / 2 else metrics.headerTop).let { top ->
+                            // A browser snaps the header's top edge once, from the summed css position (`--mobile-top-inset` 14 + the header offset);
+                            // padding the two parts on their own rounds each and lands the Back button a device pixel low.
+                            if (tv) top else with(androidx.compose.ui.platform.LocalDensity.current) {
+                                ((Math.round((PHONE_TOP_INSET_CSS + top.value) * density) - Math.round(PHONE_TOP_INSET_CSS * density)) / density).dp
+                            }
+                        },
+                    ),
             )
             if (headerActions.isNotEmpty()) {
                 PlayarrPageActions(
@@ -134,14 +145,15 @@ internal fun PlayarrPageActions(actions: List<PlayarrPageAction>, modifier: Modi
     val metrics = PlayarrPageTokens.current()
     Row(
         // On phones the profile chip is pinned top-right, so the cluster stops short of it.
-        modifier.padding(end = metrics.headerEnd, top = metrics.headerTop),
+        // Web phone: the action tiles sit at y 14, 2 px above the Back button (y 16).
+        modifier.padding(end = metrics.headerEnd, top = if (tv) metrics.headerTop else metrics.headerTop - 2.dp),
         // Phones: the web shell column is a row of tiles with an 8 px gap; on TV the header row only holds the period navigation.
         horizontalArrangement = Arrangement.spacedBy(if (tv) 0.dp else metrics.actionsGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         orderedForHeader(actions).forEach { action ->
             when (action) {
-                is PlayarrPageAction.Navigation -> Row(Modifier.padding(end = if (tv) 0.dp else 25.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                is PlayarrPageAction.Navigation -> Row(Modifier.padding(end = if (tv) 0.dp else 25.dp).then(if (tv) Modifier.offset(x = (-1).dp) else Modifier), horizontalArrangement = if (tv) FractionalSpacedArrangement(15.3.dp) else Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     action.items.forEachIndexed { index, item -> PlayarrNavButton(item, exitRight = index == action.items.lastIndex) }
                 }
                 is PlayarrPageAction.Panel -> PlayarrActionPill(action.icon, action.label, action.onToggle, active = action.open)
@@ -153,6 +165,14 @@ internal fun PlayarrPageActions(actions: List<PlayarrPageAction>, modifier: Modi
     }
 }
 
+/**
+ * Optional override of the navigation group's text size and label padding. Null (television) keeps the 1920 px tokens; a tablet
+ * draws the same canvas scaled down and provides the web's css px values divided by the stage scale.
+ */
+data class PlayarrNavLabelStyle(val fontSize: androidx.compose.ui.unit.TextUnit, val labelPadding: Dp)
+
+val LocalPlayarrNavLabelStyle = staticCompositionLocalOf<PlayarrNavLabelStyle?> { null }
+
 /** The round period arrow (glyph) or the label pill (Today) of a navigation group. They stay round (owner decision Q10). */
 @Composable
 private fun PlayarrNavButton(item: PlayarrNavItem, exitRight: Boolean = false) {
@@ -161,6 +181,7 @@ private fun PlayarrNavButton(item: PlayarrNavItem, exitRight: Boolean = false) {
     val tv = LocalPlayarrFormFactor.current == PlayarrFormFactor.Tv
     val height = PlayarrPageTokens.current().control
     val glyph = item.icon?.glyph
+    val labelStyle = LocalPlayarrNavLabelStyle.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
@@ -171,22 +192,23 @@ private fun PlayarrNavButton(item: PlayarrNavItem, exitRight: Boolean = false) {
             color = palette.surface,
             contentColor = palette.inkSoft,
             border = BorderStroke(1.dp, palette.pillBorder),
-            // Television label pills (Today, the calendar date range) size to their label from 92 dp (web `.ui-btn`); phone keeps 76 dp.
-            modifier = (if (glyph != null) Modifier.size(height) else if (tv) Modifier.widthIn(min = 92.dp).height(height) else Modifier.size(76.dp, height))
+            // Television label pills (Today, the calendar date range) size to their label plus 20 dp each side (static web refs: Today 83.2, range 134.5); phone keeps 76 dp.
+            modifier = (if (glyph != null) Modifier.size(height) else if (tv) Modifier.height(height) else Modifier.size(76.dp, height))
                 .then(item.modifier)
                 .then(
                     if (rightExit == null) Modifier else Modifier.onPreviewKeyEvent { e ->
                         e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && e.key == androidx.compose.ui.input.key.Key.DirectionRight && rightExit()
                     },
                 )
-                .then(if (item.primary) Modifier.graphicsLayer { scaleX = 1.055f; scaleY = 1.055f } else Modifier)
+                .then(if (item.primary && !tv) Modifier.graphicsLayer { scaleX = 1.055f; scaleY = 1.055f } else Modifier)
                 // The ring is the focus state (white in dark, ink in light), never alongside another ring and never a fill.
                 .then(if (focused) Modifier.playarrFocusRing(PlayarrRingShape.Round) else Modifier)
+                .parityShape(999f)
                 .semantics { contentDescription = item.label },
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (glyph != null) Text(glyph, fontSize = 13.sp, fontWeight = FontWeight(720))
-                else Text(item.label, fontSize = 14.4.sp, fontWeight = FontWeight(720), maxLines = 1, modifier = if (tv) Modifier.padding(horizontal = 20.dp) else Modifier)
+                if (glyph != null) Text(glyph, fontSize = labelStyle?.fontSize ?: if (tv) 14.72.sp else 13.sp, fontWeight = FontWeight(720))
+                else Text(item.label, fontSize = labelStyle?.fontSize ?: if (tv) 14.72.sp else 14.4.sp, fontWeight = FontWeight(720), maxLines = 1, modifier = (if (tv) Modifier.padding(horizontal = labelStyle?.labelPadding ?: 20.dp) else Modifier))
             }
         }
     }

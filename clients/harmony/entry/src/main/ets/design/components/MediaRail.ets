@@ -106,7 +106,7 @@
  * establish for brief literals outside `core/Tokens.ts`'s current scope.
  */
 
-import { nunito } from '../Typography';
+import { nunito, nunitoAt, webLineHeight } from '../Typography';
 import { activeColors, toResourceColor, toResourceColorWithAlpha } from '../Theme';
 import type { ThemeModeSetting } from '../Theme';
 import { isTvMetrics, tv, TvGeometry, TouchGeometry } from '../Metrics';
@@ -169,7 +169,7 @@ const RAIL_CLIP_INSET_TOP: number = 24;
  * `.letterSpacing()` takes a length, not an `em` unit directly. */
 const RAIL_HEADING_TRACKING_EM: number = -0.03;
 /** TV: the Nunito instance renders the heading about 2.5% wider than web's, so tighten by a further 0.012em. */
-const RAIL_HEADING_TRACKING_TV_EM: number = -0.042;
+const RAIL_HEADING_TRACKING_TV_EM: number = -0.03; // fitted to the TV layout refs' heading run widths
 
 /** `design/components/FocusLift.ets`'s own documented contract for
  * `activeRailFactor` is exactly "1 while the rail itself holds focus, 0
@@ -384,6 +384,7 @@ export struct MediaRail {
     .width('100%')
     .height('100%')
     .blendMode(BlendMode.DST_IN)
+     // a blend layer: the layout export skips it, it draws nothing of its own
     .hitTestBehavior(HitTestMode.None)
   }
 
@@ -410,14 +411,15 @@ export struct MediaRail {
 
     Column({ space: this.headingGap }) {
       if (this.heading.length > 0) {
-        Text(this.heading).fontFamily(nunito(this.headingWeight))
-          .fontSize(this.headingSize)
+        Text(this.heading).fontFamily(nunitoAt(this.headingWeight, this.headingSize))
+          
+          .fontSize(this.headingSize).lineHeight(webLineHeight(this.headingSize)).halfLeading(true)
           .fontWeight(this.headingWeight)
           .fontColor(toResourceColor(activeColors().ink))
-          .letterSpacing(this.headingSize * (isTvMetrics() ? RAIL_HEADING_TRACKING_TV_EM : RAIL_HEADING_TRACKING_EM))
+          .letterSpacing(((this.headingSize * (isTvMetrics() ? RAIL_HEADING_TRACKING_TV_EM : RAIL_HEADING_TRACKING_EM)) + (isTvMetrics() ? -0.193 : 0)) + (!isTvMetrics() ? 0.06 : 0))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .translate({ y: ((FOCUS_LIFT.railHeading.translateY ?? 0) * this.headingEffective()) })
+          .translate({ y: ((FOCUS_LIFT.railHeading.translateY ?? 0) * this.headingEffective()) - (isTvMetrics() ? 1.5 : 0) }) // TV: web's heading box sits 1.5 higher
           .scale({ x: (1 + (FOCUS_LIFT.railHeading.scale - 1) * this.headingEffective()), y: (1 + (FOCUS_LIFT.railHeading.scale - 1) * this.headingEffective()), centerX: 0, centerY: '50%' })
       }
 

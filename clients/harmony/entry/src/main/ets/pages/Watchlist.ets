@@ -8,7 +8,7 @@
  * live-updates revalidation web does.
  */
 
-import { nunito } from '../design/Typography';
+import { nunito, nunitoAt, webLineHeight } from '../design/Typography';
 import { activeColors, toResourceColor, toResourceColorWithAlpha } from '../design/Theme';
 import type { ThemeModeSetting } from '../design/Theme';
 import { tv } from '../design/Metrics';
@@ -89,8 +89,8 @@ export struct WatchlistScreen {
 
   @Builder
   private pill(label: string, onTap: () => void): void {
-    Text(label).fontFamily(nunito(400))
-      .fontSize(tv(PILL_SIZE))
+    Text(label).fontFamily(nunitoAt(400, tv(PILL_SIZE)))
+      .fontSize(tv(PILL_SIZE)).lineHeight(webLineHeight(tv(PILL_SIZE))).halfLeading(true)
       .fontColor(toResourceColor(activeColors().ink))
       .height(tv(PILL_HEIGHT))
       .padding({ left: tv(PILL_PADDING), right: tv(PILL_PADDING) })
@@ -104,27 +104,27 @@ export struct WatchlistScreen {
   private row(entry: WatchlistEntry): void {
     Row({ space: tv(PILL_GAP) }) {
       Column({ space: tv(COPY_GAP) }) {
-        Text(entry.title.title).fontFamily(nunito(700))
-          .fontSize(tv(TITLE_SIZE_ROW))
+        Text(entry.title.title).fontFamily(nunitoAt(700, tv(TITLE_SIZE_ROW)))
+          .fontSize(tv(TITLE_SIZE_ROW)).lineHeight(webLineHeight(tv(TITLE_SIZE_ROW))).halfLeading(true)
           .fontWeight(FontWeight.Bold)
           .fontColor(toResourceColor(activeColors().ink))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Row({ space: tv(META_GAP) }) {
           if (entry.title.year !== undefined && entry.title.year !== null) {
-            Text(String(entry.title.year)).fontFamily(nunito(400))
-              .fontSize(tv(META_SIZE))
+            Text(String(entry.title.year)).fontFamily(nunitoAt(400, tv(META_SIZE)))
+              .fontSize(tv(META_SIZE)).lineHeight(webLineHeight(tv(META_SIZE))).halfLeading(true)
               .fontColor(toResourceColor(activeColors().inkMuted))
           }
           ForEach(sourceChips(entry.title.sources), (chip: string) => {
-            Text(chip).fontFamily(nunito(400))
-              .fontSize(tv(META_SIZE))
+            Text(chip).fontFamily(nunitoAt(400, tv(META_SIZE)))
+              .fontSize(tv(META_SIZE)).lineHeight(webLineHeight(tv(META_SIZE))).halfLeading(true)
               .fontColor(toResourceColor(activeColors().inkMuted))
           }, (chip: string): string => chip)
         }
         ForEach(explainedReasons(entry.actions), (line: string) => {
-          Text(line).fontFamily(nunito(400))
-            .fontSize(tv(META_SIZE))
+          Text(line).fontFamily(nunitoAt(400, tv(META_SIZE)))
+            .fontSize(tv(META_SIZE)).lineHeight(webLineHeight(tv(META_SIZE))).halfLeading(true)
             .fontColor(toResourceColor(activeColors().inkMuted))
         }, (line: string): string => line)
       }
@@ -168,13 +168,13 @@ export struct WatchlistScreen {
         .position({ x: tv(MESSAGE_LEFT), y: tv(MESSAGE_TOP) })
     } else if (this.entries.length === 0) {
       Column({ space: tv(8) }) {
-        Text('Your watchlist is empty').fontFamily(nunito(500))
-          .fontSize(tv(26.4))
+        Text('Your watchlist is empty').fontFamily(nunitoAt(500, tv(26.4)))
+          .fontSize(tv(26.4)).lineHeight(webLineHeight(tv(26.4))).halfLeading(true)
           .fontWeight(FontWeight.Medium)
           .letterSpacing(tv(-0.924))
           .fontColor(toResourceColor(activeColors().ink))
-        Text('Add titles from search or a title page to keep them here on every device.').fontFamily(nunito(400))
-          .fontSize(tv(13.824))
+        Text('Add titles from search or a title page to keep them here on every device.').fontFamily(nunitoAt(400, tv(13.824)))
+          .fontSize(tv(13.824)).lineHeight(webLineHeight(tv(13.824))).halfLeading(true)
           .fontColor(toResourceColor(activeColors().inkSoft))
       }
       .alignItems(HorizontalAlign.Start)
@@ -188,8 +188,8 @@ export struct WatchlistScreen {
         }, (entry: WatchlistEntry): string => entry.title.title_key)
         if (this.removeError.length > 0) {
           ListItem() {
-            Text(this.removeError).fontFamily(nunito(400))
-              .fontSize(tv(META_SIZE))
+            Text(this.removeError).fontFamily(nunitoAt(400, tv(META_SIZE)))
+              .fontSize(tv(META_SIZE)).lineHeight(webLineHeight(tv(META_SIZE))).halfLeading(true)
               .fontColor(toResourceColor(activeColors().danger))
           }
         }

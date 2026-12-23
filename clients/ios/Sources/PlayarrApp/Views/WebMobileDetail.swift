@@ -284,8 +284,8 @@ struct WMDetailPage: View {
     // MARK: Body
 
     var body: some View {
+        // The one page fill is WorkDetailView's background behind this page: a second full-screen fill would cover it.
         ZStack(alignment: .topLeading) {
-            WM.page.ignoresSafeArea()
             ScrollView(.vertical) {
                 ZStack(alignment: .topLeading) {
                     artBackdrop
@@ -350,11 +350,11 @@ struct WMDetailPage: View {
 
     private var header: some View {
         ZStack(alignment: .topLeading) {
-            PlayarrBackButton(action: onBack)
+            PlayarrBackButton(label: work.kind == .movie ? "Back to Movies" : "Back to \(work.kind.displayName)", action: onBack)
                 .accessibilityIdentifier("detail-back")
                 .offset(x: PlayarrPageTokens.gutter, y: PlayarrPageTokens.headerTop)
             // The web hides the header subtitle on phones (#1299), so only the page title shows here.
-            WMText(work.kind == .movie ? "Movies" : work.kind.displayName, 21.6, 580, lh: 44, ls: -0.972)
+            WMText(work.kind == .movie ? "Movies" : work.kind.displayName, 21.6, 580, lh: 44, ls: -0.972, role: "heading")
             .offset(x: 70, y: WM.topInset + 2)
         }
     }
@@ -399,7 +399,7 @@ struct WMDetailPage: View {
             }
             if let synopsis, !synopsis.isEmpty {
                 Text(synopsis)
-                    .font(WM.font(11.52))
+                    .wm(11.52, color: WM.detailMuted, text: synopsis)
                     .foregroundStyle(WM.detailMuted)
                     .lineLimit(3)
                     // Web line box 1.5 x 11.52 = 17.28; SwiftUI spacing is added to the native line height (about 15.7).
@@ -419,6 +419,8 @@ struct WMDetailPage: View {
             .tracking(-2.8296)
             .foregroundStyle(WM.ink)
             .lineLimit(1)
+            .parityRenderedText(text, role: "heading", size: 39.3, weight: 560, color: WM.ink)
+            .accessibilityAddTraits(.isHeader)
             .frame(height: 36.66, alignment: .leading)
     }
 
@@ -460,14 +462,18 @@ struct WMDetailPage: View {
     private func pill(
         width: CGFloat, height: CGFloat = 44, fill: Color,
         glyph: String, glyphSize: CGFloat, glyphColor: Color,
-        label: String, labelSize: CGFloat, labelColor: Color, gap: CGFloat
+        label: String, labelSize: CGFloat, labelColor: Color, gap: CGFloat,
+        name: String? = nil, role: String = "button"
     ) -> some View {
         HStack(spacing: gap) {
-            Text(glyph).font(WM.font(glyphSize)).foregroundStyle(glyphColor)
+            Text(glyph).wm(glyphSize, color: glyphColor, text: glyph).foregroundStyle(glyphColor)
+                .accessibilityHidden(true)
             WMText(label, labelSize, 700, color: labelColor, lh: labelSize * 1.5).fixedSize()
         }
         .frame(width: width, height: height)
-        .background(fill, in: Capsule())
+        .parityShape(role, name: name ?? label, color: fill, in: Capsule(), radius: min(width, height) / 2) // the control itself: own fill and radius
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(name ?? label)
         .wmPillShadow()
     }
 
@@ -485,20 +491,20 @@ struct WMDetailPage: View {
                     Button { showingDownload = true } label: {
                         pill(
                             width: 104, fill: WM.chip.opacity(0.72), glyph: "⇩", glyphSize: 9.2,
-                            glyphColor: WM.pink, label: "Download", labelSize: 8, labelColor: WM.ink, gap: 9
+                            glyphColor: WM.pink, label: "Download", labelSize: 8, labelColor: WM.ink, gap: 9, name: "Download \(work.title)"
                         )
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                     .wmKeyFocus(Capsule())
                     .disabled(downloadCandidates.isEmpty)
                     .offset(x: 0, y: 2)
                     Button { showingPlayback = true } label: {
                         pill(
                             width: 120.5, fill: WM.chip.opacity(0.72), glyph: "☷", glyphSize: 12.88,
-                            glyphColor: WM.pink, label: "Playback", labelSize: 11.2, labelColor: WM.ink, gap: 8
+                            glyphColor: WM.pink, label: "Playback", labelSize: 11.2, labelColor: WM.ink, gap: 8, name: "Playback settings for \(work.title)"
                         )
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                     .wmKeyFocus(Capsule())
                     .disabled(playMediaFileID == nil)
                     .offset(x: 112, y: 2)
@@ -530,11 +536,11 @@ struct WMDetailPage: View {
                 )
             } label: {
                 pill(
-                    width: 127.7, height: 47, fill: Color(red: 165 / 255, green: 39 / 255, blue: 69 / 255), /* web Play #a52745 */ glyph: "▶\u{FE0E}", glyphSize: 8.6,
-                    glyphColor: .white, label: "Play", labelSize: 11.2, labelColor: .white, gap: 11
+                    width: 127.7, height: 47, fill: WM.ink, /* web touch Play is the ink fill; the rose is its keyboard-focus state */ glyph: "▶\u{FE0E}", glyphSize: 8.6,
+                    glyphColor: WM.shell, label: "Play", labelSize: 11.2, labelColor: WM.shell, gap: 11, name: "Play \(work.title)", role: "link"
                 )
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .wmKeyFocus(Capsule())
         }
     }
@@ -559,15 +565,15 @@ struct WMDetailPage: View {
             } label: {
                 pill(
                     width: 133.1, fill: WM.ink, glyph: "▶\u{FE0E}", glyphSize: 8.6,
-                    glyphColor: WM.shell, label: "Start", labelSize: 11.2, labelColor: WM.shell, gap: 10
+                    glyphColor: WM.shell, label: "Start", labelSize: 11.2, labelColor: WM.shell, gap: 10, role: "link"
                 )
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .wmKeyFocus(Capsule())
         } else {
             pill(
                 width: 133.1, fill: WM.ink.opacity(0.4), glyph: "▶\u{FE0E}", glyphSize: 8.6,
-                glyphColor: WM.shell, label: "Start", labelSize: 11.2, labelColor: WM.shell, gap: 10
+                glyphColor: WM.shell, label: "Start", labelSize: 11.2, labelColor: WM.shell, gap: 10, role: "button"
             )
         }
     }
@@ -583,7 +589,7 @@ struct WMDetailPage: View {
         } label: {
             pill(
                 width: 104, fill: WM.chip.opacity(0.72), glyph: "+", glyphSize: 9.2,
-                glyphColor: WM.pink, label: "Add to Playlist", labelSize: 8, labelColor: WM.ink, gap: 9
+                glyphColor: WM.pink, label: "Add to Playlist", labelSize: 8, labelColor: WM.ink, gap: 9, name: "Add to Playlist"
             )
         }
         .wmKeyFocus(Capsule())
@@ -594,10 +600,10 @@ struct WMDetailPage: View {
             pill(
                 width: width, fill: WM.chip.opacity(0.72), glyph: model.listed ? "✓" : "+", glyphSize: 9.2,
                 glyphColor: WM.pink, label: model.listed ? "Remove from watchlist" : "Add to watchlist",
-                labelSize: 8, labelColor: WM.ink, gap: 9
+                labelSize: 8, labelColor: WM.ink, gap: 9, name: model.listed ? "Remove from watchlist" : "Add to watchlist"
             )
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .wmKeyFocus(Capsule())
     }
 
@@ -645,7 +651,7 @@ struct WMDetailPage: View {
             WMFadingRail {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(season.episodes, id: \.id) { episode in
-                        episodeCard(episode, season: season.season, focused: focusedEpisode.map { $0 == episode.id } ?? (episode.id == selectedEpisode?.detail.id))
+                        episodeCard(episode, season: season.season, focused: focusedEpisode.map { $0 == episode.id } ?? false)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -703,7 +709,7 @@ struct WMDetailPage: View {
                         )
                     )
                 } label: { card }
-                .buttonStyle(.plain)
+                .parityButtonStyle(.plain)
                 .focusable()
                 .focused($focusedEpisode, equals: episode.id)
                 .focusEffectDisabled()
@@ -782,7 +788,7 @@ struct WMDetailPage: View {
             }
             .frame(width: 181, height: 132, alignment: .topLeading)
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
     }
 
     private var similarTrack: some View {
@@ -800,7 +806,7 @@ struct WMDetailPage: View {
                         } label: {
                             WMRailCard(work: other, apiClient: apiClient, unseen: true, focused: false)
                         }
-                        .buttonStyle(.plain)
+                        .parityButtonStyle(.plain)
                     }
                 }
                 .padding(.horizontal, 16)

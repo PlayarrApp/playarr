@@ -46,16 +46,19 @@ internal sealed class HomeScreen : IPage
         _env = env; var (homeView, artworkSize) = env.Store.Appearance(); _layout = CardLayout.From(homeView, artworkSize); _t = env.Theme;
         _root.Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight);
         _root.BackgroundColor = Ui.C(_t.Surface);
+        _root.Add(Ui.Box(0, 0, TizenClient.DesignWidth, TizenClient.DesignHeight, _t.Surface)); // web: the page section and its stage are two full-viewport layers
+        
         _keyArt = new KeyArt(env, armed: true);
         _panel = new DetailsPanel(env, library: false);
         _root.Add(_keyArt.Root);
+        _root.Add(Sem.Tag(Ui.PanelWash(_t, 1190.39f), "container", "Home media tracks"));
         _root.Add(_panel.Root);
         var clip = new View { PositionX = ClipX, Size = new Size(TizenClient.DesignWidth - ClipX, TizenClient.DesignHeight), ClippingMode = ClippingModeType.ClipChildren };
         _stack.PositionX = -ClipX;
         clip.Add(_stack);
         _root.Add(clip);
         _root.Add(Ui.EdgeFade(ClipX, TizenClient.DesignHeight, TizenClient.DesignWidth - ClipX, _t.Surface, atTop: false));
-        _root.Add(Ui.HorizontalEdgeFade(TizenClient.DesignWidth, 0, TizenClient.DesignHeight, _t.Surface, atLeft: false));
+        _root.Add(Ui.HorizontalEdgeFade(TizenClient.DesignWidth, 0, TizenClient.DesignHeight, Ui.PanelEdgeColour(_t), atLeft: false));
         _ = LoadAsync();
     }
 
@@ -105,7 +108,7 @@ internal sealed class HomeScreen : IPage
         for (var i = 0; i < model.Count; i++)
         {
             var rv = new RailView { Model = model[i], Y = y };
-            _stack.Add(Ui.Text(model[i].Title, RailX, y, 17.664f, 700, _t.Ink, 800, 26.496f, spacing: -0.53f));
+            _stack.Add(Ui.Heading(model[i].Title, RailX, y, 17.664f, 610, _t.Ink, 800, 26.496f, spacing: -0.53f));
             rv.Row.PositionY = y + 61.8f; rv.Row.Size = new Size(4000, _layout.ArtHeight + 76);
             for (var c = 0; c < model[i].Cards.Count; c++)
             {

@@ -70,7 +70,7 @@ assert parse("--only", "dpad", "--skip-player", capture="true")["macParityVisibl
 assert parse("--only", "dpad", "--skip-player", stream="true")["macParityVisible"] is False
 assert parse("--only", "dpad", "--skip-player", chain="true")["macParityVisible"] is False
 assert parse("--only", "dpad", "--skip-player", device="tvos")["macParityVisible"] is False
-assert parse("--only", "dpad", "--player")["macParityVisible"] is False
+assert parse("--only", "dpad", "--player")["macParityVisible"] is True
 assert parse("--only", "dpad")["macParityVisible"] is False
 assert parse(search_smoke=True)["macParityVisible"] is True
 rejected(device="tvos", search_smoke=True)

@@ -230,7 +230,7 @@ impl Lib {
             }
             let cover = self.cover.get();
             let opts = CardOpts {
-                selected: first,
+                selected: false,
                 home_art: true,
                 unseen: self.app.is_unseen(&w),
                 art_h: cover.then(super::cards::cover_art_h),
@@ -242,7 +242,11 @@ impl Lib {
                 ..Default::default()
             };
             self.loaded.set(self.loaded.get() + 1);
-            self.flow.append(&card(&self.imgs, &w, opts, move |w| a.open_work(w)));
+            let c = card(&self.imgs, &w, opts, move |w| a.open_work(w));
+            if first {
+                super::cards::mark_lead(&c);
+            }
+            self.flow.append(&c);
         }
         let more = !self.buffer.borrow().is_empty() || self.fetched.get() < self.total.get();
         self.status.set_label(if more {
@@ -381,8 +385,12 @@ impl Lib {
     fn mark_letter(&self, letter: char) {
         let mut child = self.rail.first_child();
         while let Some(c) = child {
-            if let Some(l) = c.downcast_ref::<gtk4::Button>() {
-                if l.label().and_then(|t| t.chars().next()) == Some(letter) {
+            if let Some(l) = c
+                .downcast_ref::<gtk4::Button>()
+                .and_then(|b| b.child())
+                .and_then(|w| w.downcast::<gtk4::Label>().ok())
+            {
+                if l.label().starts_with(letter) {
                     l.add_css_class("active");
                 } else {
                     l.remove_css_class("active");
@@ -404,13 +412,14 @@ impl Lib {
             col.append(
                 &gtk4::Label::builder()
                     .label(text.to_uppercase())
-                    .css_classes(["pa-section-label"])
+                    .accessible_role(gtk4::AccessibleRole::Heading)
+                    .css_classes(["pa-section-label", "pa-heading"])
                     .xalign(0.0)
                     .build(),
             );
         };
         let tiles = |names: &[&str], active: usize, glyphs: bool| -> Vec<gtk4::ToggleButton> {
-            let row = gtk4::Box::builder().spacing(10).homogeneous(true).build();
+            let row = gtk4::Box::builder().spacing(8).homogeneous(true).build();
             let mut group: Option<gtk4::ToggleButton> = None;
             let mut out = Vec::new();
             for (i, n) in names.iter().enumerate() {
@@ -424,6 +433,7 @@ impl Lib {
                     .build();
                 if glyphs {
                     view_tile_child(&t, i, n);
+                    crate::layout::name(&t, &n.to_lowercase());
                 } else {
                     t.set_label(n);
                 }
@@ -468,9 +478,37 @@ impl Lib {
         let mut drops = Vec::new();
         for (i, heading) in ["Audio language", "Subtitle language"].iter().enumerate() {
             label(heading);
-            let dd = gtk4::DropDown::from_strings(&["Any language"]);
+            if i == 0 {
+                // The web's Audio heading sits one px higher than the rhythm of the rows above it.
+                if let Some(l) = col.last_child() {
+                    l.set_margin_top(-1);
+                }
+            }
+            let dd = gtk4::DropDown::builder()
+                .model(&gtk4::StringList::new(&["Any language"]))
+                .accessible_role(gtk4::AccessibleRole::Group)
+                .build();
             dd.add_css_class("pa-dropdown");
             dd.add_css_class("pa-filter");
+            // The web's select is a bordered group holding a button with the value and a caret glyph.
+            if let Some(inner) = dd
+                .first_child()
+                .and_then(|b| b.downcast::<gtk4::Button>().ok())
+                .and_then(|b| b.child())
+                .and_then(|c| c.downcast::<gtk4::Box>().ok())
+            {
+                if let Some(arrow) = inner.last_child() {
+                    arrow.set_visible(false);
+                }
+                let caret = gtk4::Label::builder()
+                    .label("\u{2304}")
+                    .css_classes(["pa-dd-caret"])
+                    .margin_start(1)
+                    .build();
+                crate::layout::decorative(&caret);
+                inner.append(&caret);
+            }
+            dd.set_margin_top(-1);
             col.append(&dd);
             drops.push(dd);
             let _ = i;
@@ -645,24 +683,29 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, kind: &'static str, tit
             }
         });
     }
-    // The web spreads the letters 18.64 css px apart; whole css px give 18 or 19. Tops of A..Z measured at 2x, in css px from A.
-    const LETTER_TOP: [i32; 26] = [
-        0, 19, 38, 56, 75, 94, 112, 131, 150, 168, 187, 205, 224, 243, 261, 280, 299, 317, 336, 354, 373, 392, 410,
-        429, 448, 466,
-    ];
+    // The web spreads the 44 px wide letter buttons 18.635 css px apart (the first at y 88); whole px give 18 or 19.
+    let top = |i: usize| (88.0 + 18.635 * i as f64 - 0.2).round() as i32;
     for (i, c) in ALPHABET.chars().enumerate() {
-        let gap = match i {
-            0 => 1,
-            1 => 0,
-            _ => LETTER_TOP[i - 1] - LETTER_TOP[i - 2] - 18,
+        let name = if c == '#' {
+            "Numbers and symbols".to_string()
+        } else {
+            c.to_string()
         };
-        let b = gtk4::Button::builder()
+        let glyph = gtk4::Label::builder()
             .label(c.to_string())
+            .css_classes(["pa-letter-label"])
+            .halign(gtk4::Align::Center)
+            .valign(gtk4::Align::Center)
+            .build();
+        let b = gtk4::Button::builder()
+            .child(&glyph)
             .css_classes(["pa-letter"])
             .halign(gtk4::Align::Center)
-            .height_request(18)
-            .margin_top(gap)
+            .width_request(44)
+            .height_request(top(i + 1) - top(i))
+            .margin_top(if i == 0 { top(0) - 88 } else { 0 })
             .build();
+        crate::layout::name(&b, &name);
         let lib = lib.clone();
         b.connect_clicked(move |_| lib.jump(c));
         rail.append(&b);
@@ -681,6 +724,12 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, kind: &'static str, tit
     lib.reset();
     let root = gtk4::Overlay::builder().child(&backdrop).build();
     root.add_overlay(&wash);
+    // The web's rail surface under the grid.
+    let surface = gtk4::Box::builder()
+        .css_classes(["pa-rail-surface"])
+        .can_target(false)
+        .build();
+    root.add_overlay(&surface);
     root.add_overlay(&scroll);
     // The web fades the grid into the page colour over the last 66 px, down to 60% at the screen edge.
     let foot = gtk4::Box::builder()
@@ -703,72 +752,39 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, kind: &'static str, tit
     root.upcast()
 }
 
-/// The web's view-switch glyphs (list, screen, cover), as css px (width, height).
-const VIEW_GLYPHS: [(i32, i32); 3] = [(20, 10), (21, 5), (17, 13)];
+/// The web's view-switch glyphs (list, screen, cover) are three bordered boxes each: (count, width, height, gap) in css px,
+/// stacked for the list and side by side for the others.
+const VIEW_GLYPHS: [(i32, i32, i32, i32); 3] = [(3, 20, 2, 2), (3, 5, 3, 3), (3, 4, 13, 2)];
 
 /// Glyph over label, the glyph following the tile's checked colour.
 fn view_tile_child(tile: &gtk4::ToggleButton, i: usize, name: &str) {
-    let (w, h) = VIEW_GLYPHS[i];
-    let weak = tile.downgrade();
-    let area = gtk4::DrawingArea::builder()
-        .content_width(w)
-        .content_height(h)
+    let (n, w, h, gap) = VIEW_GLYPHS[i];
+    let area = gtk4::Box::builder()
+        .orientation(if i == 0 {
+            gtk4::Orientation::Vertical
+        } else {
+            gtk4::Orientation::Horizontal
+        })
+        .spacing(gap)
         .halign(gtk4::Align::Center)
         .build();
-    area.set_draw_func(move |_, cr, w, h| {
-        let on = weak.upgrade().is_some_and(|t| t.is_active());
-        let c = gtk4::gdk::RGBA::parse(crate::icons::color(if on {
-            crate::icons::Tone::OnAccent
-        } else {
-            crate::icons::Tone::Ink
-        }))
-        .unwrap();
-        cr.set_source_rgba(c.red().into(), c.green().into(), c.blue().into(), 1.0);
-        let (w, h) = (f64::from(w), f64::from(h));
-        match i {
-            0 => {
-                cr.set_line_width(2.0);
-                cr.set_line_cap(gtk4::cairo::LineCap::Round);
-                for y in [1.0, h / 2.0, h - 1.0] {
-                    cr.move_to(1.0, y);
-                    cr.line_to(w - 1.0, y);
-                }
-            }
-            _ => {
-                // Three outlined bars: wide and short (screen) or narrow and tall (cover).
-                let (bw, gap) = if i == 1 { (6.0, 1.25) } else { (5.0, 1.0) };
-                cr.set_line_width(1.6);
-                for k in 0..3 {
-                    let (x, r) = (0.8 + f64::from(k) * (bw + gap), if i == 1 { 1.2 } else { 1.5 });
-                    let (x2, y2) = (x + bw - 1.6, h - 0.8);
-                    cr.new_sub_path();
-                    cr.arc(x2 - r, 0.8 + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
-                    cr.arc(x2 - r, y2 - r, r, 0.0, std::f64::consts::FRAC_PI_2);
-                    cr.arc(x + r, y2 - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
-                    cr.arc(
-                        x + r,
-                        0.8 + r,
-                        r,
-                        std::f64::consts::PI,
-                        3.0 * std::f64::consts::FRAC_PI_2,
-                    );
-                    cr.close_path();
-                }
-            }
-        }
-        let _ = cr.stroke();
-    });
-    tile.connect_toggled({
-        let area = area.clone();
-        move |_| area.queue_draw()
-    });
+    for _ in 0..n {
+        let bar = gtk4::Box::builder().css_classes(["pa-vg"]).build();
+        bar.set_size_request(w, h);
+        area.append(&bar);
+    }
+    // The web's glyph tops sit 8.3, 11.7 and 6.8 px below its tile's top edge, the word 7 px under the glyph.
     let col = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(8)
-        .valign(gtk4::Align::Center)
+        .spacing(6)
+        .valign(gtk4::Align::Start)
+        .margin_top([8, 12, 7][i])
         .build();
     col.append(&area);
-    col.append(&gtk4::Label::new(Some(name)));
+    let label = gtk4::Label::new(Some(name));
+    // The web's text node is the lower-case word; a capital first letter is drawn by its CSS.
+    // The web's word sits 1.4, 1.2 and 1.9 px lower than the centred label.
+    col.append(&label);
     tile.set_child(Some(&col));
 }
 

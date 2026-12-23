@@ -24,18 +24,19 @@ namespace Playarr.Xbox.Views
         /// <summary>Left edge of page content (the web page header starts here).</summary>
         public const double ContentLeft = 154;
 
-        private const double RailLeft = 42;
-        private const double RailWidth = 78;
+        private const double RailLeft = 42.23;
+        private const double RailWidth = 77.5;
         private const double ItemHeight = 72;
 
         private readonly Frame _frame;
         private readonly Grid _chrome = new Grid { IsHitTestVisible = true };
         private readonly List<(Button Button, Type Page, WorkKind? Kind)> _items = new List<(Button, Type, WorkKind?)>();
-        private readonly TextBlock _time = new TextBlock { FontSize = 17.3, FontWeight = FontWeights.Bold, CharacterSpacing = -30 };
-        private readonly TextBlock _date = new TextBlock { FontSize = 11.1, FontWeight = FontWeights.SemiBold, CharacterSpacing = 40, VerticalAlignment = VerticalAlignment.Center };
-        private readonly TextBlock _profileName = new TextBlock { FontSize = 10, FontWeight = FontWeights.Medium, Foreground = (Brush)Application.Current.Resources["PlayarrInkMuted"], HorizontalAlignment = HorizontalAlignment.Center };
+        private readonly TextBlock _time = new TextBlock { FontSize = 17.28, FontFamily = WebFont.Face(760), FontWeight = WebFont.Weight(760), CharacterSpacing = -30, LineHeight = 23, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+        private readonly TextBlock _date = new TextBlock { FontSize = 11.14, FontFamily = WebFont.Face(640), FontWeight = WebFont.Weight(640), CharacterSpacing = 40, LineHeight = 15, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock _profileName = new TextBlock { FontSize = 8.83, FontFamily = WebFont.Face(680), FontWeight = WebFont.Weight(680), CharacterSpacing = 34, LineHeight = 12, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = (Brush)Application.Current.Resources["PlayarrInkMuted"], HorizontalAlignment = HorizontalAlignment.Center };
         private readonly List<(TextBlock Label, string Key)> _labels = new List<(TextBlock, string)>();
         private Border _avatar = null!;
+        private Button? _profileLink;
         private bool _avatarLoaded;
         private readonly DispatcherTimer _clockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
 
@@ -45,7 +46,8 @@ namespace Playarr.Xbox.Views
             Instance = this;
             // The remote's D-pad is a gamepad on Xbox, but a keyboard (and the device-wall tests) must move focus the
             // same way: arrow keys move focus spatially across the nav rail, rails and grids, not only inside a list.
-            Root = new Grid { XYFocusKeyboardNavigation = Windows.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Enabled };
+            // Fractional layout, as the web: whole-pixel snapping would move every 73.59 px rail pitch and 240.5 px grid row.
+            Root = new Grid { XYFocusKeyboardNavigation = Windows.UI.Xaml.Input.XYFocusKeyboardNavigationMode.Enabled, UseLayoutRounding = false };
             Root.PreviewKeyDown += EnterRailLevel;
             Root.Children.Add(frame);
             Root.Children.Add(_chrome);
@@ -131,16 +133,16 @@ namespace Playarr.Xbox.Views
                 Height = 42,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(RailLeft + (RailWidth - 42) / 2, 59, 0, 0),
+                Margin = new Thickness(60.63, 60.16, 0, 0),
             });
 
             var groups = new StackPanel
             {
-                Spacing = 16,
+                Spacing = 13.6,
                 Width = RailWidth,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(RailLeft, 118, 0, 0),
+                Margin = new Thickness(RailLeft, 119.11, 0, 0),
             };
             groups.Children.Add(Group(Item("Downloads", typeof(DownloadsPage), null), Item("Search", typeof(SearchPage), null)));
             groups.Children.Add(Group(
@@ -157,36 +159,40 @@ namespace Playarr.Xbox.Views
 
             _avatar = new Border
             {
-                Width = 24,
-                Height = 24,
-                CornerRadius = new CornerRadius(12),
+                Width = 20,
+                Height = 20,
+                CornerRadius = new CornerRadius(10),
                 Background = (Brush)Application.Current.Resources["PlayarrSurfaceSoft"],
                 HorizontalAlignment = HorizontalAlignment.Center,
             };
             var avatar = _avatar;
-            var profileContent = new StackPanel { Spacing = 6 };
+            var profileContent = new StackPanel { Spacing = 2.75, Margin = new Thickness(0, 0.7, 0, 0) };
             profileContent.Children.Add(avatar);
             profileContent.Children.Add(_profileName);
             var profile = RailButton(profileContent, typeof(SettingsPage), null);
+            _profileLink = profile;
+            LayoutExport.Named(profile, "Signed in as " + (string.IsNullOrEmpty(ProfileName) ? "Profile" : ProfileName) + ". Open profiles.");
             var profileGroup = Group(profile);
             profileGroup.VerticalAlignment = VerticalAlignment.Top;
             profileGroup.HorizontalAlignment = HorizontalAlignment.Left;
-            profileGroup.Margin = new Thickness(RailLeft, 952, 0, 0);
+            profileGroup.Margin = new Thickness(RailLeft, 952.42, 0, 0);
             _chrome.Children.Add(profileGroup);
 
-            _chrome.Children.Add(new TextBlock
+            _chrome.Children.Add((new TextBlock
             {
                 Text = "v" + typeof(App).Assembly.GetName().Version.ToString(3),
                 FontFamily = (FontFamily)Application.Current.Resources["PlayarrMonoFont"],
-                FontSize = 10,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = (Brush)Application.Current.Resources["PlayarrInkSoft"],
+                FontSize = 8,
+                FontWeight = FontWeights.Bold,
+                LineHeight = 10,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                Foreground = (Brush)Application.Current.Resources["PlayarrInk"],
                 Width = RailWidth,
                 TextAlignment = TextAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(RailLeft, 1034, 0, 0),
-            });
+                Margin = new Thickness(RailLeft, 1036.65, 0, 0),
+            }));
 
             var clock = new StackPanel
             {
@@ -194,7 +200,7 @@ namespace Playarr.Xbox.Views
                 Spacing = 11.2,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(483, 67, 0, 0),
+                Margin = new Thickness(480.97, 69.19, 0, 0),
                 IsHitTestVisible = false,
             };
             clock.Children.Add(_time);
@@ -214,8 +220,8 @@ namespace Playarr.Xbox.Views
             {
                 Child = stack,
                 Width = RailWidth,
-                Padding = new Thickness(4),
-                CornerRadius = new CornerRadius(24),
+                Padding = new Thickness(5.75, 1.925, 5.75, 1.925),
+                CornerRadius = new CornerRadius(22),
                 // Measured on the web rail: a lifted fill and a hairline (light: near-white with a soft shadow, dark: 30 26 30 over 27 23 26).
                 Background = (Brush)Application.Current.Resources["PlayarrRailFill"],
                 BorderBrush = (Brush)Application.Current.Resources["PlayarrRailLine"],
@@ -225,12 +231,14 @@ namespace Playarr.Xbox.Views
 
         private Button Item(string label, Type? page, WorkKind? kind)
         {
-            var content = new StackPanel { Spacing = 6 };
+            var content = new StackPanel { Spacing = 2.75, Margin = new Thickness(0, 0.7, 0, 0) };
             content.Children.Add(NavIcons.Create(label, (Brush)Application.Current.Resources["PlayarrInkMuted"]));
-            var text = new TextBlock { Text = Lang.T("shell.nav." + label.ToLowerInvariant()), FontSize = 10, FontWeight = FontWeights.Medium, Foreground = (Brush)Application.Current.Resources["PlayarrInkMuted"], HorizontalAlignment = HorizontalAlignment.Center };
+            var text = new TextBlock { Text = Lang.T("shell.nav." + label.ToLowerInvariant()), FontSize = 8.83, FontFamily = WebFont.Face(680), FontWeight = WebFont.Weight(680), CharacterSpacing = 34, LineHeight = 12, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = (Brush)Application.Current.Resources["PlayarrInkMuted"], HorizontalAlignment = HorizontalAlignment.Center };
             _labels.Add((text, label));
             content.Children.Add(text);
-            return RailButton(content, page, kind);
+            var button = RailButton(content, page, kind);
+            LayoutExport.Named(button, Lang.T("shell.nav." + label.ToLowerInvariant()));
+            return button;
         }
 
         /// <summary>The web tints the current item with the page ink and the others with the muted ink.</summary>
@@ -256,11 +264,11 @@ namespace Playarr.Xbox.Views
             var button = new Button
             {
                 Content = content,
-                Width = RailWidth - 10,
-                Height = ItemHeight - 4,
-                Margin = new Thickness(0, 2, 0, 2),
+                Width = 64, // the web's --tv-nav-item-size
+                Height = 64,
+                Margin = new Thickness(0, 4.795, 0, 4.795),
                 Padding = new Thickness(0),
-                CornerRadius = new CornerRadius(18),
+                CornerRadius = new CornerRadius(16),
                 HorizontalContentAlignment = HorizontalAlignment.Center,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Background = new SolidColorBrush(Colors.Transparent),
@@ -286,7 +294,7 @@ namespace Playarr.Xbox.Views
 
         private readonly HashSet<Button> _current = new HashSet<Button>();
 
-        /// <summary>The focused item takes the web's 14 % ink fill at scale 1.1; the current page keeps its 9 % fill at 1.05.</summary>
+        /// <summary>The focused item takes the web's 14 % ink fill at scale 1.1; the current page keeps its 9 % fill at 1.04.</summary>
         private void ShowRailFocus(Button button, bool focused)
         {
             var ink = ((SolidColorBrush)Application.Current.Resources["PlayarrInk"]).Color;
@@ -317,6 +325,10 @@ namespace Playarr.Xbox.Views
             }
             // The web shows the first word of the profile name under the avatar.
             _profileName.Text = string.IsNullOrEmpty(ProfileName) ? "Profile" : ProfileName.Split(' ')[0];
+            if (_profileLink != null)
+            {
+                Windows.UI.Xaml.Automation.AutomationProperties.SetName(_profileLink, "Signed in as " + (string.IsNullOrEmpty(ProfileName) ? "Profile" : ProfileName) + ". Open profiles.");
+            }
 
             var kind = e.Parameter as WorkKind?;
             foreach (var (button, page, itemKind) in _items)
@@ -354,7 +366,7 @@ namespace Playarr.Xbox.Views
 
         private void UpdateClock()
         {
-            var now = DateTime.Now;
+            var now = ParityClock.Now;
             _time.Text = now.ToString("HH:mm");
             _date.Text = now.ToString("ddd d MMMM").ToUpperInvariant();
         }

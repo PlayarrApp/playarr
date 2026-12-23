@@ -102,11 +102,12 @@ struct SettingsView: View {
         GeometryReader { proxy in
             let phone = PlayarrLayout.isPhone(proxy.size)
             ZStack {
-                if !phone || selected == nil { WM.page.ignoresSafeArea() } else { settingsBackground.ignoresSafeArea() }
+                if !phone || selected == nil { WMPageFill() } else { settingsBackground.ignoresSafeArea() }
                 if phone { phoneLayout(safeTop: WM.safeTop) }
                 else { wideLayout(proxy: proxy) }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .modifier(SettingsPagePaint(subpage: phone && selected != nil))
         }
         .ignoresSafeArea(edges: .vertical)
         .webGutter()
@@ -136,12 +137,10 @@ struct SettingsView: View {
     /// Web mobile "Preferences" index: back arrow, title and numbered rows of 88pt.
     private var phoneIndex: some View {
         ZStack(alignment: .topLeading) {
-            // Web: the shared header circle, carrying the focus ring the page puts on it.
             PlayarrBackButton(action: goHome)
-                .overlay(Circle().stroke(WM.ink, lineWidth: 3).padding(-3.7))
                 .offset(x: 16, y: WM.topInset + 2)
-            WMText("Preferences", 21.6, 580, lh: 32.4, ls: -0.972)
-                .offset(x: 68, y: WM.topInset + 5)
+            WMText("Preferences", 21.6, 580, lh: 32.4, ls: -0.972, role: "heading")
+                .offset(x: 70, y: WM.topInset + 7.8)
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(Array(Section.allCases.filter { $0 != .requestLatency }.enumerated()), id: \.element.id) { index, section in
@@ -154,21 +153,23 @@ struct SettingsView: View {
                                     .frame(width: 257, alignment: .leading)
                                     .offset(x: 56, y: 24.4)
                                 Text(section.description)
-                                    .font(WM.font(10.88))
+                                    .wm(10.88, color: WM.inkSoft, text: section.description)
                                     .foregroundStyle(WM.inkSoft)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                     .frame(width: 275, height: 15.776, alignment: .leading)
                                     .offset(x: 56, y: 46.4)
                                 Text("→")
-                                    .font(WM.font(18))
+                                    .wm(18, color: WM.ink, text: "→")
                                     .foregroundStyle(WM.ink)
                                     .offset(x: rowFocused ? 332 : 329, y: 32)
                             }
-                            .frame(width: 358, height: 88, alignment: .topLeading)
+                            .frame(width: 361, height: 88, alignment: .topLeading)
+                            .parityBox("button", name: "\(section.number) \(section.title) \(section.description)", background: rowFocused ? WM.artFill : nil)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .parityButtonStyle(.plain)
+                        .accessibilityLabel("\(section.number) \(section.title) \(section.description)")
                         .focusable()
                         .focused($focusedSection, equals: section)
                         .focusEffectDisabled()
@@ -208,32 +209,32 @@ struct SettingsView: View {
         let vScale = proxy.size.height / 1024
         let current = selected ?? .appearance
         return ZStack(alignment: .topLeading) {
-            PlayarrBackButton(action: goHome).offset(x: 122 * scale, y: 55 * scale)
-            WMText("Preferences", max(19.2, 24 * scale), 520, lh: 36, ls: -1).offset(x: 182 * scale, y: 57 * scale)
-            WMText(current.title.uppercased(), 7.2, 700, color: WM.muted, lh: 11, ls: 1).offset(x: 182 * scale, y: 111 * scale)
+            PlayarrBackButton(label: "Settings", action: goHome).offset(x: 120.84 * scale, y: 53.23 * scale)
+            WMText("Preferences", 23.91 * scale, 580, lh: 32, ls: -1, role: "heading").offset(x: 181.23 * scale, y: 59.23 * scale)
+            WMText(current.title.uppercased(), 9.92 * scale, 680, color: WM.ink, lh: 14, ls: 1).offset(x: 181.23 * scale, y: 110.22 * scale)
             ScrollView {
                 VStack(spacing: 0) {
                     // The web hides Request latency from non-admins; the numbering keeps its gap.
                     ForEach(Section.allCases.filter { $0 != .requestLatency }) { section in
                         Button { selected = section } label: {
                             ZStack(alignment: .topLeading) {
-                                if section == current {
-                                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(PlayarrStyle.ink.opacity(0.07))
-                                }
-                                WMText(section.number, 10, 760, color: WM.muted, lh: 13.44).offset(x: 13, y: 22)
-                                WMText(section.title, 21, 400, lh: 26, ls: -0.5).offset(x: 67, y: 31)
-                                WMText("\u{2192}", 20.8, 400, color: section == current ? WM.ink : WM.muted, lh: 26).offset(x: 261, y: 31)
+                                WMText(section.number, 9.92, 760, lh: 14).offset(x: 27.32, y: 26.04)
+                                WMText(section.title, 21.86, 480, lh: 30, ls: -0.5).offset(x: 81.16, y: 28.61)
+                                WMText("\u{2192}", 20.8, 400, lh: 28).offset(x: 266.14, y: 29.41)
                             }
-                            .frame(width: 295, height: 88, alignment: .topLeading)
+                            .frame(width: 309.25, height: 88, alignment: .topLeading)
+                            .parityShape("link", name: "\(section.number) \(section.title) \u{2192}", color: section == current ? WM.artFill : nil, in: Rectangle())
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .parityButtonStyle(.plain)
+                        .accessibilityLabel("\(section.number) \(section.title) \u{2192}")
+                        .accessibilityAddTraits(.isLink)
                     }
                 }
             }
             .scrollIndicators(.hidden)
-            .frame(width: 295, height: proxy.size.height - 153 * vScale)
-            .offset(x: 135 * scale, y: 153 * vScale)
+            .frame(width: 309.25, height: proxy.size.height - 153.59 * vScale)
+            .offset(x: 120.84 * scale, y: 153.59 * vScale)
             ScrollView {
                 if current == .appearance {
                     tabletAppearance
@@ -290,7 +291,7 @@ struct SettingsView: View {
                             .frame(height: 49)
                             .background(chosen ? WM.ink : PlayarrStyle.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                 }
             }
             .padding(.top, 18)
@@ -332,7 +333,7 @@ struct SettingsView: View {
                     .padding(.vertical, 17)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .parityButtonStyle(.plain)
                 Divider().overlay(PlayarrStyle.line)
             }
         }
@@ -398,14 +399,14 @@ struct SettingsView: View {
                         .frame(width: 72, height: 72)
                         .overlay { Circle().stroke(avatar?.value == preset.id ? PlayarrStyle.pink : PlayarrStyle.lineStrong, lineWidth: avatar?.value == preset.id ? 4 : 1).padding(avatar?.value == preset.id ? -4 : 0) }
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                     .disabled(busy)
                 }
             }
             PhotosPicker(selection: $photoItem, matching: .images) {
                 Label(avatar?.kind == .custom ? "Replace photo" : "Use a photo", systemImage: "photo.badge.plus")
             }
-            .buttonStyle(.bordered)
+            .parityButtonStyle(.bordered)
             .tint(PlayarrStyle.inkSoft)
         }
     }
@@ -448,7 +449,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 14).frame(height: 50)
                 .background(PlayarrStyle.background.opacity(0.6))
                 .overlay { Rectangle().stroke(PlayarrStyle.lineStrong, lineWidth: 1) }
-            Button("Save server") { saveServer() }.buttonStyle(PlayarrPrimaryButtonStyle())
+            Button("Save server") { saveServer() }.parityButtonStyle(PlayarrPrimaryButtonStyle())
             signOutButton
         }
     }
@@ -462,7 +463,7 @@ struct SettingsView: View {
                 .background(PlayarrStyle.background.opacity(0.6))
                 .overlay { Rectangle().stroke(PlayarrStyle.lineStrong, lineWidth: 1) }
             Button(pinLocked ? "Replace PIN" : "Set PIN") { savePin(pin) }
-                .buttonStyle(PlayarrPrimaryButtonStyle()).disabled(pin.count != 4 || busy)
+                .parityButtonStyle(PlayarrPrimaryButtonStyle()).disabled(pin.count != 4 || busy)
             if pinLocked { Button("Remove PIN", role: .destructive) { savePin(nil) } }
         }
     }
@@ -472,9 +473,9 @@ struct SettingsView: View {
             if let inviteLink {
                 Text(inviteLink.absoluteString).font(.caption.monospaced()).textSelection(.enabled)
                 ShareLink(item: inviteLink) { Label("Share invitation", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(PlayarrPrimaryButtonStyle())
+                    .parityButtonStyle(PlayarrPrimaryButtonStyle())
             } else if inviteRequest?.status == .approved {
-                Button("Generate invitation") { generateInvite() }.buttonStyle(PlayarrPrimaryButtonStyle()).disabled(busy)
+                Button("Generate invitation") { generateInvite() }.parityButtonStyle(PlayarrPrimaryButtonStyle()).disabled(busy)
             } else if let request = inviteRequest {
                 Label(request.status.rawValue.capitalized, systemImage: request.status == .pending ? "clock" : "info.circle")
                     .foregroundStyle(PlayarrStyle.inkSoft)
@@ -483,7 +484,7 @@ struct SettingsView: View {
                     .lineLimit(3...5).padding(14)
                     .background(PlayarrStyle.background.opacity(0.6))
                     .overlay { Rectangle().stroke(PlayarrStyle.lineStrong, lineWidth: 1) }
-                Button("Request invitation") { requestInvite() }.buttonStyle(PlayarrPrimaryButtonStyle()).disabled(busy)
+                Button("Request invitation") { requestInvite() }.parityButtonStyle(PlayarrPrimaryButtonStyle()).disabled(busy)
             }
         }
     }
@@ -755,7 +756,7 @@ extension SettingsView {
                     }
                     .frame(width: isSelected ? 162 : 153, height: isSelected ? 162 : 153)
                 }
-                .buttonStyle(.plain)
+                .parityButtonStyle(.plain)
                 .disabled(busy)
                 .offset(x: isSelected ? x - 4.6 : x, y: isSelected ? y - 4.6 : y)
             }
@@ -828,10 +829,10 @@ extension SettingsView {
                 WMQualityCell(width: 318, selected: qualityID == "original") {
                     WMText("Original", 9.28, 700, lh: 14).offset(x: 11, y: 11)
                     WMText("Best available source", 7.04, 400, color: WM.muted, lh: 11).offset(x: 11, y: 27)
-                    Text("\u{2713}").font(WM.font(11.84, 400)).foregroundStyle(WM.pink).offset(x: 291, y: 15)
+                    Text("\u{2713}").wm(11.84, 400, color: WM.pink, text: "\u{2713}").foregroundStyle(WM.pink).offset(x: 291, y: 15)
                 }
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .offset(x: 36, y: 170)
             ForEach(0..<3, id: \.self) { column in
                 Text(tiers[column].uppercased())
@@ -851,7 +852,7 @@ extension SettingsView {
                             WMText(tiers[column], 7.04, 400, color: WM.muted, lh: 11).offset(x: 11, y: 27)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                     .offset(x: columnX[column], y: y)
                 }
             }
@@ -867,7 +868,7 @@ extension SettingsView {
                         WMText(mode.1, 11.2, 700, color: subtitleMode == mode.0 ? WM.ink : WM.inkSoft, lh: 17).offset(x: 15, y: 19)
                     }
                 }
-                .buttonStyle(.plain)
+                .parityButtonStyle(.plain)
                 .offset(x: 36, y: 589 + CGFloat(index) * 62)
             }
             panelH3("Default audio track", size: 16.8, weight: 560, lh: 25, ls: -0.588).offset(x: 36, y: 812)
@@ -984,7 +985,7 @@ extension SettingsView {
                     prompt: Text.wmPlaceholder("For example: For Sam \u{2014} films and television series, please."),
                     axis: .vertical
                 )
-                .font(WM.font(9.3, 400))
+                .wm(9.3, 400, color: WM.ink)
                 .foregroundStyle(WM.ink)
                 .padding(.horizontal, 8).padding(.vertical, 6)
                 .frame(width: 318, height: 48, alignment: .topLeading)
@@ -1045,5 +1046,20 @@ private struct WMQualityCell<Content: View>: View {
         .frame(width: width, height: height, alignment: .topLeading)
         .overlay(shape.stroke(selected && !bar ? WM.pink : WM.line.opacity(scheme == .dark ? 0.2 : 0.14), lineWidth: 1))
         .contentShape(Rectangle())
+    }
+}
+
+/// What the settings page paints: the flat page colour, or on phone sub-pages a surface-to-shell wash with a pink glow (see `settingsBackground`).
+private struct SettingsPagePaint: ViewModifier {
+    let subpage: Bool
+
+    func body(content: Content) -> some View {
+        if subpage {
+            content
+                .parityRadial([PlayarrStyle.pink.opacity(0.12), .clear], center: UnitPoint(x: 0.2, y: 0.4), endRadius: 420)
+                .parityGradient([.init(color: PlayarrStyle.surface, location: 0), .init(color: PlayarrStyle.background, location: 1)], from: .topLeading, to: .bottomTrailing)
+        } else {
+            content.parityFill(WM.page)
+        }
     }
 }

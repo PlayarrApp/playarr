@@ -60,6 +60,8 @@ struct LibraryView: View {
         Group {
             if viewModel.isSearchMode && UIDevice.current.userInterfaceIdiom == .phone {
                 phoneSearch
+            } else if viewModel.isSearchMode {
+                padSearch
             } else {
             switch viewModel.loadState {
             case .idle, .loading:
@@ -85,6 +87,8 @@ struct LibraryView: View {
             if ParityLaunch.screen == "actions", actionsWork == nil { actionsWork = viewModel.works.first }
             #endif
         }
+        // The drawer is modal: the page behind it is not reachable (VoiceOver included) while it is open.
+        .accessibilityHidden(showingFilters || actionsWork != nil)
         .navigationBarHidden(true)
         #if DEBUG
         .parityScreenLoad(parityLoadState)
@@ -96,6 +100,7 @@ struct LibraryView: View {
                 if showingFilters {
                     WMLibraryFiltersPanel(viewModel: viewModel) { showingFilters = false; Task { await viewModel.load() } }
                         .frame(maxWidth: isPhoneIdiom ? .infinity : 360)
+                        .parityCoverLayer()
                 } else if let work = actionsWork {
                     WMTitleActionsPanel(
                         work: work, apiClient: apiClient,
@@ -104,6 +109,7 @@ struct LibraryView: View {
                         onClose: { actionsWork = nil }
                     )
                     .frame(maxWidth: isPhoneIdiom ? .infinity : 360)
+                    .parityCoverLayer()
                 }
             }
         }
@@ -155,8 +161,10 @@ struct LibraryView: View {
                     HStack(spacing: 12) {
                         WMIconView(icon: .search, color: WM.muted, size: 16)
                         TextField("", text: $viewModel.searchText, prompt: Text("Search").foregroundColor(WM.muted))
-                            .font(WM.font(16))
+                            .font(WM.font(16, 400))
                             .foregroundStyle(WM.ink)
+                            .parityToggle()
+                            .accessibilityAddTraits(.isSearchField)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
                             .submitLabel(.search)
@@ -187,7 +195,7 @@ struct LibraryView: View {
                         .background(WM.chip.opacity(0.66), in: Capsule())
                         .wmChipShadow()
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                     .offset(x: 16, y: 150)
 
                     if filtersOpen {
@@ -205,7 +213,7 @@ struct LibraryView: View {
                                     in: Capsule()
                                 )
                         }
-                        .buttonStyle(.plain)
+                        .parityButtonStyle(.plain)
                         .offset(x: chip.x, y: active ? 183 : 184)
                     }
                     }
@@ -229,7 +237,7 @@ struct LibraryView: View {
                                 } label: {
                                     WMSearchCard(work: work, apiClient: apiClient, focused: focusedWork.map { $0 == work.id } ?? false)
                                 }
-                                .buttonStyle(.plain)
+                                .parityButtonStyle(.plain)
                                 .focusable()
                                 .focused($focusedWork, equals: work.id)
                                 .focusEffectDisabled()
@@ -257,12 +265,78 @@ struct LibraryView: View {
             ZStack(alignment: .topLeading) {
                 PlayarrBackButton(action: goHome)
                     .offset(x: PlayarrPageTokens.gutter, y: PlayarrPageTokens.headerTop)
-                WMText("Search", 21.6, 580, lh: 32.4, ls: -0.972)
-                    .offset(x: 68, y: WM.topInset + 5)
+                WMText("Search", 21.6, 580, lh: 32.4, ls: -0.972, role: "heading")
+                    .offset(x: 70, y: WM.topInset + 7.8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .ignoresSafeArea(edges: .vertical)
+        .parityFill(WM.page) // the page fill this screen draws first (`WM.page` at the bottom of the stack)
+        .webGutter()
+    }
+
+    /// Web tablet search (measured at 1366 pt): Back circle, title at x 181, a 423 x 68 pill with the search icon and
+    /// placeholder, a two-line hint, the Filters tile at the right edge and, in the right-hand pane, the results or the
+    /// "Start typing to search." empty state (a 109 pt circle with the zoom-out glyph).
+    private var padSearch: some View {
+        GeometryReader { proxy in
+            let s = proxy.size.width / 1366
+            ZStack(alignment: .topLeading) {
+                WMPageFill()
+                if viewModel.works.isEmpty || viewModel.searchText.isEmpty {
+                    Circle()
+                        .fill(WM.chip)
+                        .overlay(Circle().stroke(PlayarrStyle.line, lineWidth: 1))
+                        .overlay(Image(systemName: "minus.magnifyingglass").font(.system(size: 30, weight: .light)).foregroundStyle(WM.pink).parityToggle())
+                        .frame(width: 109.27 * s, height: 109.27 * s)
+                        .offset(x: 783.25 * s, y: 303.55 * s)
+                    WMText("Start typing to search.", 12.02, 600, lh: 16)
+                        .offset(x: 925.3 * s, y: 350.17 * s)
+                } else {
+                    libraryContent
+                        .padding(.leading, 519 * s)
+                        .padding(.top, 140 * s)
+                }
+                PlayarrBackButton(action: goHome).offset(x: 120.84 * s, y: 53.23 * s)
+                WMText("Search", 23.91 * s, 580, lh: 32, ls: -1, role: "heading")
+                    .offset(x: 181.23 * s, y: 59.23 * s)
+                HStack(spacing: 9.55 * s) {
+                    WMIconView(icon: .search, color: WM.muted, size: 19.11)
+                    TextField("", text: $viewModel.searchText, prompt: Text("Search your libraries and playlists").foregroundColor(WM.muted))
+                        .font(WM.font(12.57, 400))
+                        .foregroundStyle(WM.ink)
+                        .parityToggle()
+                        .accessibilityAddTraits(.isSearchField)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                        .accessibilityIdentifier("search-field")
+                        .onSubmit { Task { await viewModel.load() } }
+                        .onChange(of: viewModel.searchText) { _, value in
+                            if value.isEmpty { Task { await viewModel.load() } }
+                        }
+                }
+                .padding(.leading, 20.11 * s)
+                .padding(.trailing, 16 * s)
+                .frame(width: 423.45 * s, height: 68.3 * s)
+                .background(WM.chip, in: Capsule())
+                .overlay(Capsule().stroke(PlayarrStyle.line, lineWidth: 1))
+                .offset(x: 120.84 * s, y: 163.83 * s)
+                Text("Find any available movie, series, artist or playlist.")
+                    .wm(9.92, 400, color: WM.muted)
+                    .lineSpacing(5)
+                    .frame(width: 190 * s, alignment: .leading)
+                    .offset(x: 120.84 * s, y: 283.31 * s)
+                HStack {
+                    Spacer()
+                    PlayarrHeaderPill(label: "Filters", systemImage: "slider.horizontal.3") { showingFilters = true }
+                }
+                .padding(.trailing, 8.9 * s).offset(y: 143.36 * s)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
+        .ignoresSafeArea(edges: .vertical)
+        .parityFill(PlayarrStyle.surface)
         .webGutter()
     }
 
@@ -289,8 +363,8 @@ struct LibraryView: View {
                 if !phone, let preview {
                     PlayarrArtwork(work: preview, kind: .backdrop, apiClient: apiClient)
                         .frame(width: proxy.size.width * 0.52, height: proxy.size.height)
-                        .clipped() // scaledToFill art overflowed the frame and drew a grey band over the grid
-                        .opacity(scheme == .dark ? 0.1 : 0.04) // web light: the preview art is nearly invisible on the white page
+                        .parityClipped() // scaledToFill art overflowed the frame and drew a grey band over the grid
+                        .parityOpacity(scheme == .dark ? 0.1 : 0.04) // web light: the preview art is nearly invisible on the white page
                         .overlay {
                             LinearGradient(
                                 colors: [PlayarrStyle.surface.opacity(0.2), PlayarrStyle.surface],
@@ -323,7 +397,8 @@ struct LibraryView: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .background(PlayarrStyle.surface.ignoresSafeArea())
+        .background(WMPageFill())
+        .parityFill(PlayarrStyle.surface)
         .ignoresSafeArea(edges: .vertical)
         .webGutter()
     }
@@ -363,7 +438,8 @@ struct LibraryView: View {
                 ForEach(displayedLetters, id: \.self) { letter in
                     ZStack {
                         if letter == activeLetter { Circle().fill(WM.ink.opacity(0.78)).frame(width: 20, height: 20) }
-                        Text(letter).font(WM.font(8.8, 700)).foregroundStyle(letter == activeLetter ? PlayarrStyle.background : WM.muted)
+                        Text(letter).wm(8.8, 700, color: letter == activeLetter ? PlayarrStyle.background : WM.muted, text: letter).foregroundStyle(letter == activeLetter ? PlayarrStyle.background : WM.muted)
+                            .parityFill(WM.ink.opacity(0.78), when: letter == activeLetter) // the circle behind the active letter
                     }
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -386,9 +462,7 @@ struct LibraryView: View {
     /// Web phone letter rail: 27 letters share the height between the page header and the bottom nav, in the 15 pt gutter.
     private func alphabetRail(_ proxy: ScrollViewProxy) -> some View {
         let letters = ["#"] + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".map(String.init)
-        // Web marks the letter of the focused tile, which is the first one on arrival.
-        let initial = viewModel.works.first?.title.first.map { String($0).uppercased() } ?? "#"
-        let activeLetter = ("A"..."Z").contains(initial) ? initial : "#"
+        let activeLetter: String? = nil // touch refs show no focused letter
         return GeometryReader { geo in
             ScrollView(.vertical) { VStack(spacing: 0) {
                 ForEach(letters, id: \.self) { letter in
@@ -399,10 +473,14 @@ struct LibraryView: View {
                             Circle().stroke(PlayarrStyle.background, lineWidth: 2).frame(width: 24, height: 24).offset(y: 1)
                             Circle().stroke(WM.pink, lineWidth: 2.2).frame(width: 28, height: 28).offset(y: 1)
                         }
-                        Text(letter).font(WM.font(9.5, 700)).foregroundStyle(letter == activeLetter ? PlayarrStyle.background : WM.muted)
+                        Text(letter).wm(8.96, 700, color: letter == activeLetter ? PlayarrStyle.background : WM.muted, text: letter)
+                            .foregroundStyle(letter == activeLetter ? PlayarrStyle.background : WM.muted)
                     }
                     .frame(width: 44).frame(height: 25.27)
                     .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel(letter == "#" ? "Numbers and symbols" : letter)
+                    .accessibilityAddTraits(.isButton)
                     .onTapGesture {
                         let first = viewModel.works.first { work in
                             let initial = work.title.first.map { String($0).uppercased() } ?? "#"
@@ -427,7 +505,7 @@ struct LibraryView: View {
         default: break
         }
         #endif
-        return index == 0
+        return false // a touch web page draws no focus ring (refs recaptured with focus blurred)
     }
 
     private var phoneGridScroll: some View {
@@ -449,7 +527,9 @@ struct LibraryView: View {
                         WMLibraryCard(work: work, apiClient: apiClient, focused: keyIndex.map { $0 == index } ?? (focusedWork.map { $0 == work.id } ?? phoneGridFocused(index: index)), cover: viewModel.viewMode == .cover)
                     }
                     .id(work.id)
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
+                    .accessibilityLabel("Open \(work.title)")
+                    .accessibilityAddTraits(.isLink)
                     .focusable()
                     .focused($focusedWork, equals: work.id)
                     .focusEffectDisabled()
@@ -551,7 +631,7 @@ struct LibraryView: View {
                                         .rotation3DEffect(.degrees(index.isMultiple(of: 2) ? 7 : -7), axis: (x: 0, y: 1, z: 0))
                                         .shadow(color: .black.opacity(0.34), radius: 18, y: 10)
                                 }
-                                .buttonStyle(.plain)
+                                .parityButtonStyle(.plain)
                                 .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in actionsWork = work })
                                 .task { if work.id == viewModel.works.last?.id { await viewModel.loadMore() } }
                             }
@@ -576,7 +656,7 @@ struct LibraryView: View {
                         } label: {
                             playlistSearchCard(playlist, width: cardWidth)
                         }
-                        .buttonStyle(.plain)
+                        .parityButtonStyle(.plain)
                     }
                     ForEach(viewModel.works) { work in
                         NavigationLink {
@@ -589,28 +669,18 @@ struct LibraryView: View {
                             if viewModel.viewMode == .list {
                                 libraryListRow(work, width: cardWidth)
                             } else {
-                                let focused = (!drawerOpen && work.id == (focusedWork ?? viewModel.works.first?.id))
+                                // A touch web page draws no focus ring, lift or scale on the first tile (owner 2026-10-19).
                                 PlayarrMediaCard(
                                     work: work,
                                     apiClient: apiClient,
                                     width: cardWidth,
                                     showsSubtitle: false,
-                                    focused: !phone && focused,
+                                    focused: false,
                                     screenGridViewportWidth: matchesWebScreenGrid ? viewportWidth : nil
                                 )
                                     .overlay(alignment: .topTrailing) {
                                         if !phone, let seen = progressedWorkIDs, !seen.contains(work.id) {
                                             WMUnseenDot().padding(.top, 7).padding(.trailing, 7)
-                                        }
-                                    }
-                                    .overlay(alignment: .top) {
-                                        if focused {
-                                            WMFocusRing(
-                                                width: phone ? cardWidth : cardWidth * LibraryFocusMetrics.tabletArtworkScale,
-                                                height: phone ? cardWidth * 9 / 16 : cardWidth * 9 / 16 * LibraryFocusMetrics.tabletArtworkScale,
-                                                cornerRadius: min(13, max(8, cardWidth * 0.058)) * (phone ? 1 : LibraryFocusMetrics.tabletArtworkScale)
-                                            )
-                                                .frame(width: cardWidth, height: cardWidth * 9 / 16)
                                         }
                                     }
                             }
@@ -625,16 +695,9 @@ struct LibraryView: View {
                                 )
                             }
                         }
-                        .scaleEffect(
-                            !phone && viewModel.viewMode != .list && (!drawerOpen && work.id == (focusedWork ?? viewModel.works.first?.id))
-                                ? LibraryFocusMetrics.tabletCardScale : 1,
-                            anchor: .center
-                        )
-                        .offset(
-                            y: !phone && viewModel.viewMode != .list && (!drawerOpen && work.id == (focusedWork ?? viewModel.works.first?.id))
-                                ? LibraryFocusMetrics.tabletLift : 0
-                        )
-                        .buttonStyle(.plain)
+                        .parityButtonStyle(.plain)
+                        .accessibilityLabel("Open \(work.title)")
+                        .accessibilityAddTraits(.isLink)
                         .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in actionsWork = work })
                         .task {
                             if work.id == viewModel.works.last?.id { await viewModel.loadMore() }
@@ -668,30 +731,7 @@ struct LibraryView: View {
                 }
             }
             .frame(width: panelWidth, height: proxy.size.height)
-            .background {
-                if phone {
-                    PlayarrStyle.surface.opacity(0.96)
-                } else if scheme == .dark {
-                    LinearGradient(
-                        colors: [.clear, PlayarrStyle.surface.opacity(0.92), PlayarrStyle.surface],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                } else {
-                    let railFrost = Color(red: 239.64 / 255, green: 238.2 / 255, blue: 238.68 / 255)
-                    LinearGradient(
-                        stops: [
-                            .init(color: .clear, location: 0),
-                            .init(color: railFrost.opacity(0.68), location: 0.12),
-                            .init(color: railFrost.opacity(0.88), location: 0.34),
-                            .init(color: railFrost.opacity(0.96), location: 0.62),
-                            .init(color: railFrost, location: 1)
-                        ],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                }
-            }
+            .modifier(RailPaint(phone: phone, scheme: scheme))
             .offset(x: phone ? 0 : proxy.size.width * 0.35)
             .onDisappear {
                 alphabetJumpTask?.cancel()
@@ -705,9 +745,9 @@ struct LibraryView: View {
     private func previewCopy(_ work: Work, viewportWidth: CGFloat) -> some View {
         let year = WorkDetailView.tabletYearRangeLabel(releaseDate: work.releaseDate, endDate: work.endDate)
         let genres = work.genres.prefix(2).joined(separator: " · ")
-        let meta = [year, genres.isEmpty ? nil : genres].compactMap { $0 }.joined(separator: "   ")
+        let metaItems = [year, genres.isEmpty ? nil : genres].compactMap { $0 }
         return VStack(alignment: .leading, spacing: 0) {
-            WMText((work.genres.first ?? work.kind.displayName).uppercased(), 8.6, 800, color: PlayarrStyle.pink, lh: 13, ls: 1.1)
+            WMText((work.genres.first ?? work.kind.displayName).uppercased(), 9.28, 860, color: WM.previewKicker, lh: 12, ls: 1.1)
                 .padding(.bottom, 20)
             let isPad = UIDevice.current.userInterfaceIdiom == .pad
             let titleSize: CGFloat = isPad ? min(max(35.2, viewportWidth * 0.036), 80) : 42
@@ -728,6 +768,7 @@ struct LibraryView: View {
                             .font(WM.font(titleSize, titleWeight))
                             .tracking(titleTracking)
                             .foregroundStyle(PlayarrStyle.ink)
+                            .parityRenderedText(line, role: "heading", size: titleSize, weight: titleWeight, color: PlayarrStyle.ink)
                             .lineLimit(1)
                             .fixedSize(horizontal: false, vertical: true)
                             .frame(height: titleSize * 0.9, alignment: .top)
@@ -735,20 +776,25 @@ struct LibraryView: View {
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(work.title)
+                .accessibilityAddTraits(.isHeader)
             } else {
                 Text(work.title)
                     .font(WM.font(titleSize, titleWeight))
                     .tracking(titleTracking)
                     .lineSpacing(pitchCorrection)
                     .foregroundStyle(PlayarrStyle.ink)
+                    .parityRenderedText(work.title, role: "heading", size: titleSize, weight: titleWeight, color: PlayarrStyle.ink)
                     .lineLimit(isPad ? nil : 3)
                     .frame(width: isPad ? titleWidth : nil, alignment: .leading)
                     .frame(maxWidth: isPad ? nil : 215, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: isPad)
                     .padding(.bottom, pitchCorrection)
+                    .accessibilityAddTraits(.isHeader)
             }
-            WMText(meta, 10, 600, color: PlayarrStyle.inkSoft, lh: 15)
-                .padding(.top, 26)
+            HStack(spacing: 12.8) {
+                ForEach(metaItems, id: \.self) { WMText($0, 9.92, 600, color: WM.previewInk, lh: 14) }
+            }
+            .padding(.top, 26)
             if let overview = work.overview {
                 let overviewSize: CGFloat = isPad ? min(max(16 * 0.64, viewportWidth * 0.0072), 16 * 0.92) : 11.5
                 let overviewFont = isPad
@@ -766,8 +812,9 @@ struct LibraryView: View {
                 let overviewLineHeight = overviewFont?.lineHeight ?? overviewSize * 1.36
                 Text(overview)
                     .font(isPad ? WM.font(overviewSize, 600) : WM.font(11.5, 500))
-                    .foregroundStyle(isPad ? WM.detailMuted : PlayarrStyle.inkSoft)
+                    .foregroundStyle(isPad ? WM.previewInk : PlayarrStyle.inkSoft)
                     .lineSpacing(isPad ? max(0, overviewSize * 1.58 - overviewLineHeight) : 2.5)
+                    .parityRenderedText(overview, role: "text", size: isPad ? overviewSize : 11.5, weight: isPad ? 600 : 500, color: isPad ? WM.previewInk : PlayarrStyle.inkSoft)
                     .lineLimit(5)
                     .frame(maxWidth: isPad ? overviewWidth : nil, alignment: .leading)
                     .padding(.top, 20)
@@ -780,14 +827,14 @@ struct LibraryView: View {
     private func tabletHeader(proxy: GeometryProxy) -> some View {
         let scale = proxy.size.width / 1366
         return ZStack(alignment: .topLeading) {
-            PlayarrBackButton(action: goHome).offset(x: 122 * scale, y: 55 * scale)
+            PlayarrBackButton(action: goHome).offset(x: 120.84 * scale, y: 53.23 * scale)
             WMTitleWithDetail(
                 detail: viewModel.total.map { "\($0.formatted(.number.grouping(.automatic))) \(viewModel.selectedKind == .artist ? "artists" : "titles")" },
-                maxWidth: max(0, (proxy.size.width > 1100 ? proxy.size.width * 0.24 : proxy.size.width * 0.6) - 182 * scale - 4), size: 9.92, gap: 15
+                maxWidth: max(0, (proxy.size.width > 1100 ? proxy.size.width * 0.24 : proxy.size.width * 0.6) - 181.23 * scale - 4), size: 9.92, gap: 15
             ) {
-                WMText(title, max(19.2, 24 * scale), 520, lh: 36, ls: -1)
+                WMText(title, 23.91 * scale, 580, lh: 32, ls: -1, role: "heading")
             }
-            .offset(x: 182 * scale, y: 57 * scale)
+            .offset(x: 181.23 * scale, y: 59.23 * scale)
             HStack {
                 Spacer()
                 PlayarrHeaderPill(label: "Filters", systemImage: "slider.horizontal.3") { showingFilters = true }
@@ -842,7 +889,7 @@ struct LibraryView: View {
                     Image(systemName: "line.3.horizontal.decrease.circle")
                         .frame(width: 42, height: 42)
                 }
-                .buttonStyle(.plain)
+                .parityButtonStyle(.plain)
                 .foregroundStyle(PlayarrStyle.inkSoft)
             } else {
                 PlayarrHeaderPill(label: "Filters", systemImage: "slider.horizontal.3", iconOnly: phone) { showingFilters = true }
@@ -973,5 +1020,35 @@ private struct LibraryWorkFrameKey: PreferenceKey {
     let apiClient = PreviewAPIClient()
     NavigationStack {
         LibraryView(kind: .movie, apiClient: apiClient, downloadRepository: DownloadRepository(apiClient: apiClient))
+    }
+}
+
+/// The alphabet rail's backing: opaque on a phone, a fade into the page on iPad. One stop list draws it and is recorded for the export.
+private struct RailPaint: ViewModifier {
+    let phone: Bool
+    let scheme: ColorScheme
+
+    private var stops: [Gradient.Stop] {
+        if scheme == .dark {
+            return [.init(color: .clear, location: 0), .init(color: PlayarrStyle.surface.opacity(0.92), location: 0.5), .init(color: PlayarrStyle.surface, location: 1)]
+        }
+        let frost = Color(red: 239.64 / 255, green: 238.2 / 255, blue: 238.68 / 255)
+        return [
+            .init(color: .clear, location: 0),
+            .init(color: frost.opacity(0.68), location: 0.12),
+            .init(color: frost.opacity(0.88), location: 0.34),
+            .init(color: frost.opacity(0.96), location: 0.62),
+            .init(color: frost, location: 1),
+        ]
+    }
+
+    func body(content: Content) -> some View {
+        if phone {
+            content.background(PlayarrStyle.surface.opacity(0.96))
+        } else {
+            content
+                .background(LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+                .parityGradient(stops, from: .leading, to: .trailing)
+        }
     }
 }

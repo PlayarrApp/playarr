@@ -46,18 +46,18 @@ struct YourDataView: View {
             Button { pickingFile = true } label: {
                 HStack(spacing: 4) {
                     Text("Choose File")
-                        .font(WM.font(11, 400)).foregroundStyle(WM.ink)
+                        .wm(11, 400, color: WM.ink, text: "Choose File").foregroundStyle(WM.ink)
                         .padding(.horizontal, 6).frame(height: 16)
                         .background(WM.artFill)
                         .overlay(RoundedRectangle(cornerRadius: 2).stroke(WM.muted, lineWidth: 1))
-                    Text("No file chosen").font(WM.font(11, 400)).foregroundStyle(WM.ink)
+                    Text("No file chosen").wm(11, 400, color: WM.ink, text: "No file chosen").foregroundStyle(WM.ink)
                     Spacer()
                 }
                 .padding(.horizontal, 8).padding(.top, 4)
                 .frame(width: 318, height: 48, alignment: .topLeading)
                 .overlay(Rectangle().stroke(WM.line.opacity(0.28), lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .offset(y: 561)
             fieldLabel("If progress already exists").offset(y: 636)
             Menu {
@@ -66,7 +66,7 @@ struct YourDataView: View {
             } label: {
                 HStack {
                     Text(model.keepExistingProgress ? "Always keep what is here" : "Keep whichever is newer")
-                        .font(WM.font(11, 400)).foregroundStyle(WM.muted)
+                        .wm(11, 400, color: WM.muted, text: model.keepExistingProgress ? "Always keep what is here" : "Keep whichever is newer").foregroundStyle(WM.muted)
                     Spacer()
                     Image(systemName: "chevron.down").font(.system(size: 9)).foregroundStyle(WM.muted)
                 }
@@ -133,7 +133,7 @@ struct YourDataView: View {
                     Text(message).font(.caption).foregroundStyle(PlayarrStyle.danger)
                 }
                 Button("Prepare my data") { Task { await model.startExport() } }
-                    .buttonStyle(PlayarrPrimaryButtonStyle())
+                    .parityButtonStyle(PlayarrPrimaryButtonStyle())
             case .working(let stage):
                 HStack(spacing: 10) { ProgressView(); Text(stage).font(.subheadline) }
                     .foregroundStyle(PlayarrStyle.inkSoft)
@@ -141,7 +141,7 @@ struct YourDataView: View {
                 Text("Ready: \(counts.watchProgress) watch records and \(counts.playlists) playlists.")
                     .font(.subheadline).foregroundStyle(PlayarrStyle.inkSoft)
                 ShareLink(item: url) { Label("Download", systemImage: "square.and.arrow.up") }
-                    .buttonStyle(PlayarrPrimaryButtonStyle())
+                    .parityButtonStyle(PlayarrPrimaryButtonStyle())
             }
         }
     }
@@ -155,14 +155,14 @@ struct YourDataView: View {
             case .idle:
                 importOptions
                 Button("Playarr data file (.zip)") { pickingFile = true }
-                    .buttonStyle(PlayarrPrimaryButtonStyle())
+                    .parityButtonStyle(PlayarrPrimaryButtonStyle())
             case .previewing:
                 HStack(spacing: 10) { ProgressView(); Text("Previewing...").font(.subheadline) }
             case .preview(let preview):
                 previewSummary(preview)
                 HStack {
                     Button("Apply import") { Task { await model.applyImport() } }
-                        .buttonStyle(PlayarrPrimaryButtonStyle())
+                        .parityButtonStyle(PlayarrPrimaryButtonStyle())
                     Button("Cancel", role: .cancel) { model.resetImport() }
                 }
             case .applying:
@@ -172,10 +172,10 @@ struct YourDataView: View {
                 if let unmatched {
                     ShareLink(item: unmatched) { Label("Download \(result.unmatchedTotal) unmatched records", systemImage: "square.and.arrow.down") }
                 }
-                Button("Done") { model.resetImport() }.buttonStyle(.bordered)
+                Button("Done") { model.resetImport() }.parityButtonStyle(.bordered)
             case .failed(let message):
                 Text(message).font(.caption).foregroundStyle(PlayarrStyle.danger)
-                Button("Try again") { model.resetImport() }.buttonStyle(.bordered)
+                Button("Try again") { model.resetImport() }.parityButtonStyle(.bordered)
             }
         }
     }

@@ -30,6 +30,8 @@ function ThemeTokens(mode as String) as Object
             ink: &h382621FF
             inkSoft: &h443A40FF
             inkMuted: &h4D4248FF
+            heroSoft: &h4F3F3BFF
+            cardFocusInk: &h000000FF
             ' --accent, --accent-soft, --on-accent
             accent: &h4D4248FF
             accentSoft: &hC5B8BDFF
@@ -62,6 +64,13 @@ function ThemeTokens(mode as String) as Object
             panel: &hEFEEEEFF
             ' Right-hand drawer fill (web Drawer panel over the page).
             drawerPanel: &hF3F3F4FF
+            ' Opaque base under the drawer wash (the web panel blends translucent white over the page; the wash bitmap carries the tint).
+            drawerBase: &hFEFEFEFF
+            agendaHead: &hFBFAF9FF
+            badgeDefault: &hEFEDEDFF
+            badgeAvailable: &hE2EFE8FF
+            badgeUpcoming: &hF5DEE2FF
+            badgeMissing: &hE8DEDDFF
             homeRailFrost: &hF0EEEFff
             ' Status chip tint (.calendar-badge): rgba(91,127,209,.24), the same in both themes.
             statusTint: &h5B7FD13D
@@ -75,7 +84,7 @@ function ThemeTokens(mode as String) as Object
             playerPill: &h0C0A0B94
             playerTrack: &hFFFFFF33
             playerBuffered: &hFFFFFF57
-            playerSeparator: &h776B71FF
+            playerSeparator: &hA5969EFF
             playerScrim: &h000000EB
         }
     end if
@@ -87,6 +96,8 @@ function ThemeTokens(mode as String) as Object
         ink: &hF4F0F1FF
         inkSoft: &hCDC1C6FF
         inkMuted: &hC2B5BBFF
+        heroSoft: &hDAD6D7FF
+        cardFocusInk: &hFFFFFFFF
         accent: &hDFDCDDFF
         accentSoft: &h675961FF
         onAccent: &h211D21FF
@@ -110,6 +121,12 @@ function ThemeTokens(mode as String) as Object
         focusRing: &hFFFFFFFF
         panel: &h282227FF
         drawerPanel: &h221D22FF
+        drawerBase: &h221D22FF
+        agendaHead: &h151315FF
+        badgeDefault: &h2C2A2CFF
+        badgeAvailable: &h2A342EFF
+        badgeUpcoming: &h341B23FF
+        badgeMissing: &h392C2FFF
         homeRailFrost: &h282327FF
         statusTint: &h5B7FD13D
         ' Player chrome is the same over video in both themes: white ink on a dark scrim (global.css .player-*).
@@ -122,7 +139,7 @@ function ThemeTokens(mode as String) as Object
         playerPill: &h0C0A0B94
         playerTrack: &hFFFFFF33
         playerBuffered: &hFFFFFF57
-        playerSeparator: &h776B71FF
+        playerSeparator: &hA5969EFF
         playerScrim: &h000000EB
     }
 end function
@@ -215,6 +232,7 @@ sub ThemeApplyNode(node as Object, tokens as Object)
     kind = node.subtype()
     if kind = "Poster"
         node.blendColor = colour
+        if Instr(1, node.id, "@") > 0 then A11yStamp(node, true)
     else
         node.color = colour
     end if
@@ -228,7 +246,7 @@ end sub
 
 sub ThemeApplyWalk(node as Object, tokens as Object)
     kind = node.subtype()
-    if kind = "Label"
+    if kind = "Label" or kind = "WebLabel"
         ThemeBindRole(node, "color", true)
         ThemeApplyNode(node, tokens)
     else if kind = "Rectangle"
@@ -352,4 +370,246 @@ function Theme() as object
             easing: "inOutCubic"
         }
     }
+end function
+
+' Semantics ride on node ids as `a11y|role|radius[@rrggbbaa[~baked]]|name` (ECP query/app-ui prints ids). The optional @rrggbbaa is the colour the
+' app tints the node's bitmap with, alpha included, so the export composites the colour the app declared instead of reading JPEG pixels
+' back. ~baked is the alpha (0 to 255) the bitmap itself carries (the dock panels are white masks at 143), multiplied in.
+sub A11yStamp(node as Object, force = false as Boolean, baked = -1 as Integer)
+    id = node.id
+    if Left(id, 5) <> "a11y|" then return
+    if not force and Instr(1, id, "@") = 0 then return
+    parts = id.Split("|")
+    if parts.Count() < 4 then return
+    seg = parts[2]
+    if baked < 0 and Instr(1, seg, "~") > 0 then baked = Val(seg.Split("~")[1], 10)
+    radius = seg.Split("@")[0]
+    ' The corner radius is the mask the bitmap really is (round-r<R>.9.png), whatever radius the caller asked for.
+    if node.hasField("uri") and node.uri <> invalid
+        u = node.uri
+        k = Instr(1, u, "-r")
+        if k > 0 and Right(u, 6) = ".9.png"
+            radius = Mid(u, k + 2, Len(u) - k - 7)
+        end if
+    end if
+    ' RRGGBBAA as bytes: a colour with the top bit set is a negative Integer, so split it into bytes before formatting.
+    c& = node.blendColor
+    if c& < 0 then c& = c& + 4294967296&
+    alpha = c& mod 256
+    if baked >= 0 then alpha = Int(alpha * baked / 255 + 0.5)
+    hex = ""
+    for shift = 3 to 1 step -1
+        divisor& = 256&
+        for k = 2 to shift
+            divisor& = divisor& * 256&
+        end for
+        b = Int(c& / divisor&) mod 256
+        hex = hex + Right("0" + StrI(b, 16), 2)
+    end for
+    hex = hex + Right("0" + StrI(alpha, 16), 2)
+    suffix = ""
+    if baked >= 0 then suffix = "~" + baked.ToStr()
+    name = parts[3]
+    for i = 4 to parts.Count() - 1
+        name = name + "|" + parts[i]
+    end for
+    node.id = "a11y|" + parts[1] + "|" + radius + "@" + hex + suffix + "|" + name
+end sub
+
+' ---- Web card geometry at the Roku stage (1920 x 1080, zoom 1) ----
+' Source: clients/tv-web/web/src/styles/page-layout.css (:root card tokens) and global.css (.tv-home-rail).
+' Nothing here is fitted: each value is the CSS formula evaluated with --vw = 1920 / 100.
+
+' CSS clamp(lo, v, hi).
+function WebClamp(lo as Float, v as Float, hi as Float) as Float
+    if v < lo then return lo
+    if v > hi then return hi
+    return v
+end function
+
+' Blink lays boxes out in LayoutUnit, 1/64 px, rounded down (layout/layout_unit.h), so a laid-out width or gap is the CSS
+' value floored to 1/64 px. Radii are computed style values and stay unsnapped.
+function WebLayoutUnit(v as Float) as Float
+    return Int(v * 64.0) / 64.0
+end function
+
+' --vw on the 1920 px stage (tvStageScale.ts: viewport width / zoom / 100, zoom 1 at 1080 px high).
+function WebVw() as Float
+    return 1920.0 / 100.0
+end function
+
+' Distance between two Home rails (a .tv-media-track[data-track-spacing="section"] and the next), every term from global.css / page-layout.css in LayoutUnits:
+'   heading h2 line box   clamp(0.76rem, 0.92 * --vw, 1.18rem) at the inherited line-height 1.5
+'   heading margin-bottom clamp(12px, 1.6 * --viewport-unit, 20px)
+'   .tv-home-rail         padding-top 18px, the card, padding-bottom 24px, margin-bottom -24px (the last two cancel)
+'   card                  16:9 art, --card-copy-gap 0.72rem, one title line (--card-title-size at line-height 1.5); the detail line hangs out of flow
+'   --tv-track-gap-section clamp(62px, 8.4 * --viewport-unit, 108px)
+' (--viewport-unit is 1vh = 10.8 px on the 1080 px stage, 1rem is 16 px.) This is 365.859375.
+' --library-rail-top: clamp(128px, 15 * --viewport-unit, 174px), the padding above Home's first rail (.tv-home-rails.is-vertical-tracks).
+function WebLibraryRailTop() as Float
+    return WebClamp(128.0, 15.0 * 10.8, 174.0)
+end function
+
+' Top of the first Home card's art: the first track starts at --library-rail-top and the art follows the heading line box,
+' the heading margin-bottom and the rail's 18 px padding-top (the same terms WebHomeRailHeadingTop climbs back up).
+function WebHomeFirstArtTop() as Float
+    headingLine = WebLayoutUnit(1.5 * WebClamp(12.16, 0.92 * WebVw(), 18.88))
+    headingGap = WebLayoutUnit(WebClamp(12.0, 1.6 * 10.8, 20.0))
+    return WebLibraryRailTop() + headingLine + headingGap + 18.0
+end function
+
+function WebHomeRailPitch() as Float
+    unit = 10.8
+    headingLine = WebLayoutUnit(1.5 * WebClamp(12.16, 0.92 * WebVw(), 18.88))
+    headingGap = WebLayoutUnit(WebClamp(12.0, 1.6 * unit, 20.0))
+    art = WebLayoutUnit(WebCardWidth() * 9.0 / 16.0)
+    titleLine = WebLayoutUnit(1.5 * WebClamp(8.8, 0.62 * WebVw(), 12.48))
+    card = art + WebLayoutUnit(0.72 * 16.0) + titleLine
+    sectionGap = WebLayoutUnit(WebClamp(62.0, 8.4 * unit, 108.0))
+    return headingLine + headingGap + 18.0 + card + sectionGap
+end function
+
+' Card copy under the art (global.css .tv-title-card-copy): padding-top --card-copy-gap 0.72rem, then the title line at line-height 1.5 of
+' --card-title-size clamp(0.55rem, 0.62 * --vw, 0.78rem); in a rail the kind line follows with margin-top 0.16rem (.tv-media-track-scroll).
+function WebCardCopyGap() as Float
+    return WebLayoutUnit(0.72 * 16.0)
+end function
+
+function WebCardTitleLine() as Float
+    return WebLayoutUnit(1.5 * WebClamp(8.8, 0.62 * WebVw(), 12.48))
+end function
+
+' Top of the kind line below the card title's top: the title line plus the 0.16rem margin.
+function WebCardKindOffset() as Float
+    return WebCardTitleLine() + WebLayoutUnit(0.16 * 16.0)
+end function
+
+' Top of a Home rail heading's text box, `artTop` being the card art's top in the rail group. Going up from the art: .tv-home-rail
+' padding-top 18 px, the heading margin-bottom clamp(12px, 1.6 * --viewport-unit, 20px), the heading line box (h2 at line-height 1.5),
+' then the half-leading that places the text box inside its line (PlayarrTextTop).
+function WebHomeRailHeadingTop(artTop as Float) as Float
+    size = WebClamp(12.16, 0.92 * WebVw(), 18.88)
+    headingLine = WebLayoutUnit(1.5 * size)
+    headingGap = WebLayoutUnit(WebClamp(12.0, 1.6 * 10.8, 20.0))
+    lineTop = artTop - (18.0 + headingGap + headingLine)
+    return PlayarrTextTop(lineTop, size, headingLine)
+end function
+
+' --card-radius: clamp(8px, calc(0.65 * var(--vw)), 13px) = 12.48.
+function WebCardRadius() as Float
+    return WebClamp(8.0, 0.65 * WebVw(), 13.0)
+end function
+
+' .tv-home-rail gap: clamp(14px, calc(1.3 * var(--vw)), 26px) = 24.953125 (LayoutUnit).
+function WebRailGap() as Float
+    return WebLayoutUnit(WebClamp(14.0, 1.3 * WebVw(), 26.0))
+end function
+
+' --card-w (page-layout.css): (--card-rail-vw * --vw - --card-pad-left - --card-pad-right - (--card-cols - 1) * --card-grid-gap) / --card-cols
+' with --card-rail-vw 62, --card-cols 3, --card-grid-gap clamp(14px, 1.35 * --vw, 28px),
+' --card-pad-left = --library-rail-left = clamp(28px, 2.8 * --vw, 54px) (no safe inset on the Roku stage),
+' --card-pad-right = --library-rail-right = --directory-controls-edge (clamp(5px, 0.65 * --vw, 14px))
+'   + max(--directory-controls-width (clamp(48px, 3.6 * --vw, 62px)), --directory-alphabet-width 56px)
+'   + --directory-controls-gap (clamp(18px, 1.5 * --vw, 30px)). Result 327.17.
+function WebCardGridGapCss() as Float
+    return WebClamp(14.0, 1.35 * WebVw(), 28.0)
+end function
+
+' The laid-out grid gap (LayoutUnit floor of the CSS value).
+function WebCardGridGap() as Float
+    return WebLayoutUnit(WebCardGridGapCss())
+end function
+
+function WebCardWidth() as Float
+    vw = WebVw()
+    padLeft = WebClamp(28.0, 2.8 * vw, 54.0)
+    controlsWidth = WebClamp(48.0, 3.6 * vw, 62.0)
+    if controlsWidth < 56.0 then controlsWidth = 56.0
+    padRight = WebClamp(5.0, 0.65 * vw, 14.0) + controlsWidth + WebClamp(18.0, 1.5 * vw, 30.0)
+    cols = 3.0
+    return WebLayoutUnit((62.0 * vw - padLeft - padRight - (cols - 1.0) * WebCardGridGapCss()) / cols)
+end function
+
+' Left edge of the first grid card minus the 8 px grid inset: the stage rail starts at (100 - --card-rail-vw 62) vw = 38 vw
+' (page-layout.css) and the card column starts --card-pad-left (--library-rail-left, clamp(28px, 2.8 * --vw, 54px)) inside it.
+function WebGridLeft() as Float
+    return 38.0 * WebVw() + WebClamp(28.0, 2.8 * WebVw(), 54.0) - 8.0
+end function
+
+' ---- Browse grid pitch (page-layout.css .tv-title-grid-content) ----
+' Column pitch: card + --card-grid-gap (laid-out values).
+function WebGridPitchX() as Float
+    return WebCardWidth() + WebCardGridGap()
+end function
+
+' Row pitch: the card (16:9 art, --card-copy-gap 0.72rem, then the title line: --card-title-size clamp(0.55rem, 0.62 * --vw, 0.78rem) at the
+' inherited line-height 1.5) plus the grid row gap clamp(22px, 2.5 * --viewport-unit, 36px) (--viewport-unit is 1vh = 10.8 px).
+function WebGridPitchY() as Float
+    titleSize = WebClamp(8.8, 0.62 * WebVw(), 12.48)
+    return WebCardWidth() * 9.0 / 16.0 + 0.72 * 16.0 + 1.5 * titleSize + WebClamp(22.0, 2.5 * 10.8, 36.0)
+end function
+
+' MarkupGrid advances its columns by a whole-pixel pitch (a 353.08 px itemSize lays out at 353), so column `col` lands short of its web
+' x by col * (pitch - whole pitch). The card is moved inside its cell by that amount.
+function WebGridColumnShift(col as Integer) as Float
+    pitch = WebGridPitchX()
+    return col * (pitch - Int(pitch))
+end function
+
+' The grid advances each row by the whole-pixel pitch (itemSize is laid out at Int(pitch): row 3 of a 240.41 pitch sits at 720, not 721), while the web
+' places row `row` at row * pitch in LayoutUnits (1/64 px; the card top of row 1 is 402.41, not 402). The card moves down by the difference
+' (the grid's own y is a whole pixel).
+function WebGridRowShift(row as Integer) as Float
+    return WebLayoutUnit(row * WebGridPitchY()) - row * Int(WebGridPitchY())
+end function
+
+' Home rail cell: the card plus the 8 px focus-ring inset PosterCard keeps on each side (cardContentInsetX) = 343. Pitch stays web card + rail gap.
+function WebRailCellWidth() as Float
+    return Int(WebCardWidth() + 0.5) + 16.0
+end function
+
+' The nav link is a 64 px box centred in its 67.2 px dock item (.app-nav item box minus the link box, halved), the same inset on both axes.
+function WebNavHitInset() as Float
+    return (67.2 - 64.0) / 2.0
+end function
+
+' .tv-directory .tv-alphabet: top clamp(214px, calc(25 * var(--viewport-unit)), 286px) + padding-top 8px (the column is unscrolled, margin-top auto
+' is 0 when the letters overflow), --viewport-unit is 1vh = 10.8 px on the 1080 px stage.
+function WebAlphabetTop() as Float
+    return WebClamp(214.0, 25.0 * 10.8, 286.0) + 8.0
+end function
+
+' ---- Left details panel (DetailsPanel: .tv-library-preview / .tv-title-panel, global.css) ----
+' The panel box starts at top: 24% of the 1080 px stage; every size below is the CSS clamp evaluated at --vw 19.2 and
+' --viewport-unit 10.8, laid out in LayoutUnits (1/64 px, floored). line-height is inherited as 1.5 unless the rule sets one.
+function WebPanelTop() as Float
+    return WebLayoutUnit(0.24 * 1080.0)
+end function
+
+' .tv-provider font-size clamp(0.58rem, 0.64 * --vw, 0.78rem) = 12.288.
+function WebPanelKickerSize() as Float
+    return WebClamp(9.28, 0.64 * WebVw(), 12.48)
+end function
+
+function WebPanelKickerLineHeight() as Float
+    return WebLayoutUnit(1.5 * WebPanelKickerSize())
+end function
+
+' Top of the title's first line box: the kicker line plus its margin-bottom clamp(18px, 2.4 * --viewport-unit, 34px).
+function WebPanelTitleLineTop() as Float
+    return WebPanelTop() + WebPanelKickerLineHeight() + WebLayoutUnit(WebClamp(18.0, 2.4 * 10.8, 34.0))
+end function
+
+' h2 line-height 0.9 of the 69.12 px title (font-size clamp(2.2rem, 3.6 * --vw, 5rem)).
+function WebPanelTitleLineHeight() as Float
+    return WebLayoutUnit(0.9 * WebClamp(35.2, 3.6 * WebVw(), 80.0))
+end function
+
+' .tv-preview-overview font-size clamp(0.64rem, 0.72 * --vw, 0.92rem) = 13.824, line-height 1.58, margin-top clamp(16px, 2 * --viewport-unit, 28px).
+function WebPanelOverviewSize() as Float
+    return WebClamp(10.24, 0.72 * WebVw(), 14.72)
+end function
+
+function WebPanelOverviewLineHeight() as Float
+    return WebLayoutUnit(1.58 * WebPanelOverviewSize())
 end function

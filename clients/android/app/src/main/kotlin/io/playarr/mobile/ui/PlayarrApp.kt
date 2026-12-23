@@ -11,7 +11,7 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -42,8 +42,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import io.playarr.shared.designsystem.page.Surface
+import io.playarr.shared.designsystem.page.Text
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.runtime.Composable
@@ -491,7 +491,16 @@ fun PlayarrApp(
         }
     }
     val stage: @Composable (@Composable () -> Unit) -> Unit = { content ->
-        if (stageScale == 1f) content() else CompositionLocalProvider(
+        if (stageScale == 1f && !isTelevision) {
+            // A web viewport is a whole number of css px wide (390 for this phone), so css px is the physical width over that
+            // whole width; the platform's density rounds to a dpi and leaves it 0.01 % off, which flips half-pixel edges.
+            val cssDensity = webViewportDensity(
+                androidx.compose.ui.platform.LocalContext.current.resources.displayMetrics.widthPixels,
+                androidx.compose.ui.platform.LocalDensity.current,
+            )
+            androidx.compose.runtime.SideEffect { PlayarrLayoutExport.cssDensity = cssDensity.density }
+            CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides cssDensity, content = content)
+        } else if (stageScale == 1f) content() else CompositionLocalProvider(
             androidx.compose.ui.platform.LocalDensity provides stageDensity,
             androidx.compose.ui.platform.LocalConfiguration provides stageConfiguration,
             LocalStageScale provides stageScale,
@@ -1763,4 +1772,10 @@ private fun PlayarrMark() {
         Spacer(Modifier.width(14.dp))
         Text("Playarr", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
     }
+}
+
+/** [base] with its density set so the physical width is a whole number of css px, as a web viewport is. */
+internal fun webViewportDensity(widthPx: Int, base: Density): Density {
+    val cssWidth = Math.round(widthPx / base.density)
+    return if (cssWidth <= 0) base else Density(widthPx.toFloat() / cssWidth, base.fontScale)
 }

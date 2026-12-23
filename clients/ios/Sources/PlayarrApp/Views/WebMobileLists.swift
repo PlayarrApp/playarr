@@ -13,8 +13,7 @@ private struct WMListPage<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let phone = PlayarrLayout.isPhone(proxy.size)
-            ZStack(alignment: .topLeading) {
-                WM.page.ignoresSafeArea()
+            ZStack(alignment: .topLeading) { // the page fill is the background below: one fill per screen
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 9.6) { content() }
                         .padding(.leading, phone ? 16 : max(102, proxy.size.width * 0.08))
@@ -31,12 +30,13 @@ private struct WMListPage<Content: View>: View {
                 PlayarrBackButton(action: onBack)
                     .offset(x: phone ? PlayarrPageTokens.gutter : max(102, proxy.size.width * 0.08) - 52, y: top + 1)
                 // Web: the heading row is 44 pt tall (the back button) with the title line box centred in it.
-                WMText(title, 21.6, 580, lh: 44, ls: -0.972)
-                    .offset(x: phone ? 68 : max(102, proxy.size.width * 0.08), y: top - 2)
+                WMText(title, 21.6, 580, lh: 44, ls: -0.972, role: "heading")
+                    .offset(x: phone ? 70 : max(102, proxy.size.width * 0.08), y: top - 2)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
-        .background(WM.page.ignoresSafeArea())
+        .background(WMPageFill())
+        .parityFill(WM.page)
         .ignoresSafeArea(edges: .vertical)
         .webGutter()
         .navigationBarHidden(true)
@@ -65,7 +65,7 @@ private struct WMListMeta: View {
 
     var body: some View {
         Text(parts.joined(separator: "   "))
-            .font(WM.font(12.3, 400))
+            .wm(12.3, 400, color: WM.muted, text: parts.joined(separator: "   "))
             .foregroundStyle(WM.muted)
             .lineLimit(1)
     }
@@ -77,7 +77,7 @@ private struct WMListNote: View {
 
     var body: some View {
         Text(text)
-            .font(WM.font(8.8, 400))
+            .wm(8.8, 400, color: tone, text: text)
             .foregroundStyle(tone)
     }
 }
@@ -99,10 +99,10 @@ private struct WMListEmpty: View {
     private var errorBody: some View {
         VStack(spacing: 8) {
             Text(title)
-                .font(WM.font(17.6, 650))
+                .wm(17.6, 650, color: isError ? WM.pink : WM.ink, text: title)
                 .foregroundStyle(isError ? WM.pink : WM.ink)
             Text(description)
-                .font(WM.font(12.3, 400))
+                .wm(12.3, 400, color: WM.muted, text: description)
                 .foregroundStyle(WM.muted)
         }
         .multilineTextAlignment(.center)
@@ -123,7 +123,7 @@ private struct WMPrimaryPill: View {
 
     var body: some View {
         Text(label)
-            .font(WM.font(15, 400))
+            .wm(15, 400, color: WM.ink, text: label)
             .foregroundStyle(WM.ink)
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
@@ -138,7 +138,7 @@ private struct WMSmallPill: View {
 
     var body: some View {
         Text(label)
-            .font(WM.font(7.68, 400))
+            .wm(7.68, 400, color: WM.ink, text: label)
             .foregroundStyle(WM.ink)
             .padding(.horizontal, 14.4)
             .frame(height: 34)
@@ -264,7 +264,7 @@ struct WatchlistView: View {
             Button { Task { await model.remove(entry) } } label: {
                 WMSmallPill(label: "Remove from watchlist")
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
         }
     }
 
@@ -280,7 +280,7 @@ struct WatchlistView: View {
             } label: {
                 WMText(title.title, 10.88, 700, lh: 16.3)
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
         } else {
             WMText(title.title, 10.88, 700, lh: 16.3)
         }
@@ -307,13 +307,13 @@ struct WatchlistView: View {
             } label: {
                 WMPrimaryPill(label: primary.label)
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
         } else if primary?.action == "request" {
             let done = model.requested.contains(entry.title.titleKey)
             Button { Task { await model.request(entry) } } label: {
                 WMSmallPill(label: done ? "Requested" : "Request")
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .disabled(done)
         }
     }

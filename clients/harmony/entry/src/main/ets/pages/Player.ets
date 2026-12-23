@@ -105,7 +105,7 @@
  * `isApiOk` from `net/ApiResult.ets`.
  */
 
-import { nunito } from '../design/Typography';
+import { nunito, nunitoAt, webLineHeight } from '../design/Typography';
 import { window } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { media } from '@kit.MediaKit';
@@ -138,7 +138,7 @@ import type { PlayerAction } from '../player/PlayerInput';
 
 import { chromeMounted, resolveBack } from '../core/PlayerStage.ts';
 import { resolveDurationMs, reportedPositionMs, clampSeekTargetMs, resumeStartMs } from '../core/PlaybackMath.ts';
-import type { PlaybackInfoResponse, SubtitleTrack } from '../core/Types/Playback.ts';
+import type { PlaybackInfoResponse, QualityOption, SubtitleTrack } from '../core/Types/Playback.ts';
 import type { Work } from '../core/Types/Work.ts';
 import {
   EndOfPlaybackMachine,
@@ -180,15 +180,22 @@ const UI_TICK_INTERVAL_MS: number = 500;
 /** brief 9 Slice 7 / player/PlayerInput.ets: "Seek amount is +/-10 s." */
 /** The negotiated quality's name for the control bar ('' when the server offers no choice). */
 function qualityLabelOf(info: PlaybackInfoResponse): string {
-  if (info.quality_options.length < 2) {
+  if (!isTvMetrics() && info.quality_options.length < 2) {
     return '';
   }
+  // web `qualityDisplayLabel` on every client (the phone's control bar shows the same text): the original reads "Original · 0.3 Mbps"
+  // (one decimal, none under 0.05), or "Original"
+  let chosen: QualityOption | undefined = undefined;
   for (const option of info.quality_options) {
-    if (option.id === info.selected_quality_id) {
-      return option.label;
+    if (option.id === info.selected_quality_id || chosen === undefined) {
+      chosen = option;
     }
   }
-  return '';
+  if (chosen === undefined || chosen.id === 'original') {
+    const bps: number = chosen !== undefined && chosen.video_bitrate_bps !== null ? chosen.video_bitrate_bps : 0;
+    return bps >= 50000 ? 'Original \u00b7 ' + (bps / 1000000).toFixed(1) + ' Mbps' : 'Original';
+  }
+  return chosen.label;
 }
 
 /** Plain facts about how the negotiated stream reaches this device, for the info drawer. */
@@ -239,7 +246,7 @@ const OVERLAY_TEXT_SIZE_TOUCH: number = 15;
  * background or text would be a real bug, not just an inconsistency: a
  * LIGHT-mode ink colour rendered over this page's fixed-dark background
  * would have little or no contrast. */
-const PLAYER_BG: RgbaColor = { r: 8, g: 6, b: 8, a: 1 };
+const PLAYER_BG: RgbaColor = { r: 0, g: 0, b: 0, a: 1 }; // web's stage is pure black
 const PLAYER_TEXT_PRIMARY: RgbaColor = { r: 255, g: 255, b: 255, a: 1 };
 
 /** This page's own three states, distinct from `media.AVPlayerState`
@@ -614,6 +621,9 @@ struct Player {
     );
     this.reporter = reporter;
 
+    // what the negotiation says about the stream is shown as soon as it is known, not after the engine has attached the source
+    this.hasTracks = info.subtitle_tracks.length > 0 || info.audio_tracks.length > 1;
+    this.qualityLabel = qualityLabelOf(info);
     await this.controller.attachSource(info, options.startPositionMs);
     if (this.muted) {
       this.controller.setVolume(0);
@@ -1327,14 +1337,14 @@ struct Player {
           .height(this.overlayTextSize() * 2)
           .color(toResourceColor(PLAYER_TEXT_PRIMARY))
       } else {
-        Text(this.errorMessage).fontFamily(nunito(400))
-          .fontSize(this.overlayTextSize())
+        Text(this.errorMessage).fontFamily(nunitoAt(400, this.overlayTextSize()))
+          .fontSize(this.overlayTextSize()).lineHeight(webLineHeight(this.overlayTextSize())).halfLeading(true)
           .fontColor(toResourceColor(PLAYER_TEXT_PRIMARY))
           .textAlign(TextAlign.Center)
           .padding({ left: Spacing.xl, right: Spacing.xl })
 
-        Text('Retry').fontFamily(nunito(700))
-          .fontSize(this.overlayTextSize())
+        Text('Retry').fontFamily(nunitoAt(700, this.overlayTextSize()))
+          .fontSize(this.overlayTextSize()).lineHeight(webLineHeight(this.overlayTextSize())).halfLeading(true)
           .fontWeight(FontWeight.Bold)
           .fontColor(toResourceColor(PLAYER_TEXT_PRIMARY))
           .padding({ left: Spacing.lg, right: Spacing.lg, top: Spacing.sm, bottom: Spacing.sm })
@@ -1437,14 +1447,15 @@ struct Player {
         })
           .width('100%')
           .height('100%')
+          .accessibilityText('Video playback surface').accessibilityRole(AccessibilityRoleType.VIDEO) // web: the video element carries this name
 
         if (this.phase !== 'ready') {
           this.loadingOrErrorOverlay()
         }
 
         if (this.phase === 'ready' && this.subtitleCueText.length > 0) {
-          Text(this.subtitleCueText).fontFamily(nunito(400))
-            .fontSize(isTvMetrics() ? tv(SUBTITLE_FONT_SIZE) : SUBTITLE_FONT_SIZE)
+          Text(this.subtitleCueText).fontFamily(nunitoAt(400, isTvMetrics() ? tv(SUBTITLE_FONT_SIZE) : SUBTITLE_FONT_SIZE))
+            .fontSize(isTvMetrics() ? tv(SUBTITLE_FONT_SIZE) : SUBTITLE_FONT_SIZE).lineHeight(webLineHeight(isTvMetrics() ? tv(SUBTITLE_FONT_SIZE) : SUBTITLE_FONT_SIZE)).halfLeading(true)
             .fontColor(toResourceColor(PLAYER_TEXT_PRIMARY))
             .textAlign(TextAlign.Center)
             .backgroundColor(toResourceColorWithAlpha(PLAYER_BG, 0.7))

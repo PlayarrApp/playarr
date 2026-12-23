@@ -10,7 +10,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,14 +19,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import io.playarr.shared.designsystem.page.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -39,6 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.TextUnit
 import io.playarr.shared.designsystem.theme.PlayarrWebTheme
 
@@ -109,11 +110,16 @@ internal fun PlayarrPageHeaderRow(
     // Web phone: the 21.6 px title used by Search, Settings and the detail pages (library headers use 17.6 px).
     val large = spec.largeTitle || spec.variant == PlayarrHeaderVariant.Detail || !tv
     val subtitle = spec.detail
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val titleStyle = androidx.compose.material3.LocalTextStyle.current.merge(
+        androidx.compose.ui.text.TextStyle(fontSize = 33.6.sp, fontWeight = FontWeight(580), letterSpacing = (-1.512).sp, lineHeight = 50.sp),
+    )
     val reservedStartPx = if (tv) with(density) { (PlayarrClockReservedStart - metrics.start).roundToPx() } else null
     SubcomposeLayout(modifier) { constraints ->
         val loose = Constraints()
-        val backSize = metrics.controlWidth.roundToPx()
-        val backHeight = metrics.control.roundToPx()
+        // Phone: Back is a css box whose two edges a browser snaps from their summed positions (left `--page-start`, top 14 + 2).
+        val backSize = if (tv) metrics.controlWidth.roundToPx() else (Math.round((metrics.start + metrics.controlWidth).value * density.density) - Math.round(metrics.start.value * density.density))
+        val backHeight = if (tv) metrics.control.roundToPx() else (Math.round((PHONE_TOP_INSET_CSS + metrics.headerTop.value + metrics.control.value) * density.density) - Math.round((PHONE_TOP_INSET_CSS + metrics.headerTop.value) * density.density))
         val gap = metrics.headerGap.roundToPx()
         val back = spec.back?.let { b ->
             subcompose("back") {
@@ -125,9 +131,10 @@ internal fun PlayarrPageHeaderRow(
                         contentDescription = b.label,
                         active = spec.backActive,
                         focusScale = if (spec.backActive) 1.055f else 1f,
+                        detailPage = b.asButton,
                     ) {
                         // Web draws the arrow as the text glyph "←" at 12.8 px, weight 720.
-                        Text("←", color = if (spec.backActive) palette.background else palette.inkSoft, fontSize = 12.8.sp, fontWeight = FontWeight(720))
+                        Text("←", color = if (spec.backActive) palette.background else palette.inkSoft, fontSize = 12.8.sp, fontWeight = FontWeight(720), modifier = Modifier.offset(y = (-0.8).dp))
                     }
                 }
             }.first().measure(Constraints.fixed(backSize, backHeight))
@@ -139,10 +146,11 @@ internal fun PlayarrPageHeaderRow(
             Text(
                 title,
                 color = palette.ink,
-                fontSize = if (tv) 33.6.sp else if (large) 21.6.sp else 17.6.sp,
+                // Web `.tv-library-heading h1`: clamp(19.2, 1.75 vw, 37.6) css px, -0.045em, line height the control height.
+                fontSize = if (tv) (1.75f * metrics.vw).coerceIn(19.2f, 37.6f).div(metrics.stage).sp else if (large) 21.6.sp else 17.6.sp,
                 fontWeight = FontWeight(580),
-                letterSpacing = if (tv) (-1.512).sp else if (large) (-0.972).sp else (-0.792).sp,
-                lineHeight = if (tv) 50.sp else if (large) 32.4.sp else 26.4.sp,
+                letterSpacing = if (tv) (-0.045f * (1.75f * metrics.vw).coerceIn(19.2f, 37.6f) / metrics.stage).sp else if (large) (-0.972).sp else (-0.792).sp,
+                lineHeight = metrics.control.value.sp,
                 style = if (tv) androidx.compose.material3.LocalTextStyle.current else webText,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -150,7 +158,8 @@ internal fun PlayarrPageHeaderRow(
             )
         }.first().measure(loose.copy(maxWidth = titleMax.coerceAtMost(constraints.maxWidth)))
         val separator = (if (tv) 47.04.dp else 10.dp).roundToPx()
-        val titleEnd = backWidth + backGap + titleP.width
+        // Television: the title's CSS box ends after its last glyph and that glyph's (negative) tracking; Compose counts whole pixels and not the trailing tracking.
+        val titleEnd = backWidth + backGap + (if (tv) titleP.width.coerceAtMost(measurer.measure(title, titleStyle, softWrap = false, maxLines = 1).let { m -> (m.getLineRight(0) - m.getLineLeft(0) - 1.512f).roundToInt() }) else titleP.width)
         val probe = subtitle?.takeIf { tv || !spec.countLine }?.let {
             subcompose("probe") { if (tv) PlayarrTvInlineSubtitle(it) else PlayarrBreadcrumbText(it, phone = true) }.first().measure(loose)
         }
@@ -196,17 +205,14 @@ internal fun PlayarrPageHeaderRow(
         val backHeightPx = back?.height ?: 0
         val rowHeight = maxOf(backHeightPx, titleP.height)
         val width = maxOf(titleEnd + (inline?.width ?: 0), backWidth + backGap + (wrapped?.width ?: 0))
-        val subtitleGap = (if (tv) 5.6.dp else 6.dp).roundToPx()
+        // Web `.is-detail-wrapped` block: gap 0.35rem (5.6 px) between title and detail, then the detail's 0.4rem (6.4 px) top padding.
+        val subtitleGap = (if (tv) 5.6.dp else (5.6 + 6.4).dp).roundToPx()
         val height = rowHeight + (wrapped?.let { it.height + subtitleGap } ?: 0)
         layout(width.coerceAtMost(constraints.maxWidth.coerceAtLeast(width)), height) {
             back?.placeRelative(0, (rowHeight - back.height) / 2)
-            // Web phone, measured against the live page at 719 x 1558: the 17.6 px title's glyphs sit 2 px (1.1 dp) and the
-            // 21.6 px title's 7 px (3.8 dp) lower than a centred line box puts them; the count line follows 2 px (1.1 dp) further down.
-            // Pages with a Filters or other action beside the title (library, search, calendar) sit 2 px low; the rest (detail, settings) 7 px.
-            val titleDrop = if (tv) 0 else (if (spec.actions.isEmpty() && large) 3.8.dp else 1.1.dp).roundToPx()
-            titleP.placeRelative(backWidth + backGap, (rowHeight - titleP.height) / 2 + titleDrop)
+            titleP.placeRelative(backWidth + backGap, (rowHeight - titleP.height) / 2)
             inline?.placeRelative(titleEnd, (rowHeight - inline.height) / 2)
-            wrapped?.placeRelative(backWidth + backGap, rowHeight + subtitleGap + (if (tv) 0 else titleDrop + 1.1.dp.roundToPx()))
+            wrapped?.placeRelative(backWidth + backGap, rowHeight + subtitleGap + (if (tv) (if (metrics.stage != 1f) metrics.css(4.1f).dp.roundToPx() else 0) else 0))
         }
     }
 }
@@ -214,13 +220,14 @@ internal fun PlayarrPageHeaderRow(
 /** Web television header subtitle beside the title: small, uppercase, the page ink (not the brand pink). */
 @Composable
 private fun PlayarrTvInlineSubtitle(text: String) {
+    val size = LocalPlayarrTvMetrics.current.subtitleSize
     Text(
         text.uppercase(),
         color = PlayarrWebTheme.palette.ink,
-        fontSize = 11.136.sp,
-        lineHeight = 16.sp,
+        fontSize = size.sp,
+        lineHeight = (size * 16f / 11.136f).sp,
         fontWeight = FontWeight(680),
-        letterSpacing = 0.501.sp,
+        letterSpacing = (0.045f * size).sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )
@@ -262,6 +269,7 @@ private fun PlayarrPhoneBackPill(
     contentDescription: String,
     active: Boolean,
     focusScale: Float,
+    detailPage: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val palette = PlayarrWebTheme.palette
@@ -277,6 +285,7 @@ private fun PlayarrPhoneBackPill(
             modifier = Modifier.size(metrics.controlWidth, metrics.control).graphicsLayer { scaleX = scale; scaleY = scale }
                 .then(if (below != null) Modifier.focusProperties { down = below } else Modifier)
                 .then(if (focused || focusScale > 1f) Modifier.playarrFocusRing(PlayarrRingShape.Round) else Modifier)
+                
                 .semantics { this.contentDescription = contentDescription },
             shape = androidx.compose.foundation.shape.CircleShape,
             color = if (active) palette.ink else palette.surfaceStrong.copy(alpha = 0.7f),
@@ -295,35 +304,32 @@ val LocalPlayarrBackFocus = androidx.compose.runtime.staticCompositionLocalOf<an
 @Composable
 private fun PlayarrRoundBackButton(back: PlayarrBack, active: Boolean) {
     val palette = PlayarrWebTheme.palette
-    val metrics = PlayarrPageTokens.Tv
+    val metrics = LocalPlayarrTvMetrics.current
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    // Settings opens with the back button focused: web fills it with the ink colour, scales it 1.056 and draws the
-    // 3 px ink outline 2 px outside it (`.ui-btn:focus-visible`).
-    val scale = if (active) 1.056f else if (focused) 1.1f else 1f
+    // Settings opens with the back button focused: the static web ref keeps the 0.7 surface fill and draws only the
+    // 3 px ink ring 2 px outside it (`.ui-btn:focus-visible`), no scale.
+    val scale = if (active) 1f else if (focused) 1.1f else 1f
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Surface(
             onClick = back.onBack,
             interactionSource = source,
             shape = CircleShape,
             // Web `a.ui-btn--icon`: rgba(33,29,33,.7) fill with a 1px ring and a text arrow.
-            color = if (active) palette.ink else palette.surfaceStrong.copy(alpha = 0.7f),
-            contentColor = if (active) palette.background else palette.inkSoft,
-            border = if (active) null else BorderStroke(1.dp, palette.pillBorder),
+            color = palette.surfaceStrong.copy(alpha = 0.7f),
+            contentColor = palette.inkSoft,
+            border = BorderStroke(1.dp, palette.pillBorder),
             modifier = Modifier
                 .size(metrics.controlWidth, metrics.control)
                 .then(LocalPlayarrBackFocus.current?.let { Modifier.focusRequester(it) } ?: Modifier)
-                .then(
-                    if (active) Modifier.drawBehind {
-                        drawCircle(palette.ink, radius = 29.9.dp.toPx(), style = Stroke(3.dp.toPx()))
-                    } else Modifier,
-                )
                 .graphicsLayer { scaleX = scale; scaleY = scale }
-                .then(if (focused && !active) Modifier.playarrFocusRing(PlayarrRingShape.Round) else Modifier)
+                .then(if (focused || active) Modifier.playarrFocusRing(PlayarrRingShape.Round) else Modifier)
+                
+                .parityShape(999f)
                 .semantics { contentDescription = back.label; role = Role.Button },
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Text("\u2190", fontSize = 17.28.sp, fontWeight = FontWeight(720))
+                Text("\u2190", fontSize = (0.9f * metrics.vw).coerceIn(12.8f, 17.6f).div(metrics.stage).sp, fontWeight = FontWeight(720))
             }
         }
     }

@@ -4,8 +4,16 @@ sub init()
         ThemeSetRole(ramp, "surface")
         ramp.blendColor = ThemeColor("surface")
     end for
-    ThemeSetRole(m.top.findNode("frostLight"), "homeRailFrost")
-    ThemeSetRole(m.top.findNode("frostDark"), "homeRailFrost")
+    solid = m.top.findNode("washLeftSolid")
+    ThemeSetRole(solid, "surface")
+    solid.color = ThemeColor("surface")
+    m.frostLight = m.top.findNode("frostLight")
+    m.frostDark = m.top.findNode("frostDark")
+    ThemeSetRole(m.frostLight, "homeRailFrost")
+    ThemeSetRole(m.frostDark, "homeRailFrost")
+    ' The frost is the web .tv-rail-surface background (a container painting a gradient): stamp it as a container box, as the card art backing does.
+    m.frostLight.id = "a11y|container|0|"
+    m.frostDark.id = "a11y|container|0|"
     m.global.observeField("themeMode", "onStageScrimTheme")
 end sub
 
@@ -15,9 +23,9 @@ sub onStageScrimTheme()
 end sub
 
 sub onFrostChange()
-    m.top.findNode("frostLight").blendColor = ThemeColor("homeRailFrost")
-    m.top.findNode("frostDark").blendColor = ThemeColor("homeRailFrost")
+    m.frostLight.blendColor = ThemeColor("homeRailFrost")
+    m.frostDark.blendColor = ThemeColor("homeRailFrost")
     m.top.findNode("frostLayer").visible = m.top.frost
-    m.top.findNode("frostLight").visible = m.global.themeMode = "light"
-    m.top.findNode("frostDark").visible = m.global.themeMode <> "light"
+    m.frostLight.visible = m.global.themeMode = "light"
+    m.frostDark.visible = m.global.themeMode <> "light"
 end sub

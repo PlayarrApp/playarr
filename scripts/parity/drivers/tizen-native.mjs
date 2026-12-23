@@ -5,11 +5,12 @@
 //   PLAYARR_TIZEN_DISPLAY (X display of the emulator window, default :25), PLAYARR_TIZEN_WINDOW (X window id when the window is not at 0,0
 //   of its display, default root), PLAYARR_SDB.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { assertDeviceTestIdentity, loadAllowedDeviceTestUsernames, loadTrustedDeviceTestServerUrl } from "../device-test-guard.mjs";
 import { captureWallTime } from "../capture-timezone.mjs";
+import { changedInside, decode as decodePng, diffMask, planBatches, restoredDrift } from "../tizen-native/occlusion.mjs";
 
 const SDB = process.env.PLAYARR_SDB ?? "sdb";
 const SERIAL = process.env.PLAYARR_TIZEN_SERIAL ?? "emulator-26101";
@@ -17,6 +18,9 @@ const PORT = Number(process.env.PLAYARR_TIZEN_FORWARD ?? 18890);
 const DISPLAY = process.env.PLAYARR_TIZEN_DISPLAY ?? ":25";
 const base = `http://127.0.0.1:${PORT}`;
 // key pacing: a busy host slows the emulator, and keys sent faster than it renders are lost (raise on a loaded machine)
+const OCCLUSION_RENDER_MS = Number(process.env.PLAYARR_TIZEN_OCCLUSION_MS ?? 1500); // time for the emulator to repaint after views are hidden or restored
+// toggling views off and on can leave a few antialiased edge pixels (a rounded fill re-rasterised); a real failure to restore changes far more
+const RESTORE_DRIFT_PIXELS = 2073; // 0.1 % of a 1920x1080 grab
 const KEY_MS = Number(process.env.PLAYARR_TIZEN_KEY_MS ?? 900);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -26,7 +30,7 @@ async function call(method, path, body) {
   return res.json();
 }
 
-export async function createDriver({ request = call, delay = sleep, env = process.env, secrets, setupForward, captureScreenshot, pixelSignature } = {}) {
+export async function createDriver({ request = call, delay = sleep, env = process.env, secrets, setupForward, captureScreenshot, pixelSignature, writeLayout } = {}) {
   let state = {};
   let forwarded = false;
   const allowedUsernames = loadAllowedDeviceTestUsernames({ env, client: env.PARITY_CLIENT, ...(secrets ? { secrets } : {}) });
@@ -101,21 +105,19 @@ export async function createDriver({ request = call, delay = sleep, env = proces
       await verifyAccount();
       await waitStable();
     },
-    // Web player-controls ref: the clip paused at 2 s with the controls shown. The player reports its position only while playing and
-    // holds the start position for the first frames, so start at 2 s and pause on the first playing sample.
+    // Web player-controls ref: the clip paused at 2 s with the controls shown. The app seeks to 2.000 s and holds it (route ?hold=2000).
     async pausePlayerAtTwoSeconds() {
       const base = state.route.split("?")[0];
-      await request("POST", `/route?path=${encodeURIComponent(`${base}?t=2000`)}`);
-      for (let waited = 0; waited < 45000; waited += 50) {
+      // The app seeks to exactly 2000 ms and holds it paused (no play-then-pause): wait until it reports that position, paused.
+      await request("POST", `/route?path=${encodeURIComponent(`${base}?t=2000&hold=2000`)}`);
+      let held = false;
+      for (let waited = 0; waited < 45000 && !held; waited += 100) {
         await readState();
-        if (state.playing && state.positionMs >= 2000 && state.positionMs < 2600) break;
-        await delay(50);
+        held = !state.playing && state.positionMs === 2000;
+        if (!held) await delay(100);
       }
-      await request("POST", "/key?name=pause");
-      await delay(KEY_MS);
+      if (!held) throw new Error("player did not hold 2.000 s paused");
       await waitStable();
-      await readState();
-      if (state.playing) throw new Error("player did not pause");
       await request("POST", "/blur");
       // The emulator screenshot may not carry the video plane; stand in the paused static clip frame (2 s, as the webOS real-TV capture does) behind the controls.
       await request("POST", "/video-frame", readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../fixtures/static-clip-2s.png")));
@@ -132,7 +134,9 @@ export async function createDriver({ request = call, delay = sleep, env = proces
       if (state.route.startsWith("/player/")) await this.pausePlayerAtTwoSeconds();
       if (state.route.startsWith("/player/") && state.playing) throw new Error("Tizen player capture requires paused playback for deterministic pixels");
       const first = `${file}.stability.png`;
-      const capture = captureScreenshot ?? ((path) => execFileSync("import", ["-window", process.env.PLAYARR_TIZEN_WINDOW ?? "root", path], { env: { ...process.env, DISPLAY } }));
+      // PLAYARR_TIZEN_CROP=<w>x<h>+<x>+<y>: the app area inside a decorated emulator window (a skin with a title bar draws the 1920x1080 app at an offset)
+      const crop = process.env.PLAYARR_TIZEN_CROP;
+      const capture = captureScreenshot ?? ((path) => execFileSync("import", ["-window", process.env.PLAYARR_TIZEN_WINDOW ?? "root", ...(crop ? ["-crop", crop, "+repage"] : []), path], { env: { ...process.env, DISPLAY } }));
       const signature = pixelSignature ?? ((path) => execFileSync("identify", ["-format", "%#", path], { encoding: "utf8" }).trim());
       capture(first);
       await delay(1000);
@@ -140,6 +144,70 @@ export async function createDriver({ request = call, delay = sleep, env = proces
       await waitStable();
       if (state.route.startsWith("/player/") && state.playing) throw new Error("Tizen player capture requires paused playback for deterministic pixels");
       capture(file);
+      // The layout document (docs/parity/LAYOUT.md) of the same screen state: the app walks its own NUI view tree.
+      if (!env.PARITY_NO_LAYOUT) {
+        const theme = basename(dirname(file)), screen = basename(file, ".png");
+        const query = `screen=${encodeURIComponent(screen)}&theme=${encodeURIComponent(theme)}`;
+        // text geometry is read from the labels' own layout, which can lag a frame behind the first read: take the document once two reads agree
+        const settled = async (extra = "") => {
+          let doc = await request("POST", `/layout?${query}${extra}`);
+          let stable = false;
+          for (let i = 0; i < 6 && !stable; i++) {
+            await delay(300);
+            const again = await request("POST", `/layout?${query}${extra}`);
+            stable = again?.json === doc?.json;
+            doc = again;
+          }
+          if (!stable) throw new Error(`Tizen layout of ${theme}/${screen} never settled: two consecutive reads differ`);
+          return doc;
+        };
+        let doc = await settled("&cands=1");
+        if (Array.isArray(doc?.cands)) {
+          // Visibility on the real screen: hide batches of non-touching candidates, grab, keep a candidate only if its own pixels changed.
+          const base = decodePng(readFileSync(file));
+          const noise = diffMask(decodePng(readFileSync(first)), base);
+          const keep = new Set();
+          const probe = `${file}.occlusion.png`;
+          const toggle = async (indices, whole) => {
+            for (const batch of planBatches(indices.map((i) => doc.cands[i])).map((b) => b.map((k) => indices[k]))) {
+              await request("POST", `/hide?idx=${batch.join(",")}${whole ? "&whole=1" : ""}`);
+              // the emulator can lag a frame behind a property change: take the grab once two consecutive grabs of the changed screen are identical
+              let hidden = null;
+              for (let attempt = 0; attempt < 8; attempt++) {
+                await delay(OCCLUSION_RENDER_MS);
+                capture(probe);
+                const grabbed = decodePng(readFileSync(probe));
+                const settledGrab = hidden !== null && !diffMask(hidden, grabbed).some(Boolean);
+                hidden = grabbed;
+                if (settledGrab) break;
+              }
+              await request("POST", "/unhide");
+              for (const index of batch) if (changedInside(doc.cands[index], base, hidden, noise)) keep.add(index);
+            }
+          };
+          try {
+            const all = doc.cands.map((_, i) => i);
+            await toggle(all, false);
+            // a container whose own fill is covered by what it holds (a poster over its card) is still visible through its content
+            await toggle(all.filter((i) => !keep.has(i) && doc.cands[i][4] === 1), true);
+            // A box that crosses the screen edge cannot be settled by a pixel diff: the part that would show an occluder is outside the rendered
+            // screen, and a label whose first rows are blank (a line box taller than its ink) shows nothing in the strip that is on screen. The web
+            // dump lists it (it is in the DOM), so it stays unless the diff already proved it visible (nothing is learned by dropping it).
+            all.forEach((i) => { const [cx, cy, cw, ch] = doc.cands[i]; if (cx < 0 || cy < 0 || cx + cw > base.width || cy + ch > base.height) keep.add(i); });
+          } finally { await request("POST", "/unhide"); rmSync(probe, { force: true }); }
+          await delay(OCCLUSION_RENDER_MS);
+          capture(probe);
+          const restored = restoredDrift(base, decodePng(readFileSync(probe)), noise);
+          rmSync(probe, { force: true });
+          if (restored > RESTORE_DRIFT_PIXELS) throw new Error(`Tizen ${theme}/${screen} did not return to its pixels after the visibility check (${restored} pixels differ)`);
+          doc = await settled(`&keep=${[...keep].sort((a, b) => a - b).join(",")}`);
+        }
+        if (typeof doc?.json === "string") {
+          const target = join(dirname(dirname(file)), "layout", theme, `${screen}.json`);
+          if (writeLayout) writeLayout(target, doc.json);
+          else { mkdirSync(dirname(target), { recursive: true }); writeFileSync(target, doc.json); }
+        }
+      }
       if (signature(first) !== signature(file)) throw new Error("Tizen rendered pixels changed between deterministic readiness samples");
     },
     // Downloads run through the engine's debug endpoints (the UI path was checked by hand): what is stored, paused and removed is the real
@@ -214,6 +282,20 @@ export async function createDriver({ request = call, delay = sleep, env = proces
       for (const id of ownedDownloads) await request("POST", `/dl/remove?id=${encodeURIComponent(id)}`).catch(() => {});
       ownedDownloads.clear();
     },
+    // Known state for the player checks: the video playing, the controls up and focus on play/pause (the app reports all three; up to 30 s, else throws).
+    async playerReady() {
+      const t0 = Date.now();
+      while (Date.now() - t0 < 30000) {
+        await verifyAccount(); await readState();
+        const running = state.route.startsWith("/player/") && state.playing && state.positionMs > 500;
+        if (running && state.controls === false) { await request("POST", "/key?name=up"); await delay(KEY_MS); continue; } // hidden controls: a key only reveals them
+        if (running && state.controls === true && (state.focused === "pause" || state.focused === "play")) return;
+        await delay(250);
+      }
+      throw new Error("player not ready: playing, controls up, focus on play/pause");
+    },
+    async playhead() { await verifyAccount(); await readState(); return state.positionMs / 1000; },
+    async panelOpen() { await verifyAccount(); await readState(); return state.panel === true; },
     async play(c, expect) {
       await verifyAccount();
       state = await request("POST", `/route?path=/player/${c.file}`);

@@ -39,6 +39,9 @@ struct PlayerView: View {
     @State private var buffered: [ClosedRange<Double>] = []
     @State private var isMuted = false
     @State private var fillsScreen = false
+    #if DEBUG
+    @State private var parityPlayerReady = false
+    #endif
     private let castCoordinator = CastSessionCoordinator.shared
 
     init(
@@ -67,7 +70,7 @@ struct PlayerView: View {
         GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 Color.black
-                content(size: proxy.size)
+                content(size: proxy.size).parityFill(.black)
                 if let viewModel, viewModel.endOfPlayback.phase != .playing {
                     EndOfPlaybackView(
                         controller: viewModel.endOfPlayback,
@@ -167,17 +170,25 @@ struct PlayerView: View {
             }
         }
         .task(id: viewModel?.loadState) { @MainActor in
-            guard ParityLaunch.isPlayerRoute, let viewModel, case .playing = viewModel.loadState else { return }
-            // Parity capture: the fixture clip paused at 2.0 s, controls up.
-            // The engine state reaches the view model asynchronously: wait for
-            // playing, pause, then seek so the frame stays at exactly 2.0 s.
-            for _ in 0..<100 where viewModel.engineState != .playing {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            if viewModel.engineState == .playing { viewModel.togglePlayPause() }
-            await viewModel.seek(to: 2.0)
+            parityPlayerReady = false
+            guard ParityLaunch.isPlayerCapture, let viewModel, case .playing = viewModel.loadState,
+                  let player = viewModel.avPlayer else { return }
             controlsVisible = true
             activeMenu = ParityLaunch.screen == "player-quality" ? .quality : nil
+            // Read AVPlayer itself: the view model's cached time may still contain
+            // the requested seek target even when AVFoundation has not reached it.
+            while !Task.isCancelled {
+                let position = player.currentTime().seconds
+                let paused = player.rate == 0 && player.timeControlStatus == .paused
+                let itemReady = player.currentItem?.status == .readyToPlay
+                ParityLaunch.record("playerCapture", [
+                    "position": position.isFinite ? position as Any : NSNull(),
+                    "paused": paused,
+                    "itemReady": itemReady,
+                ])
+                parityPlayerReady = position == 2.0 && paused && itemReady
+                try? await Task.sleep(for: .milliseconds(250))
+            }
         }
         #endif
         .onDisappear {
@@ -190,7 +201,8 @@ struct PlayerView: View {
     private var parityLoadState: ParityScreenLoad {
         guard ParityLaunch.isPlayerRoute, ParityLaunch.identityVerified else { return .loading }
         switch viewModel?.loadState {
-        case .playing where viewModel?.playbackMode == .direct: return .ready
+        case .playing where viewModel?.playbackMode == .direct:
+            return !ParityLaunch.isPlayerCapture || parityPlayerReady ? .ready : .loading
         case .failed: return .failed
         default: return .loading
         }
@@ -228,7 +240,7 @@ struct PlayerView: View {
                     .multilineTextAlignment(.center)
                 if mediaFileID != nil {
                     Button("Try again") { startPlayback() }
-                        .buttonStyle(PlayarrPrimaryButtonStyle())
+                        .parityButtonStyle(PlayarrPrimaryButtonStyle())
                 }
             }
             .foregroundStyle(.white)
@@ -253,11 +265,13 @@ struct PlayerView: View {
                     }
                 scrim(size: size)
                 controls(viewModel, size: size)
-                    .opacity(controlsVisible ? 1 : 0)
+                    .parityOpacity(controlsVisible ? 1 : 0)
+                    .accessibilityHidden(!controlsVisible)
                     .offset(y: controlsVisible ? 0 : 12)
                     .allowsHitTesting(controlsVisible)
                 topButtons(size: size)
-                    .opacity(controlsVisible ? 1 : 0)
+                    .parityOpacity(controlsVisible ? 1 : 0)
+                    .accessibilityHidden(!controlsVisible)
                     .offset(y: controlsVisible ? 0 : -10)
                     .allowsHitTesting(controlsVisible)
                 if let menu = activeMenu, controlsVisible {
@@ -291,26 +305,27 @@ struct PlayerView: View {
         if isTablet(size) {
             let s = size.width / 1366
             return AnyView(ZStack(alignment: .topTrailing) {
-                HStack(spacing: 10 * s) {
+                // Web: a 124 x 48 pill (23.6 pt side padding, 20 pt glyph, 8.8 pt gap) and a 48 pt close circle 12 pt apart, 47.8 pt from the right edge.
+                HStack(spacing: 12 * s) {
                     Button { dismiss() } label: {
-                        HStack(spacing: 9 * s) {
-                            PlayerGlyphView(glyph: .minimise, size: 17 * s)
-                            WMText("Minimise", 11 * s + 2, 600, color: .white, lh: 16)
+                        HStack(spacing: 8.8 * s) {
+                            PlayerGlyphView(glyph: .minimise, size: 20 * s)
+                            WMText("Minimise", 12 * s, 600, color: .white, lh: 15)
                         }
-                        .padding(.horizontal, 18 * s).frame(height: 48 * s)
+                        .padding(.horizontal, 23.6 * s).frame(height: 48 * s)
                         .background(Color(red: 12 / 255, green: 10 / 255, blue: 11 / 255).opacity(0.58), in: Capsule())
                         .overlay(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 1))
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Minimise")
+                    .parityButtonStyle(.plain).accessibilityLabel("Minimise player")
                     Button { dismiss() } label: {
                         PlayerGlyphView(glyph: .close, size: 15 * s)
                             .frame(width: 48 * s, height: 48 * s)
                             .background(Color(red: 12 / 255, green: 10 / 255, blue: 11 / 255).opacity(0.58), in: Circle())
                             .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
                     }
-                    .buttonStyle(.plain).accessibilityLabel("Close")
+                    .parityButtonStyle(.plain).accessibilityLabel("Close player")
                 }
-                .padding(.top, 36 * s).padding(.trailing, max(53 * s, WM.trailingInset))
+                .padding(.top, 35.8 * s).padding(.trailing, max(47.8 * s, WM.trailingInset))
             }
             .frame(width: size.width, height: size.height, alignment: .topTrailing))
         }
@@ -319,9 +334,9 @@ struct PlayerView: View {
 
     private func phoneTopButtons(size: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
-            circleButton(.minimise, size: 20, label: "Minimise") { dismiss() }
+            circleButton(.minimise, size: 20, label: "Minimise player") { dismiss() }
                 .offset(x: size.width - max(16, WM.trailingInset) - 44 - 8 - 44, y: topInset)
-            circleButton(.close, size: 22, label: "Close") { dismiss() }
+            circleButton(.close, size: 22, label: "Close player") { dismiss() }
                 .offset(x: size.width - max(16, WM.trailingInset) - 44, y: topInset)
             if showsCastAffordance {
                 CastButton(tintColor: .white)
@@ -339,7 +354,7 @@ struct PlayerView: View {
                 .background(Color(red: 12 / 255, green: 10 / 255, blue: 11 / 255).opacity(0.58), in: Circle())
                 .overlay(Circle().strokeBorder(.white.opacity(0.28), lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .accessibilityLabel(label)
     }
 
@@ -358,8 +373,11 @@ struct PlayerView: View {
             VStack(spacing: 2) {
                 HStack(spacing: 5.6) {
                     Text(playerTimeString(shownTime))
+                        .parityRenderedText(playerTimeString(shownTime), role: "text", size: 9.92, weight: 400, color: .white)
                     Text("/").foregroundStyle(Color(red: 119 / 255, green: 107 / 255, blue: 113 / 255))
+                        .parityRenderedText("/", role: "text", size: 9.92, weight: 400, color: Color(red: 119 / 255, green: 107 / 255, blue: 113 / 255))
                     Text(playerTimeString(viewModel.duration))
+                        .parityRenderedText(playerTimeString(viewModel.duration), role: "text", size: 9.92, weight: 400, color: .white)
                 }
                 .font(WM.font(9.92).monospacedDigit())
                 .foregroundStyle(.white)
@@ -368,12 +386,12 @@ struct PlayerView: View {
                 .padding(.bottom, 2)
 
                 HStack(spacing: 2) {
-                    iconButton(.previous, disabled: true, label: "Previous") {}
+                    iconButton(.previous, disabled: true, label: "Previous episode") {}
                     iconButton(isPlaying ? .pause : .play, primary: true, label: isPlaying ? "Pause" : "Play") {
                         viewModel.togglePlayPause()
                         reveal()
                     }
-                    iconButton(.next, disabled: queueEntries.isEmpty, label: "Next") {
+                    iconButton(.next, disabled: queueEntries.isEmpty, label: "Next episode") {
                         playQueueEntry(at: 0, viewModel)
                     }
                     iconButton(isMuted ? .volumeMuted : .volumeHigh, label: isMuted ? "Unmute" : "Mute") {
@@ -392,9 +410,9 @@ struct PlayerView: View {
                     qualityButton(selectedQuality, disabled: viewModel.qualityOptions.isEmpty)
                 }
                 HStack(spacing: 2) {
-                    iconButton(.info, active: activeMenu == .info, label: "Playback info") { toggle(.info) }
+                    iconButton(.info, active: activeMenu == .info, label: "Info and playback health") { toggle(.info) }
                     ZStack {
-                        iconButton(.castDevices, label: "Cast to a device") {}
+                        iconButton(.castDevices, label: "Play on another device") {}
                         if showsCastAffordance {
                             CastButton(tintColor: .clear)
                                 .frame(width: 42, height: 42)
@@ -422,57 +440,64 @@ struct PlayerView: View {
         selectedQuality: PlaybackQualityOption?, queueEmpty: Bool
     ) -> some View {
         let s = size.width / 1366
-        let edge = max(55 * s, WM.leadingInset)
-        return VStack(spacing: 14 * s) {
-            seekTrack(viewModel, width: size.width - edge - max(60 * s, WM.trailingInset))
-            HStack(spacing: 0) {
-                iconButton(.previous, disabled: true, label: "Previous") {}
+        // Web: 54.6 pt side margins, a 44 pt seek box (6 pt bar) straight above a row of 51.9 pt buttons 13.6 pt apart, 47.8 pt above the bottom.
+        let edge = max(54.6 * s, WM.leadingInset)
+        let trail = max(54.6 * s, WM.trailingInset)
+        let box = 51.9 * s
+        return VStack(spacing: 0) {
+            seekTrack(viewModel, width: size.width - edge - trail)
+                .padding(.vertical, 19 * s)
+            HStack(spacing: 13.6 * s) {
+                iconButton(.previous, disabled: true, label: "Previous episode", box: box) {}
                 Button {
                     viewModel.togglePlayPause()
                     reveal()
                 } label: {
                     PlayerGlyphView(glyph: isPlaying ? .pause : .play, size: 22 * s + 4)
-                        .frame(width: 52 * s, height: 52 * s)
+                        .frame(width: box, height: box)
                         .background(Circle().fill(.white.opacity(0.14)))
                                         }
-                .buttonStyle(.plain).accessibilityLabel(isPlaying ? "Pause" : "Play")
-                .padding(.horizontal, 19 * s)
-                iconButton(.next, disabled: queueEmpty, label: "Next") { playQueueEntry(at: 0, viewModel) }
+                .parityButtonStyle(.plain).accessibilityLabel(isPlaying ? "Pause" : "Play")
+                iconButton(.next, disabled: queueEmpty, label: "Next episode", box: box) { playQueueEntry(at: 0, viewModel) }
                 HStack(spacing: 5.6) {
                     Text(playerTimeString(shownTime))
+                        .parityRenderedText(playerTimeString(shownTime), role: "text", size: 9.92 + 1, weight: 400, color: .white)
                     Text("/").foregroundStyle(Color(red: 119 / 255, green: 107 / 255, blue: 113 / 255))
+                        .parityRenderedText("/", role: "text", size: 9.92 + 1, weight: 400, color: Color(red: 119 / 255, green: 107 / 255, blue: 113 / 255))
                     Text(playerTimeString(viewModel.duration))
+                        .parityRenderedText(playerTimeString(viewModel.duration), role: "text", size: 9.92 + 1, weight: 400, color: .white)
                 }
                 .font(WM.font(9.92 + 1).monospacedDigit()).foregroundStyle(.white)
-                .padding(.leading, 28 * s)
                 Spacer(minLength: 24)
-                HStack(spacing: 22 * s) {
-                    iconButton(isMuted ? .volumeMuted : .volumeHigh, label: isMuted ? "Unmute" : "Mute") {
+                HStack(spacing: 13.6 * s) {
+                    iconButton(isMuted ? .volumeMuted : .volumeHigh, label: isMuted ? "Unmute" : "Mute", box: box) {
                         viewModel.avPlayer?.isMuted.toggle()
                         isMuted = viewModel.avPlayer?.isMuted ?? false
                         reveal()
                     }
-                    iconButton(.subtitles, active: activeMenu == .subtitles, label: "Subtitles") { toggle(.subtitles) }
-                    iconButton(.playlist, active: activeMenu == .queue, label: "Queue") { toggle(.queue) }
+                    iconButton(.subtitles, active: activeMenu == .subtitles, label: "Subtitles", box: box) { toggle(.subtitles) }
+                    iconButton(.playlist, active: activeMenu == .queue, label: "Queue", box: box) { toggle(.queue) }
                     Button { toggle(.quality) } label: {
-                        HStack(spacing: 10) {
+                        // Web: a 160.4 x 45.1 button, badge 22.2 pt in, label 16.6 pt after the badge.
+                        HStack(spacing: 16.6 * s) {
                             WMText(PlayerQuality.badge(selectedQuality), 7.68, 650, color: .white, lh: 20, ls: 0.3072)
-                            WMText(PlayerQuality.displayLabel(selectedQuality), 11, 650, color: .white, lh: 16, ls: 0.1)
+                            WMText(PlayerQuality.displayLabel(selectedQuality), 10.7, 650, color: .white, lh: 16, ls: 0.1)
                         }
-                        .padding(.leading, 26).padding(.trailing, 12)
+                        .padding(.leading, 22.2 * s).padding(.trailing, 14.3 * s)
+                        .frame(width: 160.4 * s, height: 45.1 * s, alignment: .leading)
                     }
-                    .buttonStyle(.plain).disabled(viewModel.qualityOptions.isEmpty)
-                    iconButton(.info, active: activeMenu == .info, label: "Playback info") { toggle(.info) }
+                    .parityButtonStyle(.plain).disabled(viewModel.qualityOptions.isEmpty)
+                    iconButton(.info, active: activeMenu == .info, label: "Info and playback health", box: box) { toggle(.info) }
                     ZStack {
-                        iconButton(.castDevices, label: "Cast to a device") {}
+                        iconButton(.castDevices, label: "Play on another device", box: box) {}
                         if showsCastAffordance { CastButton(tintColor: .clear).frame(width: 42, height: 42).opacity(0.02) }
                     }
                 }
             }
         }
         .padding(.leading, edge)
-        .padding(.trailing, max(60 * s, WM.trailingInset))
-        .padding(.bottom, max(34 * s + 10.5, bottomInset)) // the web row sits about 10 pt higher
+        .padding(.trailing, trail)
+        .padding(.bottom, max(47.8 * s, bottomInset))
         .frame(width: size.width, height: size.height, alignment: .bottom)
     }
 
@@ -483,11 +508,11 @@ struct PlayerView: View {
 
     private func iconButton(
         _ glyph: PlayerGlyph, primary: Bool = false, disabled: Bool = false, active: Bool = false,
-        label: String, action: @escaping () -> Void
+        label: String, box: CGFloat = 42, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             PlayerGlyphView(glyph: glyph, size: 20)
-                .frame(width: 42, height: 42)
+                .frame(width: box, height: box)
                 .background {
                     if primary {
                         Circle().fill(.white.opacity(0.14))
@@ -496,9 +521,10 @@ struct PlayerView: View {
                     }
                 }
                 .scaleEffect(active ? 1.1 : 1)
-                .opacity(disabled ? 0.28 : 1)
+                .parityBox("button", name: label, background: primary ? Color.white.opacity(0.14) : (active ? WM.pink.opacity(0.28) : nil))
+                .parityOpacity(disabled ? 0.28 : 1)
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .disabled(disabled)
         .accessibilityLabel(label)
     }
@@ -521,9 +547,9 @@ struct PlayerView: View {
             .background {
                 if expanded { Circle().fill(.white.opacity(0.15)) }
             }
-            .scaleEffect(expanded ? 1.08 : 1)
+            .parityScale(expanded ? 1.08 : 1)
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .disabled(disabled)
         .accessibilityLabel("Quality \(PlayerQuality.displayLabel(option))")
     }
@@ -551,6 +577,7 @@ struct PlayerView: View {
                 .opacity(scrubTime != nil ? 1 : 0)
         }
         .frame(width: width, height: 6)
+        .parityToggle()
         .contentShape(Rectangle().inset(by: -18))
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -698,7 +725,7 @@ struct PlayerView: View {
             Button("Stop casting") {
                 castCoordinator.endSession(reason: .userStopped)
             }
-            .buttonStyle(.bordered)
+            .parityButtonStyle(.bordered)
             .tint(.white)
         }
         .padding(40)
@@ -708,6 +735,15 @@ struct PlayerView: View {
 
     private func startPlayback() {
         guard let mediaFileID, let viewModel else { return }
+        #if DEBUG
+        if ParityLaunch.isPlayerCapture {
+            Task {
+                await viewModel.play(mediaFileID: mediaFileID, title: title,
+                                     startFromBeginning: true, resumeAtSeconds: 2.0, startPaused: true)
+            }
+            return
+        }
+        #endif
         Task { await viewModel.play(mediaFileID: mediaFileID, title: title) }
     }
 }

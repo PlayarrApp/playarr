@@ -1,5 +1,11 @@
 package io.playarr.mobile.ui
 
+import androidx.compose.ui.draw.clip
+import io.playarr.shared.designsystem.page.layerAlpha
+import io.playarr.shared.designsystem.page.parityBackground
+import io.playarr.shared.designsystem.page.parityShape
+import androidx.compose.ui.graphics.graphicsLayer
+import io.playarr.shared.designsystem.page.parityBox
 import io.playarr.shared.designsystem.component.PlayarrButton
 import io.playarr.shared.designsystem.component.PlayarrButtonVariant
 import io.playarr.shared.designsystem.component.PlayarrIconButton
@@ -11,7 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.focusable
@@ -57,7 +63,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
+import io.playarr.shared.designsystem.page.Surface
 import androidx.compose.material3.Text
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.drawBehind
@@ -90,6 +96,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -125,6 +133,7 @@ internal fun BoxScope.PlayarrPlayerScrim(visible: Boolean, fraction: Float = 0.4
             Modifier
                 .fillMaxWidth()
                 .fillMaxHeight(fraction)
+                .parityBox("container")
                 .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.92f)))),
         )
     }
@@ -408,6 +417,7 @@ internal fun PlayarrPlayerChrome(
                 onAudio = { onAudio(it); openMenu = null; showControls() },
                 onSubtitle = { onSubtitle(it); openMenu = null; showControls() },
                 onTogglePlaylist = { playlistOpen = !playlistOpen; showControls() },
+                playlistCount = queue.items.size, playlistOpen = playlistOpen,
                 onMinimise = onMinimise,
                 onBack = onBack,
                 onHealth = if (health != null) ({ showControls(); healthOpen = true }) else null,
@@ -742,11 +752,12 @@ private fun PlayarrPlayerTopButton(
     Surface(
         onClick = onClick,
         interactionSource = source,
-        color = if (isTelevision) Color(0x940C0A0B) else Color.Black.copy(alpha = 0.62f),
+        // The Minimise pill is darker than the round close button on the static web ref (about .82 against .58).
+        color = if (isTelevision) (if (iconOnly) Color(0x940C0A0B) else Color(0xD10C0A0B)) else Color.Black.copy(alpha = 0.62f),
         contentColor = Color.White,
         shape = CircleShape,
         border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
-        modifier = modifier.then(if (isTelevision) Modifier.shadow(14.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)).playerFocusRing(source, CircleShape) else Modifier).then(
+        modifier = modifier.parityShape(999f).then(if (isTelevision) Modifier.shadow(14.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.3f)).playerFocusRing(source, CircleShape) else Modifier).then(
             if (isTelevision) {
                 if (iconOnly) Modifier.size(48.dp) else Modifier.height(48.dp)
             } else {
@@ -755,13 +766,13 @@ private fun PlayarrPlayerTopButton(
         ),
     ) {
         Row(
-            modifier = if (isTelevision && iconOnly) Modifier.fillMaxSize() else Modifier.padding(horizontal = if (isTelevision) 22.dp else 11.dp),
+            modifier = if (isTelevision && iconOnly) Modifier.fillMaxSize() else Modifier.padding(horizontal = if (isTelevision) 23.6.dp else 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = if (isTelevision && iconOnly) Arrangement.Center else Arrangement.spacedBy(if (isTelevision) 8.8.dp else 8.dp),
         ) {
-            Icon(icon, contentDescription = accessibilityLabel, modifier = Modifier.size(if (isTelevision && iconOnly) 11.dp else if (isTelevision) 20.dp else 22.dp))
+            Icon(icon, contentDescription = accessibilityLabel, modifier = Modifier.size(if (isTelevision && iconOnly) 13.dp else if (isTelevision) 20.dp else 22.dp).parityBox("image"))
             if (isTelevision && !iconOnly) {
-                Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif)
+                Text(label, fontSize = 11.2.sp, fontWeight = FontWeight.Bold, fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif)
             }
         }
     }
@@ -778,6 +789,8 @@ private fun PlayerRoundButton(
     disc: Boolean = false,
     tint: Color = Color.White,
     focusKey: String? = null,
+    /** The accessible name the web exports for this control (layout export only). */
+    exportLabel: String = contentDescription,
 ) {
     val source = remember { MutableInteractionSource() }
     Surface(
@@ -790,11 +803,13 @@ private fun PlayerRoundButton(
         modifier = modifier
             .then(if (focusKey != null) Modifier.playerTracked(focusKey) else Modifier)
             .size(webVw(44f, 3.8f, 64f))
+            .parityShape(999f)
+            .then(if (enabled) Modifier else Modifier.layerAlpha(0.28f))
             .playerFocusRing(source, CircleShape)
             .semantics { this.contentDescription = contentDescription },
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp))
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(20.dp).parityBox("image"))
         }
     }
 }
@@ -830,11 +845,12 @@ private fun PlayarrPlayerControlBar(
     val durationMs = timeline.durationMs.coerceAtLeast(0L)
     val displayedPositionMs = (scrubPositionMs ?: timeline.positionMs).coerceIn(0L, durationMs.coerceAtLeast(0L))
     val bufferedProgress = if (durationMs > 0L) {
-        // Parity captures (debug pause extra): the web ref's video has buffered 16 s of the clip, the local player all of it.
-        (if (parityPauseAtMs != null) minOf(timeline.bufferedPositionMs, 16_000L) else timeline.bufferedPositionMs).toFloat() / durationMs.toFloat()
+        // Parity captures (debug pause extra): the static web ref's video has buffered 46.6 s of the clip, the local player all of it.
+        (if (parityPauseAtMs != null) minOf(timeline.bufferedPositionMs, 22_840L) else timeline.bufferedPositionMs).toFloat() / durationMs.toFloat()
     } else {
         0f
     }
+    val seekLabel = playarrString(PlayarrString.PlayerSeek)
     val seekDescription = playarrString(
         PlayarrString.PlayerSeekValueText,
         "position" to formatPlayarrPlayerTime(displayedPositionMs),
@@ -926,7 +942,7 @@ private fun PlayarrPlayerControlBar(
                     }
                 }
                 .fillMaxWidth()
-                .semantics { contentDescription = seekDescription },
+                .semantics { contentDescription = seekLabel; stateDescription = seekDescription },
         )
         if (!isTelevision) {
             Text(
@@ -1063,6 +1079,7 @@ internal fun PlayarrTelevisionControlBar(
     durationMs: Long,
     bufferedProgress: Float,
     seekDescription: String,
+    seekLabel: String = playarrString(PlayarrString.PlayerSeek),
     seekFocusRequester: FocusRequester,
     playlistFocusRequester: FocusRequester = FocusRequester(),
     qualityFocusRequester: FocusRequester = FocusRequester(),
@@ -1097,7 +1114,7 @@ internal fun PlayarrTelevisionControlBar(
     ) {
         val scrubSource = remember { MutableInteractionSource() }
         val scrubFocused by scrubSource.collectIsFocusedAsState()
-        Box(Modifier.fillMaxWidth().height(15.dp), contentAlignment = Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().height(if (tabletPlayer) 15.dp else 44.dp), contentAlignment = Alignment.CenterStart) {
             Box(
                 Modifier
                     .fillMaxWidth()
@@ -1119,10 +1136,13 @@ internal fun PlayarrTelevisionControlBar(
                             Modifier
                         },
                     )
-                    .background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(3.dp)),
-            )
-            Box(Modifier.fillMaxWidth(bufferedProgress.coerceIn(0f, 1f)).height(6.dp).background(Color.White.copy(alpha = 0.34f), RoundedCornerShape(3.dp)))
-            Box(Modifier.fillMaxWidth(progress).height(6.dp).background(WebKicker, RoundedCornerShape(3.dp)))
+            ) {
+                // Web: the track clips its fills (overflow hidden), so the buffered and played fills are plain rectangles inside the rounded track.
+                Box(Modifier.fillMaxSize().clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.2f), RoundedCornerShape(3.dp))) {
+                    Box(Modifier.fillMaxWidth(bufferedProgress.coerceIn(0f, 1f)).fillMaxHeight().parityBackground("container", Color.White.copy(alpha = 0.34f)))
+                    Box(Modifier.fillMaxWidth(progress).fillMaxHeight().parityBackground("container", WebKicker))
+                }
+            }
             if (scrubFocused) {
                 // Enlarged, highlighted thumb (web: 24 px white disc with an accent ring) while the scrubber has focus.
                 Box(Modifier.fillMaxWidth(progress).height(24.dp), contentAlignment = Alignment.CenterEnd) {
@@ -1167,7 +1187,8 @@ internal fun PlayarrTelevisionControlBar(
                     enabled = durationMs > 0L,
                     interactionSource = scrubSource,
                     thumb = {},
-                    track = {},
+                    // The track slot fills the box, so the slider's own node is the whole 44 px seek target (web `.player-seek`), not a 4 px sliver.
+                    track = { Spacer(Modifier.fillMaxSize()) },
                     modifier = Modifier
                         .playerTracked("seek", seekFocusRequester)
                         .onPreviewKeyEvent { event ->
@@ -1188,15 +1209,16 @@ internal fun PlayarrTelevisionControlBar(
                             }
                         }
                         .fillMaxWidth()
-                        .height(15.dp)
-                        .semantics { contentDescription = seekDescription },
+                        .height(if (tabletPlayer) 15.dp else 44.dp)
+                        // The name is "Seek"; the position is the state, as TalkBack reads a slider.
+                        .semantics { contentDescription = seekLabel; stateDescription = seekDescription },
                 )
             }
         }
-        Spacer(Modifier.height(if (tabletPlayer) 9.5.dp else 14.5.dp))
+        Spacer(Modifier.height(if (tabletPlayer) 9.5.dp else 0.dp))
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(13.6.dp),
+            horizontalArrangement = io.playarr.shared.designsystem.page.FractionalSpacedArrangement(13.6.dp, flushEnd = true),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlayerRoundButton(
@@ -1204,7 +1226,7 @@ internal fun PlayarrTelevisionControlBar(
                 contentDescription = playarrString(PlayarrString.PlayerPreviousEpisode),
                 onClick = onPrevious,
                 enabled = canPrevious && !controls.switching,
-                tint = if (canPrevious && !controls.switching) Color.White else dimmed,
+                tint = Color.White,
                 focusKey = "prev",
             )
             PlayerRoundButton(
@@ -1222,42 +1244,34 @@ internal fun PlayarrTelevisionControlBar(
                 contentDescription = playarrString(PlayarrString.PlayerNextEpisode),
                 onClick = onNext,
                 enabled = canNext && !controls.switching,
-                tint = if (canNext && !controls.switching) Color.White else dimmed,
+                tint = Color.White,
                 focusKey = "next",
             )
             // Web `.player-time`: three spans, 0.35rem apart, tabular digits, a fainter slash.
-            Row(horizontalArrangement = Arrangement.spacedBy(5.6.dp)) {
-                Text(formatPlayarrPlayerTime(displayedPositionMs), color = Color.White, fontSize = 10.88.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
-                Text("/", color = Color(0xFFA5969E), fontSize = 10.88.sp)
-                Text(formatPlayarrPlayerTime(durationMs), color = Color.White, fontSize = 10.88.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+            Row(Modifier, horizontalArrangement = Arrangement.spacedBy(5.6.dp)) {
+                Text(formatPlayarrPlayerTime(displayedPositionMs), color = Color.White, fontSize = 10.88.sp, lineHeight = 16.32.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                Text("/", color = Color(0xFFA5969E), fontSize = 10.88.sp, lineHeight = 16.32.sp)
+                Text(formatPlayarrPlayerTime(durationMs), color = Color.White, fontSize = 10.88.sp, lineHeight = 16.32.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
             }
             Spacer(Modifier.weight(1f))
-            if (controls.audioTracks.isNotEmpty()) {
-                PlayerRoundButton(
-                    icon = WebIcons.AudioTrack,
-                    contentDescription = playarrString(PlayarrString.PlayerAudioTrackMenuLabel),
-                    onClick = { onMenu(PlayarrPlayerMenu.Audio) },
-                    enabled = !controls.switching,
-                    focusKey = "audio",
-                )
-            }
+            // Web always draws the audio control; with no tracks it is disabled (28%) and labelled "Audio: Unavailable".
+            PlayerRoundButton(
+                icon = WebIcons.AudioTrack,
+                contentDescription = playerAudioButtonName(controls),
+                onClick = { onMenu(PlayarrPlayerMenu.Audio) },
+                enabled = controls.audioTracks.isNotEmpty() && !controls.switching,
+                focusKey = "audio",
+            )
             PlayerRoundButton(
                 icon = WebIcons.Subtitles,
-                contentDescription = playarrString(PlayarrString.PlayerSubtitleTrackMenuLabel),
+                contentDescription = playerSubtitlesButtonName(controls),
                 onClick = { onMenu(PlayarrPlayerMenu.Subtitles) },
                 enabled = !controls.switching,
                 focusKey = "subs",
             )
             PlayerRoundButton(
                 icon = WebIcons.PlaylistQueue,
-                contentDescription = if (playlistOpen) {
-                    playarrString(PlayarrString.PlayerClosePlaylist)
-                } else {
-                    playarrString(
-                        if (queue.items.size == 1) PlayarrString.PlayerPlaylistLabelSingular else PlayarrString.PlayerPlaylistLabelPlural,
-                        "count" to queue.items.size,
-                    )
-                },
+                contentDescription = playerPlaylistButtonName(queue.items.size, playlistOpen),
                 onClick = onTogglePlaylist,
                 enabled = !controls.switching,
                 modifier = Modifier.playerTracked("playlist", playlistFocusRequester),
@@ -1265,7 +1279,7 @@ internal fun PlayarrTelevisionControlBar(
             if (controls.qualityOptions.isNotEmpty()) {
                 val active = controls.qualityOptions.firstOrNull { it.id == controls.activeQualityId }
                 val source = remember { MutableInteractionSource() }
-                val qualityDescription = playarrString(PlayarrString.PlayerQualityMenuLabel)
+                val qualityDescription = playerQualityButtonName(controls)
                 Surface(
                     onClick = { onMenu(PlayarrPlayerMenu.Quality) },
                     enabled = !controls.switching,
@@ -1278,14 +1292,15 @@ internal fun PlayarrTelevisionControlBar(
                         .height(56.dp)
                         .playerTracked("quality", qualityFocusRequester)
                         .playerFocusRing(source, CircleShape)
+                        .parityShape(999f)
                         .semantics { contentDescription = qualityDescription },
                 ) {
                     Row(
-                        Modifier.padding(start = if (tabletPlayer) 14.4.dp else 19.4.dp, end = 14.4.dp), // TV: measured against the web ref capture
+                        Modifier.padding(start = if (tabletPlayer) 14.4.dp else 22.2.dp, end = 14.4.dp), // TV: measured against the web ref capture
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(if (tabletPlayer) 8.8.dp else 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (tabletPlayer) 8.8.dp else 16.6.dp),
                     ) {
-                        Text("HD", fontSize = if (tabletPlayer) 7.sp else 8.8.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("HD", fontSize = if (tabletPlayer) 7.sp else 7.68.sp, fontWeight = FontWeight.Bold)
                         Text(
                             active?.let { playarrQualityLabel(it.label, it.videoBitrateBps, it.id == "original") }
                                 ?: playarrString(PlayarrString.PlayerQualityHeading),
@@ -1692,3 +1707,35 @@ private fun PlayerDialogOption(
         if (selected) Text("✓", color = WebAccent, fontWeight = FontWeight.Bold)
     }
 }
+
+/** The web's `Audio: <track>` button name (the same string every user's screen reader hears). */
+@Composable
+internal fun playerAudioButtonName(controls: PlayarrPlaybackControls): String {
+    val locale = LocalPlayarrLanguage.current.locale
+    val active = controls.audioTracks.firstOrNull { it.id == controls.selectedAudioTrackId } ?: controls.audioTracks.firstOrNull()
+    val label = active?.let { playarrAudioTrackLabel(it, locale, playarrString(PlayarrString.PlayerChannelsMono), playarrString(PlayarrString.PlayerChannelsStereo)) }
+        ?: playarrString(PlayarrString.PlayerUnavailable)
+    return playarrString(PlayarrString.PlayerAudioButtonLabel, "label" to label)
+}
+
+/** The web's `Subtitles: <track|Off>` button name. */
+@Composable
+internal fun playerSubtitlesButtonName(controls: PlayarrPlaybackControls): String {
+    val locale = LocalPlayarrLanguage.current.locale
+    val active = controls.subtitleTracks.firstOrNull { it.id == controls.selectedSubtitleTrackId }
+    val label = active?.let { playarrSubtitleTrackLabel(it, locale, playarrString(PlayarrString.PlayerSubtitleForced)) } ?: playarrString(PlayarrString.PlayerOff)
+    return playarrString(PlayarrString.PlayerSubtitlesButtonLabel, "label" to label)
+}
+
+/** The web's `Quality: <level>` button name. */
+@Composable
+internal fun playerQualityButtonName(controls: PlayarrPlaybackControls): String {
+    val active = controls.qualityOptions.firstOrNull { it.id == controls.activeQualityId } ?: controls.qualityOptions.firstOrNull()
+    return playarrString(PlayarrString.PlayerQualityButtonLabel, "label" to active?.let { playarrQualityLabel(it.label, it.videoBitrateBps, it.id == "original") }.orEmpty())
+}
+
+/** The web's `Playlist: N item|episodes` button name; the open state keeps the close wording. */
+@Composable
+internal fun playerPlaylistButtonName(count: Int, open: Boolean): String =
+    if (open) playarrString(PlayarrString.PlayerClosePlaylist)
+    else playarrString(if (count == 1) PlayarrString.PlayerPlaylistLabelSingular else PlayarrString.PlayerPlaylistLabelPlural, "count" to count)

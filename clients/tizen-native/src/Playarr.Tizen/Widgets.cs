@@ -60,16 +60,18 @@ internal sealed class MediaCard
         W = artW; H = artH; if (focusHeight <= 0) focusHeight = artH;
         _t = t; _scale = scale; _lift = lift; _blur = blur; _shadowY = shadowY; _shadowAlpha = shadowAlpha;
         _boxScale = boxScale; _boxLift = boxLift; _boxY = y; _focusHeight = focusHeight;
-        Box.PositionX = x; Box.PositionY = y; Box.Size = new Size(W, boxHeight);
+        Box.PositionX = x; Box.PositionY = y; Box.Size = new Size(W, H + CardLayout.CaptionH); // web: the link is the art and its caption row
         // Chromium snaps an image's rect to whole device pixels (left and right edges rounded); a fractional rect resamples and blurs the poster
         var snapX = (float)Math.Round(x); var snapY = (float)Math.Round(y); var snapW = (float)Math.Round(x + W) - snapX; var snapH = (float)Math.Round(y + H) - snapY;
         _artDy = snapY - y; Art.PositionX = snapX - x; Art.PositionY = _artDy;
-        Art.Size = new Size(snapW, snapH); Art.BackgroundColor = Ui.C(t.SurfaceSoft); Art.CornerRadius = 12.48f;
+        Art.Size = new Size(snapW, snapH);
+        Sem.Tag(Art, "container");
+        Art.BackgroundColor = Ui.C(t.SurfaceSoft); Art.CornerRadius = 12.48f;
         Art.ClippingMode = ClippingModeType.ClipChildren;
         env.Images.Apply(Art, card.ThumbUrl, snapW, snapH, 12.48f);
         if (card.Progress > 0)
         {
-            Art.Add(Ui.Box(0, H - 3, W, 3, new Rgba(1, 1, 1, 0.2f)));
+            Art.Add(Sem.Tag(Ui.Box(0, H - 3, W, 3, new Rgba(1, 1, 1, 0.2f)), "img", $"{(int)Math.Round(card.Progress * 100)}% watched"));
             Art.Add(Ui.Box(0, H - 3, Math.Max(3, W * (float)card.Progress), 3, t.Brand));
         }
         if (card.StackOptions > 1) AddStack(card, snapW);
@@ -93,12 +95,15 @@ internal sealed class MediaCard
         {
             var dot = Ui.Box(W - 23.6f, 11.1f, 13, 13, t.Brand, 6.5f);
             dot.BorderlineWidth = 2; dot.BorderlineOffset = -1; dot.BorderlineColor = new Color(1, 1, 1, 0.94f);
+            Sem.Tag(dot, "img");
             Art.Add(dot); // web: the dot lives inside the art, so it scales and lifts with the focused poster
         }
         var drop = card.StackOptions > 1 ? StackDrop : 0;
         Title = Ui.Text(card.Title, titleInset, H + 11.5f + drop, 11.904f, 610, t.Ink, W - titleInset * 2, 17.856f, spacing: -0.18f);
         Box.Add(Title);
-        _titleY = Title.PositionY; _subY = H + 31.9f + drop;
+        // web: the whole card is one link; Home names it "<title> <sub>", grids "Open <title>"
+        Sem.Tag(Box, "link", showSub ? $"{card.Title} {card.Sub}" : "Open " + card.Title);
+        _titleY = Title.PositionY; _titleX = Title.PositionX; _subY = H + 31.9f + drop;
         if (showSub) { _sub = Ui.Text(card.Sub, titleInset, H + 31.9f + drop, 8.832f, 400, t.InkMuted, W - titleInset * 2, 13.248f); Box.Add(_sub); }
         if (restBlur > 0) SetFocused(false); // paints the resting shadows
     }
@@ -124,10 +129,19 @@ internal sealed class MediaCard
         if (show) _outerRing.RaiseToTop();
     }
 
-    private View? _stackNear, _stackFar, _shadow2, _sub;
+    private View? _stackNear, _stackFar, _shadow2; private TextLabel? _sub;
     private float _titleY, _subY;
-    /// <summary>Web Home: the focused card's caption rises 8 px with the card (the art's own lift is part of that).</summary>
-    public float FocusCaptionLift { get; init; }
+    /// <summary>Web: the selected caption takes --ink-max. The caption itself moves only with its card link (CSS translateY and scale), nothing is added per text.</summary>
+    public bool FocusInk { get; init; }
+    /// <summary>Web Library: the focused card's link scales 1.015 and lifts 5 px (the layout export reports it; the art animates itself).</summary>
+    public float LinkFocusScale { get; init; } = 1f;
+    public float LinkFocusLift { get; init; }
+
+    /// <summary>Renames the link for the layout export (detail rails name cards "Open <title>" and draw no radius on the link).</summary>
+    public void TagLink(string name, float radius) => Sem.Tag(Box, "link", name);
+    /// <summary>Web Library: the selected card scales 1.015 about its centre, so the caption grows with it.</summary>
+    public float FocusCaptionScale { get; init; } = 1f;
+    private float _titleX;
     private readonly float _restBlur;
 
     /// <summary>
@@ -157,15 +171,33 @@ internal sealed class MediaCard
         _stackFar.BackgroundColor = Mix(focused ? 0.18f : 0.13f);
     }
 
-    public void SetFocused(bool focused)
+    /// <param name="keepInk">web keeps the selected caption colour (--ink-max) while a drawer has taken the focus look away from the card.</param>
+    public void SetFocused(bool focused) => SetFocused(focused, false);
+    public void SetFocused(bool focused, bool keepInk)
     {
         _focused = focused;
         PaintStack(focused);
-        Box.Scale = focused ? new Vector3(_boxScale, _boxScale, 1) : new Vector3(1, 1, 1);
-        Box.PositionY = _boxY + (focused ? _boxLift : 0);
-        Art.Scale = focused ? new Vector3(_scale, _scale, 1) : new Vector3(1, 1, 1);
-        Art.PositionY = _artDy + (focused ? _lift : 0);
-        if (FocusCaptionLift != 0) { var d = focused ? FocusCaptionLift : 0; Title.PositionY = _titleY + d; if (_sub is not null) _sub.PositionY = _subY + d; }
+        // web: the focused card's link scales and lifts as one (LinkFocusScale, LinkFocusLift); art and captions move relative to it so they land where web draws them
+        var linkMoves = LinkFocusScale != 1f || LinkFocusLift != 0;
+        var ls = linkMoves && focused ? LinkFocusScale : 1f; var ll = linkMoves && focused ? LinkFocusLift : 0f;
+        var hb = H + CardLayout.CaptionH;
+        float Local(float total, float centreRel) => (total - (ll + centreRel * (ls - 1))) / ls; // what a child adds on top of the link's own scale about its centre and lift
+        Box.Scale = linkMoves ? new Vector3(ls, ls, 1) : focused ? new Vector3(_boxScale, _boxScale, 1) : new Vector3(1, 1, 1);
+        Box.PositionY = _boxY + (linkMoves ? ll : focused ? _boxLift : 0);
+        Art.Scale = focused ? new Vector3(_scale / ls, _scale / ls, 1) : new Vector3(1, 1, 1);
+        Art.PositionY = _artDy + (focused ? Local(_lift, _artDy + H / 2 - hb / 2) : 0);
+        if (FocusInk)
+        {
+            // web: the selected caption takes --ink-max (white in dark, black in light)
+            var max = _t.Name == "dark" ? new Color(1, 1, 1, 1) : new Color(0, 0, 0, 1);
+            Title.TextColor = focused || keepInk ? max : Ui.C(_t.Ink); if (_sub is not null) _sub.TextColor = focused || keepInk ? max : Ui.C(_t.InkMuted);
+            if (!linkMoves && FocusCaptionScale != 1f)
+            {
+                var k = focused ? FocusCaptionScale : 1f;
+                Title.Scale = new Vector3(k / Ui.TextScale, k / Ui.TextScale, 1);
+                Title.PositionX = _titleX + (focused ? (_titleX - W / 2) * (FocusCaptionScale - 1) : 0);
+            }
+        }
         Art.BoxShadow = _searchPlaylistFocusGlow is not null
             ? focused
                 ? new Shadow(52, new Color(31 / 255f, 14 / 255f, 20 / 255f, 0.28f), new Vector2(0, 22), new Vector2(0, 0))
@@ -204,7 +236,7 @@ internal sealed class MediaCard
             if (showRing && !OuterRing) _ring.RaiseToTop(); // the poster loads later and would otherwise sit on top of the ring
             if (OuterRing) SetOuterRing(showRing);
         }
-        Title.TextColor = focused ? (_t.Name == "dark" ? new Color(1, 1, 1, 1) : new Color(0, 0, 0, 1)) : Ui.C(_t.Ink);
+        Title.TextColor = focused || keepInk ? (_t.Name == "dark" ? new Color(1, 1, 1, 1) : new Color(0, 0, 0, 1)) : Ui.C(_t.Ink);
     }
 
     public Box FocusRect(float x, float y)
@@ -370,7 +402,7 @@ internal sealed class MediaCard
     {
         var l = layout ?? CardLayout.From("thumbnail", "medium");
         return new(env, env.Theme, l.Cover ? CoverCard(card) : card, x, y, showSub: true, titleInset: 1.9f, scale: 1.025f, lift: -6, blur: 52, shadowY: 26, shadowAlpha: 0.32f, restBlur: 22,
-            boxHeight: l.ArtHeight + 46, artW: l.Width, artH: l.ArtHeight) { FocusCaptionLift = -8f };
+            boxHeight: l.ArtHeight + 46, artW: l.Width, artH: l.ArtHeight) { OuterRing = true, FocusInk = true, LinkFocusLift = -6f };
     }
 
     /// <summary>Web cover view: the poster is the art (poster first, backdrop as the fallback); an On deck episode keeps its frame.</summary>
@@ -440,8 +472,10 @@ internal sealed class MediaCard
     public static MediaCard Library(AppEnv env, WorkCard card, float x, float y, CardLayout? layout = null)
     {
         var l = layout ?? CardLayout.Library(false, "medium");
-        return new(env, env.Theme, l.Cover ? CoverCard(card) : card, x, y, showSub: false, titleInset: 1.9f, scale: 1.04f, lift: -5.1f, blur: 48, shadowY: 24, shadowAlpha: 0.30f, restBlur: 20,
-            boxHeight: l.ArtHeight + 46, artW: l.Width, artH: l.ArtHeight) { OuterRing = true, FocusCaptionLift = -3.5f };
+        var media = new MediaCard(env, env.Theme, l.Cover ? CoverCard(card) : card, x, y, showSub: false, titleInset: 1.9f, scale: 1.04f, lift: -5.1f, blur: 48, shadowY: 24, shadowAlpha: 0.30f, restBlur: 20,
+            boxHeight: l.ArtHeight + 46, artW: l.Width, artH: l.ArtHeight) { OuterRing = true, FocusInk = true, LinkFocusScale = 1.015f, LinkFocusLift = -5f };
+        media.Box.CornerRadius = 12; // web: the library card's link is 12 px rounded
+        return media;
     }
 
     /// <summary>Playlist directory card: web scales the whole title card 1.015 and lifts it 5 px, with 1.025 art focus.</summary>
@@ -523,12 +557,30 @@ internal sealed class KeyArt
                 if (_path != wanted) return; // focus moved on
                 foreach (var child in Root.Children.ToArray()) { Root.Remove(child); child.Dispose(); }
                 var dark = _t.Name == "dark";
-                var img = Ui.FilteredImage(file, -20, -22.9f, 1038.3f, 1190.6f, dark ? 0.82f : 1f, dark ? 0.6f : 1.1f, fadeStartX: 0.72f);
-                img.Opacity = dark ? 0.07f : 0.035f; // retain the current low-opacity TV treatment
+                // web .tv-key-art img: 900 px wide from the nav clearance, 106 % tall, grayscale + contrast + brightness, opacity .72 dark / .24 light
+                // Element box from the CSS at 1920 x 1080 in Blink 1/64 px LayoutUnits: x = --tv-nav-clearance (nav edge clamp(18, 2.2vw, 44) + 64 + 2 x 0.4rem + 14),
+                // width = (52vw - clearance) and height = 106 % of the stage, both then scaled by transform: scale(1.04) about the left centre.
+                static float Lu(float v) => MathF.Floor(v * 64f) / 64f;
+                var vw = TizenClient.DesignWidth / 100f;
+                var clearance = Lu(Math.Clamp(2.2f * vw, 18f, 44f) + 64f + 2 * 0.4f * 16f + 14f);
+                var imgW = Lu(52f * vw - clearance); var imgH = Lu(TizenClient.DesignHeight * 1.06f);
+                var img = Ui.FilteredImage(file, clearance, imgH / 2f - imgH * 1.04f / 2f, imgW * 1.04f, imgH * 1.04f, dark ? 0.82f : 0.88f, dark ? 0.6f : 1.1f, fadeStartX: 0.72f);
+                img.Opacity = dark ? 0.72f : 0.24f;
                 Root.Add(img);
+                // Stage layers, resolved against the current CSS (global.css .tv-key-art::after, .tv-stage-wash: opaque --surface stops fading to
+                // transparent). Over a surface-coloured page these layers compose to exactly --surface wherever no artwork lies beneath
+                // (Chromium 151, calibrated with a flat gradient page: one colour over all 1920x1080 px), so drawing a surface-to-clear PNG
+                // there only adds 8-bit premultiply noise. The wash is opaque from 0 to 36 % of the width (691.2 px), which hides the artwork
+                // and the .tv-key-art::after side fade (133 to 526 px) completely. The artwork ends at 133 + 900 px. So only the band from the
+                // wash fade start to the artwork end carries a gradient; left of it one opaque surface box, right of it nothing.
                 var s = _t.Surface; var clear = new Rgba(s.R, s.G, s.B, 0);
-                Root.Add(Ui.Gradient(0, 0, 1920, 1080, true, (0, s), (0.22f, clear), (1, clear)));
-                Root.Add(Ui.Gradient(0, 0, 1920, 1080, false, (0, s), (0.18f, clear), (0.82f, clear), (1, s)));
+                const float washOpaque = 691f, artEnd = 1033f, washEnd = 998.4f;
+                // .tv-key-art::after vertical fade (surface 0 to 22 % from the bottom, 82 to 100 % at the top), only where the art is still visible.
+                Root.Add(Ui.Gradient(washOpaque, 0, artEnd - washOpaque, 1080, false, (0, s), (0.22f, clear), (0.82f, clear), (1, s)));
+                // .tv-stage-wash fade from 36 % (opaque) to 52 % (transparent), starting at the first pixel the opaque stop does not cover.
+                var w = washEnd - washOpaque;
+                Root.Add(Ui.Gradient(washOpaque, 0, w, 1080, true, (0, s), (1, clear)));
+                Root.Add(Sem.Overlay(Ui.Box(0, 0, washOpaque, 1080, s)));
             });
         });
     }
@@ -595,25 +647,25 @@ internal sealed class DetailsPanel
         var t = _env.Theme;
         foreach (var child in Root.Children.ToArray()) { Root.Remove(child); child.Dispose(); }
         var ky = _flow ? 286.6f : 259.2f; var tsize = _flow ? 49.92f : 69.12f; var tlh = _flow ? 47.424f : 62.208f; var tw = _flow ? 420f : 369f; var ty = _flow ? 330.9f : 303.5f;
-        Root.Add(Ui.Text(kicker ?? card.Kicker, 153.6f, ky, 12.288f, 800, t.BrandInk, 455, 18.432f, upper: true, spacing: 0.98f));
-        var lines = Ui.Paragraph(Root, card.Title, 153.6f, ty, tsize, 600, t.Ink, tw, tlh, _flow ? -3f : -4.98f, titleMaxLines, balance: true);
-        var metaY = ty + tlh * lines + (_flow ? 27f : 22.6f) + (_library ? 4f : 0); // library panels: measured 4 px lower on web
+        Root.Add(Ui.Text(kicker ?? card.Kicker, 153.6f, ky, 12.288f, 860, t.BrandInk, 455, 18.432f, upper: true, spacing: 0.98f));
+        var lines = Ui.Paragraph(Root, card.Title, 153.6f, ty, tsize, 600, t.Ink, tw, tlh, _flow ? -3f : -4.98f, titleMaxLines, balance: true, role: "heading");
+        var metaY = ty + tlh * lines + (_flow ? 27f : 22.6f);
         var metaSize = _library ? 13.056f : 12.864f;
         var meta = string.Join("   ", new[] { lead, runtimeMs is > 0 ? Runtime(runtimeMs.Value) : null }.Where(s => !string.IsNullOrEmpty(s)));
-        if (meta.Length > 0) Root.Add(Ui.Text(meta, 153.6f, metaY, metaSize, 600, Soft(t), 455, _library ? 19.584f : 18, spacing: 0));
+        if (meta.Length > 0) Ui.MetaRow(Root, meta, 153.6f, metaY, metaSize, 600, Soft(t), _library ? 19.584f : 18);
         var noMetaGap = Math.Clamp(TizenClient.DesignHeight * 0.02f, 16f, 28f); // web .tv-home-feature overview margin: clamp(16px, 2vh, 28px)
         var oy = meta.Length == 0 && _useWebNoMetaOverviewGap
             ? ty + tlh * lines + noMetaGap
             : metaY + (_library ? 41.2f : 40.9f);
         var ovLine = _library ? 21.842f : 20.325f; var ovSize = _library ? 13.824f : 12.864f;
-        var ovLines = Ui.Paragraph(Root, card.Overview, 153.6f, oy, ovSize, 600, Soft(t), 322, ovLine, 0, 5); // web clamps the preview overview at 5 lines on every page
+        var ovLines = Ui.Paragraph(Root, string.IsNullOrWhiteSpace(card.Overview) && card.WorkId != Guid.Empty ? "No synopsis is available." : card.Overview, 153.6f, oy, ovSize, 600, Soft(t), 336, ovLine, 0, 5); // web clamps the preview overview at 5 lines on every page
         var top = ky; var bottom = oy + ovLines * ovLine;
         ContentBottom = bottom;
         var scrim = Ui.PanelScrim(t, 153.6f, top, 455, bottom - top);
         Root.Add(scrim); scrim.LowerToBottom();
     }
 
-    private static Rgba Soft(PlayarrTheme t) => t.Name == "dark" ? new Rgba(0.855f, 0.84f, 0.844f) : t.InkSoft;
+    internal static Rgba Soft(PlayarrTheme t) => t.Name == "dark" ? new Rgba(0.855f, 0.84f, 0.844f) : Rgba.Hex(0x4f3f3b); // web color-mix of the ink
 
     public static string Runtime(long ms) => DetailModel.Runtime(ms); // web runtimeLabel: rounded, not truncated
 }

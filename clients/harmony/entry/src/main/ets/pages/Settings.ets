@@ -8,7 +8,7 @@
  * profile) and Server connection (the address in use). The other web sections land with 13.10018's later steps.
  */
 
-import { nunito } from '../design/Typography';
+import { nunito, arrowFont, nunitoAt, webLineHeight } from '../design/Typography';
 import { activeColors, setThemeModeSetting, toResourceColor, toResourceColorWithAlpha } from '../design/Theme';
 import type { ThemeModeSetting } from '../design/Theme';
 import { isTvMetrics, tv, TvGeometry } from '../design/Metrics';
@@ -29,6 +29,7 @@ import { ProfileAvatarPanel } from '../design/components/ProfileAvatarPanel';
 import { HomeRailsPanel } from '../design/components/HomeRailsPanel';
 import { YourDataPanel } from '../design/components/YourDataPanel';
 import { QualityMatrix } from '../design/components/QualityMatrix';
+import { fitLineText } from '../design/components/FitLine';
 import { ORIGINAL_QUALITY, normaliseQuality, normaliseSubtitleMode, normaliseSubtitleLanguage } from '../core/PlayerDefaults';
 
 
@@ -88,9 +89,9 @@ function upperFirst(text: string): string {
 }
 function ARTWORK_SIZE_CHOICES(): Choice[] {
   return [
-    { value: 'small', label: upperFirst(t('pages.library.sizeSmall', 'small')) },
-    { value: 'medium', label: t('quality.level.medium', 'Medium') },
-    { value: 'large', label: upperFirst(t('pages.library.sizeLarge', 'large')) },
+    { value: 'small', label: upperFirst(t('pages.library.sizeSmall', 'small')), name: t('pages.library.sizeSmall', 'small') },
+    { value: 'medium', label: t('quality.level.medium', 'Medium'), name: t('quality.level.medium', 'Medium').toLowerCase() },
+    { value: 'large', label: upperFirst(t('pages.library.sizeLarge', 'large')), name: t('pages.library.sizeLarge', 'large') },
   ];
 }
 function SUBTITLE_MODE_CHOICES(): Choice[] {
@@ -104,21 +105,22 @@ const AUDIO_CHOICES: Choice[] = AUDIO_LANGUAGES.map((language: AudioLanguage): C
 
 // Web `.settings-option`: 480x92 rows from (154, 162); number at +32/+24, title at +92, arrow at +432.
 const LIST_TOP: number = 162;
-const ROW_WIDTH: number = 480;
-const ROW_HEIGHT: number = 92;
+const ROW_WIDTH: number = 470.4; // web row box 470.41
+const ROW_HEIGHT: number = 91.89;
 const NUMBER_LEFT: number = 32;
-const NUMBER_TOP: number = 24;
+const NUMBER_TOP: number = 28.3;
 const NUMBER_SIZE: number = 9.92;
 const TITLE_LEFT: number = 92;
 const TITLE_SIZE: number = 29.6;
-const TITLE_LETTER_SPACING: number = -1.036;
-const ARROW_LEFT: number = 432;
+const TITLE_LETTER_SPACING: number = -1.23; // web -1.036; ArkUI lays the run out 2 wider
+const ARROW_LEFT: number = 422.6; // the unselected rows sit 5 px further left
 const ARROW_SIZE: number = 20.8;
 // Web `.settings-section-content`: the panel copy starts at (774, 210), 1042 wide.
 const PANEL_LEFT: number = 774;
 const PANEL_TOP: number = 216;
 const PANEL_WIDTH: number = 1042;
 const PANEL_TEXT_SIZE: number = 13.824;
+const SETTING_CARD_TOP: number = 1 + 34 + 1.77 + 1.27 - 1.3; // web: from a setting's top rule to its heading (the rule's own px included)
 /** Phone: the panel is the page width less 16 each side (the 360 vp web phone width). */
 const TOUCH_PANEL_WIDTH: number = 328;
 
@@ -131,6 +133,11 @@ export struct SettingsScreen {
   @State private openSection: string = APPEARANCE;
   /** Phone: false shows the section list, true the open section's panel. */
   @State private sectionOpen: boolean = false;
+
+  /** A phone row's description on one line: the web row clips it at 228.5 vp with a real "…". */
+  private rowCopy(id: string): string {
+    return fitLineText(this.getUIContext(), sectionCopyOf(id), 10.88, 400, 228.5, isTvMetrics() ? 0 : -0.084); // the tracking the row's Text is drawn with
+  }
   @State private audioLanguage: string = 'en';
   /** Web's player preference status: loading, ready, saving or an error message. */
   @State private audioStatus: string = 'loading';
@@ -279,29 +286,39 @@ export struct SettingsScreen {
     return open !== undefined ? open.title : '';
   }
 
+  /** Web's rows are 91.89 high; the TV lays out in whole pixels, so each row takes the height that keeps its top on web's fractional one. */
+  private rowHeightOf(section: SettingsSection): number {
+    const at = buildSections().findIndex((s: SettingsSection): boolean => s.id === section.id);
+    if (!isTvMetrics() || at < 0) {
+      return tv(ROW_HEIGHT);
+    }
+    return Math.round(ROW_HEIGHT * (at + 1)) - Math.round(ROW_HEIGHT * at);
+  }
+
   @Builder
   private sectionRow(section: SettingsSection): void {
     Stack({ alignContent: Alignment.TopStart }) {
-      Text(section.number).fontFamily(nunito(700))
-        .fontSize(tv(NUMBER_SIZE))
+      Text(section.number).fontFamily(nunitoAt(700, tv(NUMBER_SIZE)))
+        .fontSize(tv(NUMBER_SIZE)).lineHeight(webLineHeight(tv(NUMBER_SIZE))).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .fontColor(toResourceColor(activeColors().ink))
         .position({ x: tv(NUMBER_LEFT), y: tv(NUMBER_TOP) })
-      Text(section.title).fontFamily(nunito(500))
-        .fontSize(tv(TITLE_SIZE))
+      Text(section.title).fontFamily(nunitoAt(480, tv(TITLE_SIZE)))
+        .fontSize(tv(TITLE_SIZE)).lineHeight(webLineHeight(tv(TITLE_SIZE))).halfLeading(true)
         .fontWeight(FontWeight.Medium)
-        .letterSpacing(tv(TITLE_LETTER_SPACING))
+        .letterSpacing((tv(TITLE_LETTER_SPACING)) + (isTvMetrics() ? -0.185 : 0))
         .fontColor(toResourceColor(activeColors().ink))
         .height(tv(ROW_HEIGHT))
-        .position({ x: tv(TITLE_LEFT), y: 0 })
-      Text('→').fontFamily(nunito(400))
-        .fontSize(tv(ARROW_SIZE))
-        .fontColor(toResourceColor(activeColors().ink))
+        .position({ x: tv(TITLE_LEFT), y: -1.5 }) // web's title box sits 1.5 higher
+      Text('→').fontFamily(arrowFont(400))
+        .fontSize(tv(ARROW_SIZE)).lineHeight(webLineHeight(tv(ARROW_SIZE))).halfLeading(true)
+        .fontColor(toResourceColor(section.id === this.openSection ? activeColors().ink : activeColors().inkMuted))
         .height(tv(ROW_HEIGHT))
-        .position({ x: tv(ARROW_LEFT), y: 0 })
+        .position({ x: tv(section.id === this.openSection ? ARROW_LEFT : ARROW_LEFT - 5), y: -1.5 })
     }
     .width(tv(ROW_WIDTH))
-    .height(tv(ROW_HEIGHT))
+    .height(this.rowHeightOf(section))
+    .accessibilityText(section.number + ' ' + section.title).accessibilityRole(AccessibilityRoleType.HYPERLINK).accessibilityGroup(true)
     .backgroundColor(section.id === this.openSection ? toResourceColor(activeColors().surfaceSoft) : Color.Transparent)
     .focusable(true)
     .onFocus(() => {
@@ -316,16 +333,17 @@ export struct SettingsScreen {
   private appearancePanel(): void {
     ChoiceSegments({
       heading: t('settings.appearance.colourThemeLabel', 'Colour theme'),
-      choices: themeChoices(),
+      choices: themeChoices().map((c: Choice): Choice => ({ value: c.value, label: c.label, name: c.label.toLowerCase() })),
       selected: this.themeSetting,
       large: true,
+      lowerLabels: true,
       sectionWidth: this.panelWidth(),
       onChoose: (value: string) => {
         setThemeModeSetting(value as ThemeModeSetting);
         saveThemeChoice(value as ThemeModeSetting);
       },
     })
-    this.settingDivider()
+    Column() {
     ChoiceSegments({
       heading: t('settings.appearance.homeViewTitle', 'Home screen artwork'),
       description: t('settings.appearance.homeViewDescription', 'Show portrait covers instead of wide media thumbnails on the home screen.'),
@@ -333,12 +351,18 @@ export struct SettingsScreen {
       selected: this.homeView,
       large: true,
       sectionWidth: this.panelWidth(),
+      trailingGap: false,
       onChoose: (value: string) => {
         this.homeView = value;
         saveAppearance('homeView', value);
       },
     })
-    this.settingDivider()
+    }
+    .width(tv(this.panelWidth()))
+    .padding({ top: tv(SETTING_CARD_TOP) })
+    .margin({ bottom: tv(30.23) }) // web: the 30.2 px gap lies between the setting boxes, outside their rules
+    .border({ width: { top: 1 }, color: toResourceColorWithAlpha(activeColors().ink, 0.083) }) // web: the setting's own box, a 1 px rule on its top edge
+    Column() {
     ChoiceSegments({
       heading: t('settings.appearance.artworkSizeTitle', 'Artwork size'),
       description: t('settings.appearance.artworkSizeDescription', 'Sets the size of posters and thumbnails everywhere: Home, Library, Search and more.'),
@@ -346,32 +370,28 @@ export struct SettingsScreen {
       selected: this.artworkSize,
       large: true,
       sectionWidth: this.panelWidth(),
+      trailingGap: false,
       onChoose: (value: string) => {
         this.artworkSize = value;
         saveAppearance('artworkSize', value);
       },
     })
-  }
-
-  /** Web `.appearance-setting + .appearance-setting`: a 1 px rule between settings. */
-  @Builder
-  private settingDivider(): void {
-    Divider()
-      .width(tv(this.panelWidth()))
-      .strokeWidth(1)
-      .color(toResourceColorWithAlpha(activeColors().ink, 0.083))
-      .margin({ bottom: tv(34) }) // web: 41 px from the rule to the next heading
+    }
+    .width(tv(this.panelWidth()))
+    .padding({ top: tv(SETTING_CARD_TOP) })
+    .margin({ bottom: tv(30.23) }) // web: the 30.2 px gap lies between the setting boxes, outside their rules
+    .border({ width: { top: 1 }, color: toResourceColorWithAlpha(activeColors().ink, 0.083) })
   }
 
   @Builder
   private panelHeading(title: string, description: string): void {
-    Text(title).fontFamily(nunito(500))
-      .fontSize(tv(26.4))
+    Text(title).fontFamily(nunitoAt(500, tv(26.4)))
+      .fontSize(tv(26.4)).lineHeight(webLineHeight(tv(26.4))).halfLeading(true)
       .fontWeight(FontWeight.Medium)
       .letterSpacing(tv(-0.924))
       .fontColor(toResourceColor(activeColors().ink))
-    Text(description).fontFamily(nunito(400))
-      .fontSize(tv(PANEL_TEXT_SIZE))
+    Text(description).fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+      .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
       .fontColor(toResourceColor(activeColors().inkSoft))
   }
 
@@ -418,11 +438,11 @@ export struct SettingsScreen {
             this.chooseAudioLanguage(value);
           },
         })
-        Text(this.audioStatusText()).fontFamily(nunito(400))
-          .fontSize(tv(PANEL_TEXT_SIZE))
+        Text(this.audioStatusText()).fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+          .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
           .fontColor(toResourceColor(this.audioStatus === 'error' ? activeColors().danger : activeColors().inkSoft))
-        Text('Quality and subtitle defaults are saved on this device. Audio language follows your profile.').fontFamily(nunito(400))
-          .fontSize(tv(PANEL_TEXT_SIZE))
+        Text('Quality and subtitle defaults are saved on this device. Audio language follows your profile.').fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+          .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
           .fontColor(toResourceColor(activeColors().inkMuted))
       }
       .alignItems(HorizontalAlign.Start)
@@ -438,8 +458,8 @@ export struct SettingsScreen {
   @Builder
   private profileLockPanel(): void {
     Column({ space: tv(16) }) {
-      Text(this.pinLocked ? t('settings.profileLock.replacePinLabel', 'Replace PIN') : t('settings.profileLock.newPinLabel', 'New PIN')).fontFamily(nunito(700))
-        .fontSize(tv(PANEL_TEXT_SIZE))
+      Text(this.pinLocked ? t('settings.profileLock.replacePinLabel', 'Replace PIN') : t('settings.profileLock.newPinLabel', 'New PIN')).fontFamily(nunitoAt(700, tv(PANEL_TEXT_SIZE)))
+        .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .fontColor(toResourceColor(activeColors().ink))
       Row({ space: tv(12) }) {
@@ -456,8 +476,8 @@ export struct SettingsScreen {
           .onChange((value: string) => {
             this.pinDraft = value;
           })
-        Text(this.lockStatus === 'saving' ? t('settings.profileLock.saving', 'Saving…') : this.pinLocked ? t('settings.profileLock.replace', 'Replace') : t('settings.profileLock.setPin', 'Set PIN')).fontFamily(nunito(700))
-          .fontSize(tv(PANEL_TEXT_SIZE))
+        Text(this.lockStatus === 'saving' ? t('settings.profileLock.saving', 'Saving…') : this.pinLocked ? t('settings.profileLock.replace', 'Replace') : t('settings.profileLock.setPin', 'Set PIN')).fontFamily(nunitoAt(700, tv(PANEL_TEXT_SIZE)))
+          .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
           .fontWeight(FontWeight.Bold)
           .fontColor(toResourceColor(this.pinDraft.length === 4 ? activeColors().bg : activeColors().inkMuted))
           .backgroundColor(this.pinDraft.length === 4 ? toResourceColor(activeColors().ink) : toResourceColorWithAlpha(activeColors().surfaceSoft, 0.64))
@@ -469,12 +489,12 @@ export struct SettingsScreen {
           })
       }
       Row({ space: tv(16) }) {
-        Text(this.lockStatusText()).fontFamily(nunito(400))
-          .fontSize(tv(PANEL_TEXT_SIZE))
+        Text(this.lockStatusText()).fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+          .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
           .fontColor(toResourceColor(this.lockStatus === 'error' ? activeColors().danger : activeColors().inkSoft))
         if (this.pinLocked) {
-          Text('Remove PIN').fontFamily(nunito(700))
-            .fontSize(tv(PANEL_TEXT_SIZE))
+          Text('Remove PIN').fontFamily(nunitoAt(700, tv(PANEL_TEXT_SIZE)))
+            .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
             .fontWeight(FontWeight.Bold)
             .fontColor(toResourceColor(activeColors().ink))
             .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceSoft, 0.64))
@@ -495,13 +515,13 @@ export struct SettingsScreen {
   @Builder
   private pendingPanel(): void {
     Column({ space: tv(16) }) {
-      Text(this.sectionTitle()).fontFamily(nunito(500))
-        .fontSize(tv(26.4))
+      Text(this.sectionTitle()).fontFamily(nunitoAt(500, tv(26.4)))
+        .fontSize(tv(26.4)).lineHeight(webLineHeight(tv(26.4))).halfLeading(true)
         .fontWeight(FontWeight.Medium)
         .letterSpacing(tv(-0.924))
         .fontColor(toResourceColor(activeColors().ink))
-      Text(sectionCopyOf(this.openSection)).fontFamily(nunito(400))
-        .fontSize(tv(PANEL_TEXT_SIZE))
+      Text(sectionCopyOf(this.openSection)).fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+        .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
         .fontColor(toResourceColor(activeColors().inkSoft))
     }
     .width(tv(this.panelWidth()))
@@ -537,13 +557,13 @@ export struct SettingsScreen {
   @Builder
   private serverPanel(): void {
     Column({ space: tv(16) }) {
-      Text('Server connection').fontFamily(nunito(500))
-        .fontSize(tv(26.4))
+      Text('Server connection').fontFamily(nunitoAt(500, tv(26.4)))
+        .fontSize(tv(26.4)).lineHeight(webLineHeight(tv(26.4))).halfLeading(true)
         .fontWeight(FontWeight.Medium)
         .letterSpacing(tv(-0.924))
         .fontColor(toResourceColor(activeColors().ink))
-      Text(getServerDirectory().getActiveBaseUrl() ?? 'No server connected.').fontFamily(nunito(400))
-        .fontSize(tv(PANEL_TEXT_SIZE))
+      Text(getServerDirectory().getActiveBaseUrl() ?? 'No server connected.').fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+        .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
         .fontColor(toResourceColor(activeColors().inkSoft))
     }
     .width(tv(this.panelWidth()))
@@ -625,32 +645,35 @@ export struct SettingsScreen {
         ForEach(buildSections(), (section: SettingsSection) => {
           // Web phone `.settings-option`: 328 x 88 rows (16 vp page margin), number at +12/+14, copy at +56, arrow centred at +310.
           Stack({ alignContent: Alignment.TopStart }) {
-            Text(section.number).fontFamily(nunito(700))
-              .fontSize(10)
+            Text(section.number).fontFamily(nunitoAt(760, 8.96))
+              .fontSize(8.96)
               .fontWeight(FontWeight.Bold)
+              .lineHeight(webLineHeight(8.96)).halfLeading(true)
               .fontColor(toResourceColor(activeColors().ink))
-              .position({ x: 12, y: 16 })
-            Column({ space: 3.5 }) {
-              Text(section.title).fontFamily(nunito(500))
-                .fontSize(15.5)
+              .position({ x: 12, y: 15.3 })
+            Column({ space: 2.4 }) {
+              Text(section.title).fontFamily(nunitoAt(480, 16))
+                .fontSize(16)
                 .fontWeight(FontWeight.Medium)
-                .letterSpacing(-0.54)
+                .lineHeight(webLineHeight(16)).halfLeading(true)
+                .letterSpacing((-0.54) + (!isTvMetrics() ? -0.212 : 0))
                 .fontColor(toResourceColor(activeColors().ink))
-              Text(sectionCopyOf(section.id)).fontFamily(nunito(400))
-                .fontSize(11)
-                .fontColor(toResourceColor(activeColors().inkSoft))
+              Text(this.rowCopy(section.id)).fontFamily(nunitoAt(400, 10.88))
+                .fontSize(10.88).letterSpacing((!isTvMetrics() ? -0.084 : 0))
+                .lineHeight(webLineHeight(10.88)).halfLeading(true)
+                .fontColor(toResourceColor(activeColors().ink))
                 .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
             }
             .alignItems(HorizontalAlign.Start)
-            .width(226)
-            .position({ x: 56, y: 24.5 })
-            Text('→').fontFamily(nunito(400))
-              .fontSize(14)
-              .fontColor(toResourceColor(activeColors().ink))
+            .width(340)
+            .position({ x: 56, y: 22.9 })
+            Text('→').fontFamily(arrowFont(400))
+              .fontSize(20.8).lineHeight(webLineHeight(20.8)).halfLeading(true)
+              .fontColor(toResourceColor(section.id === this.openSection ? activeColors().ink : activeColors().inkMuted))
               .height(88)
-              .position({ x: 303, y: 3 })
+              .position({ x: section.id === this.openSection ? 300.2 : 295.2, y: -0.6 }) // web: the unselected rows' arrow sits 5 vp further left
           }
+          .accessibilityText(section.number + ' ' + section.title + ' ' + this.rowCopy(section.id)).accessibilityRole(AccessibilityRoleType.HYPERLINK).accessibilityGroup(true)
           .width(328)
           .height(88)
           .margin({ left: 16, right: 16 })
@@ -671,10 +694,14 @@ export struct SettingsScreen {
     NavDestination() {
       PageShell({
         railFrostWidthPct: 65,
+        railFrostFullBox: false, // web: the detail panel is its own 65% wide box
+        stageWash: isTvMetrics(), // web: the page's `.tv-stage-wash` is a full-page box under the panel
         title: t('settings.index.title', 'Preferences'),
+        backLabel: 'Settings',
+        backRole: 'button',
         touch: true,
         selectedId: '',
-        kicker: this.sectionOpen ? this.sectionTitle() : '',
+        kicker: this.sectionOpen || isTvMetrics() ? this.sectionTitle() : '',
         touchContent: (): void => {
           this.touchContentBody();
         },

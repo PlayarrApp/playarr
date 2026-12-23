@@ -101,7 +101,8 @@
  */
 
 import { t, tf } from '../core/Language';
-import { nunito } from '../design/Typography';
+import { balanceTitle } from '../core/TitleBalance';
+import { nunito, nunitoAt, arrowFont, glyphFamily, webLineHeight, webLineSpacing } from '../design/Typography';
 import { image } from '@kit.ImageKit';
 import { LengthMetrics } from '@kit.ArkUI';
 
@@ -199,7 +200,7 @@ import { getNavStack, popRoute, pushRoute } from '../navigation/NavStack';
 // exception pattern) --------------------------------------------------------
 
 const PLAY_BUTTON_HEIGHT_TV: number = 56;
-const PLAY_BUTTON_HEIGHT_TOUCH: number = 48;
+const PLAY_BUTTON_HEIGHT_TOUCH: number = 44;
 const PLAY_BUTTON_ICON_SIZE: number = 18;
 const PLAY_BUTTON_LABEL_SIZE: number = 16;
 const HERO_TOUCH_HEIGHT: number = 452; // web: 58 vh of the 780 vp phone
@@ -208,8 +209,19 @@ const HERO_WASH_HEIGHT: number = 562; // web stage wash: 72 vh
 // Web phone season rows (measured on the 360 vp reference): 187 vp cards, heading to cards 23, season to season 237.
 const PHONE_EPISODE_CARD_WIDTH: number = 187;
 const PHONE_EPISODE_RAIL_GAP: number = 11;
-const PHONE_SEASON_LIST_HEIGHT: number = 165;
-const PHONE_SEASON_HEADER_CARD_GAP: number = 21.18;
+// The rail's layout height is the list height minus its 24 vp bottom clip inset: 159.5 leaves exactly the 135.5 vp card (web: 136.5 incl. the 98 px scroll padding that its negative margins cancel).
+const PHONE_SEASON_LIST_HEIGHT: number = 159.5;
+/** Web phone Similar Titles: landscape 158 vp cards, 88.9 art, 113.6 in all (the tv-title-card at the phone width). */
+const PHONE_SIMILAR_CARD_WIDTH: number = 158;
+const PHONE_SIMILAR_CARD_ART_HEIGHT: number = 88.9;
+const PHONE_SIMILAR_CARD_HEIGHT: number = 113.6;
+const PHONE_SIMILAR_CARD_GAP: number = 12;
+/** Web phone rail surface: a 494.3 vp panel (24 vp above its first heading), 82 vp of page under it. */
+const PHONE_RAIL_SURFACE_HEIGHT: number = 494.3;
+const PHONE_PAGE_BOTTOM: number = 82;
+/** Web phone: the gap between two tracks (card bottom to the next heading). */
+const PHONE_TRACK_GAP: number = 65.5;
+const PHONE_SEASON_HEADER_CARD_GAP: number = 18.5; // web: cards start 61.8 under the heading's top (heading block 43.3)
 // 24 > the card's 20 vp ring glow, so the glow is not cut at the rail's left edge
 const PHONE_DETAIL_RAIL_CLIP_START: number = 24;
 const PHONE_DETAIL_RAIL_CLIP_TOP: number = 36;
@@ -218,8 +230,8 @@ const PHONE_BACK_SIZE: number = 44;
 const PHONE_HEADER_TOP: number = 16;
 const PHONE_HEADER_GAP: number = 8;
 const PHONE_HEADER_FADE: number = 28;
-// Season to season is 237 on web; the phone capture measured 14.3 vp short with 21, so the gap is 35.3.
-const PHONE_SEASON_ROW_GAP: number = 35.65;
+// Season to season on the static refs: track heading to heading 262.9 (web: 65.5 between a card row and the next heading).
+const PHONE_SEASON_ROW_GAP: number = 65.5; // web: 65.5 from a track's card bottom to the next heading (the earlier 35.65 was fitted to a scrolled ref)
 /** Web `--brand-strong`, the phone Play button's focused fill. */
 const PLAY_FOCUS_FILL: string = '#a52745';
 
@@ -227,7 +239,7 @@ const PLAY_FOCUS_FILL: string = '#a52745';
 function brandInk(): ResourceColor {
   return resolvedThemeMode() === 'dark' ? toResourceColor(BRAND_PINK_SOFT) : '#821e36';
 }
-const PILL_GLYPH_DARK: string = '#ba8492'; // sampled from the dark static-server ref (anti-aliased thin glyph; refine if the colour reads off)
+const PILL_GLYPH_DARK: string = '#eaa6b6'; // sampled from the dark static-server ref (anti-aliased thin glyph; refine if the colour reads off)
 const TOUCH_SCROLL_ID: string = 'detail-touch-scroll';
 const TOUCH_SETTLE_ATTEMPTS: number = 12;
 /** Web phone series detail, next-up episode in the middle: the page scrolled by about this much (measured on the 360 vp reference). */
@@ -247,7 +259,7 @@ const PILL_SECONDARY_GAP: number = 8.8;
 const PILL_PRIMARY_MIN_WIDTH: number = 156;
 const PILL_SECONDARY_MIN_WIDTH: number = 142;
 const PILL_GAP: number = 16;
-const PILL_ROW_GAP: number = 14;
+const PILL_ROW_GAP: number = 12.8;
 const PILL_FILL_ALPHA: number = 0.09;
 const COPY_GAP: number = 36;
 const RIGHT_COLUMN_X: number = 882;
@@ -255,14 +267,15 @@ const RIGHT_COLUMN_Y: number = 543;
 const RIGHT_COLUMN_WIDTH: number = 1038;
 const RIGHT_COLUMN_HEIGHT: number = 537;
 const RIGHT_COLUMN_FADE: number = 50;
-const RIGHT_COLUMN_GAP: number = 77; // web: Cast heading at 904 under Chapters at 553
+const RIGHT_COLUMN_GAP: number = 75.6; // web: Cast heading at 904 under Chapters at 553
 const SERIES_COLUMN_TOP: number = 543; // static-server refs: the first season heading rests with the other details' right column (was 361, the scrolled old ref)
 const SERIES_COLUMN_BLEED: number = 12;
 const SERIES_COLUMN_HEIGHT: number = 537;
 const CHAPTER_CARD_WIDTH: number = 268;
-const CHAPTER_CARD_HEIGHT: number = 150;
+const CHAPTER_CARD_HEIGHT: number = 150.75; // 16:9 of the 268 card
 /** Room under a landscape Similar card for its caption and the focus shadow. */
 const SIMILAR_LIST_EXTRA: number = 70;
+const SIMILAR_CARD_WIDTH: number = 327.17;
 const CAST_CIRCLE: number = 104;
 /** Web's first circle starts 24 vp in from the rail edge (the item is wider than ours); ours sat at 10. */
 const CAST_LEFT_INSET: number = 14;
@@ -377,6 +390,8 @@ struct DetailRowArtworkCard {
   @Prop activeRailFactor: number = 1;
   @Prop episodeCaption: string = '';
   @Prop episodeNumberOverlay: string = '';
+  /** A name the card is announced by when its text is not the name (web's movie chapters: "Play <title> from <chapter>"). */
+  @Prop nameOverride: string = '';
   @Prop artWash: number = 0;
   @Prop focusId: string = '';
   @Prop ringOn: boolean = false;
@@ -392,6 +407,8 @@ struct DetailRowArtworkCard {
   private posterCard(): void {
     PosterCard({
       variant: this.variant,
+      linkRadius: 0, // web: the detail cards' links carry no radius (the library cards' carry 12)
+      accessibleName: this.nameOverride.length > 0 ? this.nameOverride : (this.episodeCaption.length === 0 && this.episodeNumberOverlay.length === 0 ? 'Open ' + this.title : ''),
       title: this.title,
       subtitle: this.subtitle,
       artwork: this.artworkStore.getArtwork(this.rowId),
@@ -732,7 +749,7 @@ function chapterTimeLabel(ms: number): string {
 /** One chapter card (web Chapters rail): "Chapter 01" (or the chapter's own title) under the card, its start time as the caption. */
 function chapterRow(chapter: MediaChapter, mediaFileId: string): DetailRow {
   const number = chapter.index < 9 ? '0' + (chapter.index + 1).toString() : (chapter.index + 1).toString();
-  const title = chapter.title !== undefined && chapter.title !== null && chapter.title.length > 0 ? chapter.title : tf('pages.workDetail.chapterNumber', 'Chapter {{number}}', { number: String(number) });
+  const title = chapter.title !== undefined && chapter.title !== null && chapter.title.length > 0 ? chapter.title : tf('pages.workDetail.chapterNumber', 'Chapter {{number}}', { number: String(chapter.index + 1) });
   const row: DetailRow = {
     id: 'chapter-' + chapter.index.toString(),
     title: title,
@@ -837,12 +854,12 @@ struct Detail {
   /** Phone: the title actions drawer (Download, Add to Playlist, watched marks). */
   @State private touchActionsOpen: boolean = false;
   /** Phone Play: web's focus style (`.tv-detail-play:focus-visible`: brand-strong fill, white label, 1.06 scale). */
-  // starts true on the phone: web opens with Play focused, and the Previewer window never reports the focus
+  // the phone starts with Play unfocused (web's touch layout; the static-server ref shows the white pill)
   /** Web's unseen dot on episode cards: the viewer's progress rows by media file, once loaded. */
   @State private episodeProgress: Map<string, WatchProgress> = new Map<string, WatchProgress>();
   @State private episodeProgressLoaded: boolean = false;
-  // true from the start on both: web opens a film with Play focused (the Previewer never reports focus); only the TV film Play pill and the phone Play read it
-  @State private playFocused: boolean = true;
+  // true from the start on the TV: web opens a film with Play focused (the Previewer never reports focus); only the TV film Play pill and the phone Play read it
+  @State private playFocused: boolean = isTvMetrics();
   @State private optionsOpen: boolean = false;
   /** On this profile's watchlist: null until the server has answered. */
   @State private listed: boolean | null = null;
@@ -1139,7 +1156,7 @@ struct Detail {
       if (item.similarWorkId === null) {
         continue;
       }
-      const result = await fetchWorkArtworkByPriority(item.similarWorkId, isTvMetrics() ? LANDSCAPE_ARTWORK_PRIORITY : COVER_ARTWORK_PRIORITY);
+      const result = await fetchWorkArtworkByPriority(item.similarWorkId, LANDSCAPE_ARTWORK_PRIORITY);
       if (!this.artworkStore.isCurrentGeneration(generation)) {
         return;
       }
@@ -1690,8 +1707,8 @@ struct Detail {
         variant: 'home',
         title: (item as DetailRow).title,
         subtitle: (item as DetailRow).subtitle,
-        cardWidth: tv(TvGeometry.homeRailCardWidthLandscape),
-        cardHeight: Math.round((tv(TvGeometry.homeRailCardWidthLandscape) * 9) / 16),
+        cardWidth: SIMILAR_CARD_WIDTH, // web DOM dump: 327.17 x 213.41 (the integer card width is 0.17 short)
+        cardHeight: (SIMILAR_CARD_WIDTH * 9) / 16,
         artworkRadius: Radii.homeCardArtworkTv,
         activeRailFactor: activeRailFactor,
         onCardFocus: this.otherDetailFocusReporter(this.workId, this.seriesFocusGeneration),
@@ -1704,11 +1721,11 @@ struct Detail {
         variant: 'home',
         title: (item as DetailRow).title,
         subtitle: (item as DetailRow).subtitle,
-        cardWidth: TouchGeometry.homeRailCardWidthCover,
-        cardHeight: Math.round((TouchGeometry.homeRailCardWidthCover * 3) / 2),
-        artworkRadius: Radii.homeCardArtworkTouch,
-        titleFontSize: 12,
-        subtitleFontSize: 10,
+        cardWidth: PHONE_SIMILAR_CARD_WIDTH,
+        cardHeight: PHONE_SIMILAR_CARD_ART_HEIGHT,
+        artworkRadius: Radii.homeCardArtworkTv,
+        titleFontSize: 8.8, // web: the tv-title-card caption at the phone width
+        subtitleFontSize: 6.88,
         activeRailFactor: activeRailFactor,
         onCardFocus: this.otherDetailFocusReporter(this.workId, this.seriesFocusGeneration),
         onSelect: () => { this.selectRow((item as DetailRow)); },
@@ -1723,11 +1740,9 @@ struct Detail {
   /** Phone play glyph: a drawn triangle, because the Previewer renders the text glyph as an emoji box. */
   @Builder
   private playTriangle(): void {
-    Polygon({ width: 8, height: 9 })
-      .points([[0, 0], [0, 9], [8, 4.5]])
-      .fill(this.playInk())
-      .width(8)
-      .height(9)
+    Text('\u25B6').fontFamily(glyphFamily('\u25B6', nunito(400))) // web draws the glyph (7.3 x 13 at 9.5 vp)
+      .fontSize(9.5).lineHeight(webLineHeight(9.5)).halfLeading(true)
+      .fontColor(this.playInk())
   }
 
   /** The primary play action: a simple pill (brief 5.8's "primary play
@@ -1743,19 +1758,20 @@ struct Detail {
 
     Row({ space: Spacing.sm }) {
       if (isTvMetrics()) {
-        Text('\u25B6').fontFamily(nunito(400))
-          .fontSize(PLAY_BUTTON_ICON_SIZE)
+        Text('\u25B6').fontFamily(glyphFamily('\u25B6', nunitoAt(400, PLAY_BUTTON_ICON_SIZE)))
+          .fontSize(PLAY_BUTTON_ICON_SIZE).lineHeight(webLineHeight(PLAY_BUTTON_ICON_SIZE)).halfLeading(true)
           .fontColor(this.playInk())
       } else {
         this.playTriangle()
       }
-      Text(this.primaryLabel()).fontFamily(nunito(700))
+      Text(this.primaryLabel()).fontFamily(nunitoAt(700, isTvMetrics() ? PLAY_BUTTON_LABEL_SIZE : 11))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .fontSize(isTvMetrics() ? PLAY_BUTTON_LABEL_SIZE : 11)
+        .fontSize(isTvMetrics() ? PLAY_BUTTON_LABEL_SIZE : 11).letterSpacing((!isTvMetrics() ? 0.127 : 0)).lineHeight(webLineHeight(isTvMetrics() ? PLAY_BUTTON_LABEL_SIZE : 11)).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .fontColor(this.playInk())
     }
+    .accessibilityText(this.pillName(this.primaryLabel(), '', true)).accessibilityRole(this.pillRole(true)).accessibilityGroup(true)
     .layoutWeight(1)
     .height(height)
     .padding({ left: Spacing.lg, right: Spacing.lg })
@@ -1765,7 +1781,7 @@ struct Detail {
     .backgroundColor((enabled ? (this.playFocused && !isTvMetrics() ? PLAY_FOCUS_FILL : toResourceColor(isTvMetrics() ? activeColors().accent : activeColors().ink)) : toResourceColor(activeColors().inkMuted)))
     .opacity((enabled ? 1 : 0.6))
     .focusable(enabled)
-    .defaultFocus(enabled && !isTvMetrics())
+    // web's touch layout opens with no pill focused (static-server refs show the unfocused white Play)
     .scale(this.playFocused && !isTvMetrics() ? { x: 1.06, y: 1.06 } : { x: 1, y: 1 })
     .onFocus((): void => {
       this.playFocused = true;
@@ -1863,22 +1879,25 @@ struct Detail {
   @Builder
   private actionPill(label: string, glyph: string, primary: boolean, enabled: boolean, onPress: () => void): void {
     Row({ space: tv(primary ? PILL_PRIMARY_GAP : PILL_SECONDARY_GAP) }) {
-      Text(glyph).fontFamily(nunito(400))
-        .fontSize(tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15))
+      Text(glyph).fontFamily(glyphFamily(glyph, nunitoAt(400, tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15))))
+        .fontSize(tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15)).lineHeight(webLineHeight(tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15))).halfLeading(true)
         .fontColor(primary ? (this.filmPlayFocused(primary) ? '#ffffff' : toResourceColor(activeColors().bg)) : (resolvedThemeMode() === 'dark' ? PILL_GLYPH_DARK : PLAY_FOCUS_FILL))  // web: the secondary pills' glyph is pink
-      Text(label).fontFamily(nunito(700))
-        .fontSize(tv(primary ? PILL_PRIMARY_FONT : PILL_SECONDARY_FONT))
+        .translate({ y: primary ? (this.isSeriesPage() ? -1.2 : 0) : (glyph === '+' || glyph === '\u2713' ? -1.15 : 1.35) })
+      Text(label).fontFamily(nunitoAt(700, tv(primary ? PILL_PRIMARY_FONT : PILL_SECONDARY_FONT)))
+        .fontSize(tv(primary ? PILL_PRIMARY_FONT : PILL_SECONDARY_FONT)).letterSpacing((isTvMetrics() ? -0.053 : 0)).lineHeight(webLineHeight(tv(primary ? PILL_PRIMARY_FONT : PILL_SECONDARY_FONT))).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .fontColor(primary ? (this.filmPlayFocused(primary) ? '#ffffff' : toResourceColor(activeColors().bg)) : toResourceColor(activeColors().ink))
+        .translate(primary ? { x: this.isSeriesPage() ? -2.5 : -3.43, y: this.isSeriesPage() ? -1.55 : -0.3 } : { y: (glyph === '+' || glyph === '\u2713' ? -1.25 : 0) }) // primary label: web's sits left of and above ArkUI's centred one (measured on the TV refs; the film pill is scaled 1.06)
         .maxLines(1)
     }
+    .accessibilityText(this.pillName(label, primary ? '' : glyph, primary)).accessibilityRole(this.pillRole(primary)).accessibilityGroup(true)
     .height(tv(PILL_HEIGHT))
     .constraintSize({ minWidth: tv(primary ? PILL_PRIMARY_MIN_WIDTH : PILL_SECONDARY_MIN_WIDTH) })
     .padding({ left: tv(primary ? PILL_PRIMARY_PADDING_X : PILL_PADDING_X), right: tv(primary ? PILL_PRIMARY_PADDING_X : PILL_PADDING_X) })
     .borderRadius(tv(PILL_HEIGHT / 2))
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
-    .backgroundColor(primary ? (this.filmPlayFocused(primary) ? PLAY_FOCUS_FILL : toResourceColor(activeColors().ink)) : resolvedThemeMode() === 'dark' ? (this.isSeriesPage() ? toResourceColorWithAlpha(activeColors().ink, 0) : toResourceColorWithAlpha(activeColors().ink, PILL_FILL_ALPHA)) : toResourceColorWithAlpha(activeColors().surfaceStrong, 0.7))
+    .backgroundColor(primary ? (this.filmPlayFocused(primary) ? PLAY_FOCUS_FILL : toResourceColor(activeColors().ink)) : resolvedThemeMode() === 'dark' ? toResourceColorWithAlpha(activeColors().surfaceStrong, 0.64) : toResourceColorWithAlpha(activeColors().surfaceStrong, 0.7))
     .shadow(this.pillShadow(primary))
     .border(this.filmPlayFocused(primary) ? { width: tv(2), color: resolvedThemeMode() === 'dark' ? toResourceColor(activeColors().bg) : '#ffffff' } : { width: 0 })
     .outline(this.filmPlayFocused(primary) ? { width: tv(3), color: resolvedThemeMode() === 'dark' ? '#ffffff' : toResourceColor(activeColors().ink), radius: tv(PILL_HEIGHT / 2) } : { width: 0 })
@@ -1917,7 +1936,7 @@ struct Detail {
   private tvSeriesActions(): void {
     Row({ space: tv(PILL_GAP) }) {
       if (this.resumePlan !== null && this.resumePlan.target !== undefined && this.resumePlan.target !== null) {
-        this.actionPill(resumeButtonLabel(this.resumePlan), '\u25BA', true, this.primaryMediaFileId !== null, (): void => {
+        this.actionPill(resumeButtonLabel(this.resumePlan), '\u25B6', true, this.primaryMediaFileId !== null, (): void => {
           this.playPrimary();
         })
         if (this.resumePlan.action !== 'start') {
@@ -1951,11 +1970,11 @@ struct Detail {
           this.actionsOpen = true;
         })
         if (this.primaryMediaFileId !== null && this.detail !== null && this.detail.work.kind === 'movie') {
-          this.actionPill(t('pages.workDetail.playbackButtonLabel', 'Playback'), '\u2630', false, true, (): void => {
+          this.actionPill(t('pages.workDetail.playbackButtonLabel', 'Playback'), '\u2637', false, true, (): void => {
             this.optionsOpen = true;
           })
         }
-        this.actionPill(this.primaryLabel(), '\u25BA', true, this.primaryMediaFileId !== null, (): void => {
+        this.actionPill(this.primaryLabel(), '\u25B6', true, this.primaryMediaFileId !== null, (): void => {
           this.playPrimary();
         })
       }
@@ -1969,6 +1988,7 @@ struct Detail {
       }
     }
     .alignItems(HorizontalAlign.Start)
+    .margin({ top: this.detail !== null && this.detail.work.kind === 'series' ? 0.6 : 1.8 }) // web's pills start lower once the synopsis lines are web-height runs
   }
 
   /** The series' resume plan (web's Resume / Start button): the kicker and the label follow it, and it plays the plan's target. */
@@ -2014,8 +2034,8 @@ struct Detail {
   private castItem(item: MediaRailItem, index: number, activeRailFactor: number): void {
     Column({ space: tv(8) }) {
       Stack() {
-        Text(initialsOf((item as CastRow).name)).fontFamily(nunito(500))
-          .fontSize(tv(CAST_INITIALS_SIZE))
+        Text(initialsOf((item as CastRow).name)).fontFamily(nunitoAt(500, tv(CAST_INITIALS_SIZE)))
+          .fontSize(tv(CAST_INITIALS_SIZE)).lineHeight(webLineHeight(tv(CAST_INITIALS_SIZE))).halfLeading(true)
           .fontWeight(FontWeight.Medium)
           .fontColor(toResourceColorWithAlpha(activeColors().ink, 0.6))
         if ((item as CastRow).headshot.length > 0) {
@@ -2033,8 +2053,8 @@ struct Detail {
       .backgroundColor(toResourceColorWithAlpha(activeColors().ink, 0.08))
       .focusable(true)
       .onFocus(this.otherDetailFocusReporter(this.workId, this.seriesFocusGeneration))
-      Text((item as CastRow).name).fontFamily(nunito(400))
-        .fontSize(tv(12))
+      Text((item as CastRow).name).fontFamily(nunitoAt(400, tv(12)))
+        .fontSize(tv(12)).lineHeight(webLineHeight(tv(12))).halfLeading(true)
         .fontColor(toResourceColor(activeColors().ink))
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -2058,21 +2078,25 @@ struct Detail {
   /** A rail's heading with the count line web shows under it (`16 chapters`, `30 people`). */
   @Builder
   private railHeading(heading: string, count: string, phoneSeasonHeading: boolean = false): void {
-    Column({ space: phoneSeasonHeading && !isTvMetrics() ? 8.3 : tv(phoneSeasonHeading ? 7 : 4) }) {
-      Text(heading).fontFamily(nunito(400))
-        .fontSize(phoneSeasonHeading && !isTvMetrics() ? 16 : tv(TvGeometry.railHeadingSize))
+    Column({ space: phoneSeasonHeading && !isTvMetrics() ? 6.3 : tv(phoneSeasonHeading ? 7 : 6.5) - (isTvMetrics() ? 3.2 : 3.3) }) {
+      Text(heading).fontFamily(nunitoAt(610, phoneSeasonHeading && !isTvMetrics() ? 16 : tv(TvGeometry.railHeadingSize)))
+        
+        .letterSpacing((((phoneSeasonHeading && !isTvMetrics() ? 16 : tv(TvGeometry.railHeadingSize)) * -0.03) + (isTvMetrics() ? 0.237 : 0)) + (!isTvMetrics() ? 0.077 : 0)) // web's rail heading tracking
+        .fontSize(phoneSeasonHeading && !isTvMetrics() ? 16 : tv(TvGeometry.railHeadingSize)).lineHeight(webLineHeight(phoneSeasonHeading && !isTvMetrics() ? 16 : tv(TvGeometry.railHeadingSize))).halfLeading(true)
         .fontColor(toResourceColor(activeColors().ink))
-      Text(count).fontFamily(nunito(400))
-        .fontSize(phoneSeasonHeading && !isTvMetrics() ? 10.4 : tv(phoneSeasonHeading ? 10 : 11))
+        .translate({ y: isTvMetrics() ? -1.4 : 0 }) // web's heading box sits 1.4 higher
+      Text(count).fontFamily(nunitoAt(400, phoneSeasonHeading && !isTvMetrics() ? 10.4 : tv(10)))
+        .fontSize(phoneSeasonHeading && !isTvMetrics() ? 10.4 : tv(10)).translate({ y: (!isTvMetrics() ? -1.68 : 0) }).lineHeight(webLineHeight(phoneSeasonHeading && !isTvMetrics() ? 10.4 : tv(10))).halfLeading(true) // web: 9.98 on the TV
         .fontColor(toResourceColor(activeColors().inkMuted))
     }
     .alignItems(HorizontalAlign.Start)
+    .margin({ bottom: isTvMetrics() ? -2.4 : 0 }) // web's cards start 2.4 higher under the heading block than its web-height lines leave them
   }
 
   /** The right-hand column on web: the Chapters rail, then the Cast rail, straight on the page (no glass panel). */
   @Builder
   private tvRightColumn(): void {
-    Column({ space: tv(RIGHT_COLUMN_GAP) }) {
+    Column({ space: isTvMetrics() ? tv(RIGHT_COLUMN_GAP) : PHONE_TRACK_GAP }) {
       if (this.detail !== null && this.detail.work.kind === 'series') {
         this.tvSeriesSeasonRows()
       } else {
@@ -2113,7 +2137,7 @@ struct Detail {
         .alignItems(HorizontalAlign.Start)
       }
       if (this.cast.length > 0) {
-        Column({ space: tv(SERIES_SEASON_HEADER_CARD_GAP) }) {
+        Column({ space: isTvMetrics() ? tv(SERIES_SEASON_HEADER_CARD_GAP) : PHONE_SEASON_HEADER_CARD_GAP }) {
           this.railHeading(t('pages.workDetail.cast', 'Cast'), this.cast.length.toString() + ' people')
           MediaRail({
             railId: 'cast',
@@ -2130,13 +2154,15 @@ struct Detail {
       }
       if (this.similarRail !== null) {
         // web: landscape cards (the Library's size) under a heading with the title count
-        Column({ space: tv(SERIES_SEASON_HEADER_CARD_GAP) }) {
+        Column({ space: isTvMetrics() ? tv(SERIES_SEASON_HEADER_CARD_GAP) : PHONE_SEASON_HEADER_CARD_GAP }) {
           this.railHeading(this.similarRail.heading, tf(this.similarRail.items.length === 1 ? 'pages.workDetail.titlesCountOne' : 'pages.workDetail.titlesCountOther', this.similarRail.items.length === 1 ? '{{count}} title' : '{{count}} titles', { count: this.similarRail.items.length.toString() }))
           MediaRail({
             railId: this.similarRail.id,
             headingGap: 0,
-            listHeight: tv(Math.round(TvGeometry.homeRailCardWidthLandscape * 9 / 16) + SIMILAR_LIST_EXTRA),
-            itemGap: tv(TvGeometry.railItemGapHome),
+            listHeight: isTvMetrics() ? tv(Math.round(TvGeometry.homeRailCardWidthLandscape * 9 / 16) + SIMILAR_LIST_EXTRA) : PHONE_SIMILAR_CARD_HEIGHT + 24, // phone: the card row plus the list's 24 vp bottom clip inset
+            itemGap: isTvMetrics() ? tv(TvGeometry.railItemGapHome) : PHONE_SIMILAR_CARD_GAP,
+            clipInsetStart: isTvMetrics() ? 8 : PHONE_DETAIL_RAIL_CLIP_START,
+            bleedEnd: isTvMetrics() ? 0 : atLeast(16, this.safeRight),
             items: this.similarRail.items,
             itemBuilder: (item: MediaRailItem, index: number, activeRailFactor: number): void => {
               this.similarItem(item, index, activeRailFactor);
@@ -2144,6 +2170,7 @@ struct Detail {
           })
         }
         .alignItems(HorizontalAlign.Start)
+        .margin({ top: isTvMetrics() && this.isSeriesPage() ? 1.8 : 0 }) // web (series): the heading, count and cards sit 1.4 to 2.5 px lower
       }
     }
     .alignItems(HorizontalAlign.Start)
@@ -2161,7 +2188,7 @@ struct Detail {
       ForEach(
         this.rails,
         (rail: DetailRail) => {
-          Column({ space: isTvMetrics() ? tv(SERIES_SEASON_HEADER_CARD_GAP - 2) : PHONE_SEASON_HEADER_CARD_GAP }) { // -2: web's cards start 2 px higher
+          Column({ space: isTvMetrics() ? tv(SERIES_SEASON_HEADER_CARD_GAP - 1.9) : PHONE_SEASON_HEADER_CARD_GAP }) { // -2: web's cards start 2 px higher
             this.railHeading(rail.heading, rail.items.length.toString() + ' episodes', true)
             MediaRail({
               railId: rail.id,
@@ -2198,7 +2225,6 @@ struct Detail {
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
-    .margin({ top: isTvMetrics() ? 0 : 36.8 })
   }
 
   @Builder
@@ -2211,6 +2237,7 @@ struct Detail {
       subtitle: (item as DetailRow).subtitle,
       episodeCaption: (item as DetailRow).episodeCaption ?? '',
       episodeNumberOverlay: ((item as DetailRow).episodeNumberOverlay ?? ''), // parenthesised: the capture patch anchors on the series card's line
+      nameOverride: this.detail !== null && this.detail.work.kind === 'movie' ? 'Play ' + this.detail.work.title + ' from ' + (item as DetailRow).title : '',
       artWash: 0.32,
       titleFontSize: isTvMetrics() ? 11.904 : 12.4,
       subtitleFontSize: isTvMetrics() ? 8.832 : 9.5,
@@ -2225,15 +2252,18 @@ struct Detail {
   @Builder
   private tvContent(): void {
     Stack() {
-      KeyArtBackdrop({ keyArt: this.heroArtwork, railFrostWidthPct: 65 })
+      KeyArtBackdrop({ keyArt: this.heroArtwork, railFrostWidthPct: 62 })
 
-      Column({ space: tv(COPY_GAP - (this.isSeriesPage() ? 20 : 0)) }) {
+      Column({ space: tv(COPY_GAP - (this.isSeriesPage() ? 23.8 : 0)) }) {
         FeatureCopy({
           kicker: this.tvCopyKicker(),
           title: (this.detail !== null ? this.detail.work.title : ''),
           subtitle: this.tvCopySubtitle(),
           metaChips: this.detail !== null ? metaChips(this.detail, this.hasResumeTarget() ? this.resumePlan : null) : [],
           synopsis: this.tvCopySynopsis(),
+          synopsisMaxWidth: 310,
+          strongSynopsis: false,
+          kickerSpacingAdjust: this.isSeriesPage() ? -0.26 : 0,
         })
         this.tvActions()
       }
@@ -2284,7 +2314,6 @@ struct Detail {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(toResourceColor(activeColors().surface))
   }
 
   /** Web's pink line over the title: the first genre when there is one, else the kind. */
@@ -2330,10 +2359,46 @@ struct Detail {
     return this.synopsisText();
   }
 
+  /** The phone title broken into lines as web wraps it (a series title wraps at about 235 vp, balanced like the TV hero). */
+  private phoneTitleLines(): string[] {
+    const title: string = this.detail !== null ? this.detail.work.title : '';
+    const ui = this.getUIContext();
+    const box: number = ui.vp2px(this.detail !== null && this.detail.work.kind === 'series' ? 235 : 328);
+    return balanceTitle(title, (text: string): number => {
+      return ui.getMeasureUtils().measureText({ textContent: text, fontSize: 36, fontFamily: nunitoAt(560, 36), letterSpacing: -2.59 });
+    }, box).split('\n');
+  }
+
+  /** The accessible name of an action pill: Play carries the title, Download and Playback carry the title, the rest read glyph and label. */
+  private pillName(label: string, glyph: string, primary: boolean): string {
+    const title = this.detail !== null ? this.detail.work.title : '';
+    if (primary) {
+      return label + ' ' + title;
+    }
+    if (label === t('components.mediaContextMenu.download', 'Download')) {
+      return label + ' ' + title;
+    }
+    if (label === t('pages.workDetail.playbackButtonLabel', 'Playback')) {
+      return 'Playback settings for ' + title;
+    }
+    return label; // the glyph is drawn, not part of the name (web: the control's name is its label)
+  }
+
+  /** A movie's Play opens the player (a link); every other pill acts in place (a button). */
+  private pillRole(primary: boolean): AccessibilityRoleType {
+    return primary && !(this.detail !== null && this.detail.work.kind === 'series') ? AccessibilityRoleType.HYPERLINK : AccessibilityRoleType.BUTTON;
+  }
+
+  private phoneKindTitle(): string {
+    return this.detail !== null ? (this.detail.work.kind === 'series' ? t('pages.home.workKind.series', 'Series') : kindLabel(this.detail.work.kind) + 's') : '';
+  }
+
   @Builder
   private tvLayout(): void {
     PageShell({
       title: this.shellTitle(),
+      backLabel: 'Back to ' + this.shellTitle(),
+      backRole: 'button',
       kicker: (this.detail !== null ? this.detail.work.title.toUpperCase() : ''),
       selectedId: this.shellNavId(),
       content: (): void => {
@@ -2414,12 +2479,12 @@ struct Detail {
   /** Phone: the meta chips (web `.work-meta`): the first bold, the rest muted, 12 vp apart, wrapping. */
   @Builder
   private touchMetaChips(): void {
-    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(this.detail !== null && this.detail.work.kind === 'series' ? 9 : 10), cross: LengthMetrics.vp(this.detail !== null && this.detail.work.kind === 'series' ? 7.3 : 8) } }) {
+    Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(10), cross: LengthMetrics.vp(this.detail !== null && this.detail.work.kind === 'series' ? 7.3 : 8) } }) {
       ForEach(this.detail !== null ? metaChips(this.detail, this.resumePlan) : [], (chip: string, index: number) => {
-        Text(chip).fontFamily(nunito(index === 0 ? 700 : 400))
-          .fontSize(10.24)
+        Text(chip).fontFamily(nunitoAt(index === 0 ? 700 : 400, 10.24))
+          .fontSize(10.24).lineHeight(webLineHeight(10.24)).halfLeading(true)
           .fontWeight(index === 0 ? FontWeight.Bold : FontWeight.Normal)
-          .fontColor(toResourceColor(index === 0 ? activeColors().ink : activeColors().inkSoft))
+          .fontColor(toResourceColor(index === 0 ? activeColors().inkSoft : activeColors().inkMuted))
       }, (chip: string, index: number): string => index.toString() + chip)
     }
     .width('100%')
@@ -2429,23 +2494,26 @@ struct Detail {
   /** Phone: web's action rows. Download, Playback and Add to Playlist open the title actions drawer; Play is the primary pill. */
   @Builder
   private touchActionButton(label: string, onTap: () => void, size: number = 8, glyph: string = '', share: boolean = false): void {
-    Row({ space: 6 }) {
+    Row({ space: 8.8 }) {
       if (glyph.length > 0) {
         // web: the pill glyphs are the brand pink (accent in light)
-        Text(glyph).fontFamily(nunito(500))
-          .fontSize(size)
+        Text(glyph).fontFamily(nunito(400))
+          .fontSize(size <= 8 ? 9.2 : 12.88).lineHeight(webLineHeight(size <= 8 ? 9.2 : 12.88)).halfLeading(true) // web's glyph sizes
+          .fontWeight(FontWeight.Normal)
           .fontColor(brandInk())
       }
       // web: the 8 vp pills (Download, Add to ...) are bold in the ink colour, the larger Playback pill medium
-      Text(label).fontFamily(nunito(size <= 8 ? 700 : 500))
-        .fontSize(size)
-        .fontWeight(size <= 8 ? FontWeight.Bold : FontWeight.Medium)
-        .fontColor(toResourceColor(size <= 8 ? activeColors().ink : activeColors().inkSoft))
+      Text(label).fontFamily(nunitoAt(700, size))
+        .fontSize(size).lineHeight(webLineHeight(size)).halfLeading(true)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(toResourceColor(activeColors().ink))
         .maxLines(1)
     }
+      .accessibilityText(this.pillName(label, glyph, false)).accessibilityRole(this.pillRole(false)).accessibilityGroup(true)
       .height(44)
       .justifyContent(FlexAlign.Center)
-      .padding({ left: 16, right: 16 })
+      .padding({ left: 15, right: 15 }) // plus the 1 vp transparent border: web's 16 vp
+      .constraintSize({ minWidth: 104 })
       .borderRadius(22)
       .layoutWeight(share ? 1 : 0)
       .backgroundColor(toResourceColor(activeColors().surfaceStrong)) // opaque so the soft web shadow below draws (ArkUI draws none for a translucent box)
@@ -2460,17 +2528,19 @@ struct Detail {
   /** Phone series (web phone series detail): one row, the Start pill and the two secondary actions, labels at web's 8 vp. */
   @Builder
   private touchSeriesAction(label: string, onTap: () => void): void {
-    Row({ space: 4 }) {
-      Text('+').fontFamily(nunito(700))
-        .fontSize(8)
+    Row({ space: 8.79 }) {
+      Text('+').fontFamily(nunito(400))
+        .fontSize(9.2).lineHeight(webLineHeight(9.2)).halfLeading(true)
         .fontColor(brandInk())
-      Text(label).fontFamily(nunito(700))
-        .fontSize(8)
+      Text(label).fontFamily(nunitoAt(700, 8))
+        .fontSize(8).letterSpacing((!isTvMetrics() ? -0.049 : 0)).lineHeight(webLineHeight(8)).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .fontColor(toResourceColor(activeColors().ink))
         .maxLines(1)
     }
-    .layoutWeight(1)
+    .accessibilityText(this.pillName(label, '+', false)).accessibilityRole(this.pillRole(false)).accessibilityGroup(true)
+    .padding({ left: 15, right: 15 }) // plus the 1 vp transparent border: web's 16 vp
+    .constraintSize({ minWidth: 104 })
     .height(44)
     .justifyContent(FlexAlign.Center)
     .borderRadius(22)
@@ -2488,12 +2558,13 @@ struct Detail {
     Row({ space: 8 }) {
       Row({ space: 6 }) {
         this.playTriangle()
-        Text(this.primaryLabel()).fontFamily(nunito(700))
-          .fontSize(11)
+        Text(this.primaryLabel()).fontFamily(nunitoAt(700, 11))
+          .fontSize(11).lineHeight(webLineHeight(11)).halfLeading(true)
           .fontWeight(FontWeight.Bold)
           .maxLines(1)
           .fontColor(toResourceColor(activeColors().bg))
       }
+      .accessibilityText(this.pillName(this.primaryLabel(), '', true)).accessibilityRole(this.pillRole(true)).accessibilityGroup(true)
       .width(100)
       .height(44)
       .justifyContent(FlexAlign.Center)
@@ -2538,6 +2609,7 @@ struct Detail {
     }
     // web phone film: the three pills share the row width (104 / 104 / 110 vp)
     .width('100%')
+    .margin({ top: 2.26 })
     Row({ space: 8 }) {
       this.touchActionButton(this.listed === true ? t('discovery.watchlist.remove', 'Remove from watchlist') : t('discovery.watchlist.add', 'Add to watchlist'), (): void => {
         this.toggleWatchlist();
@@ -2546,7 +2618,7 @@ struct Detail {
         this.touchActionsOpen = true;
       }, 8, '+')
     }
-    .margin({ top: 11 })
+    .margin({ top: 12 })
   }
 
   /** Phone (web phone detail): the backdrop fading into the page at the top, Back over it, then the pink kind line, the title, the
@@ -2562,20 +2634,27 @@ struct Detail {
       // opacity, under `linear-gradient(0deg, surface 46%, transparent 74%)` and the 72 vh stage wash `(0deg, surface 34%, transparent 68%)`
       if (this.heroArtwork !== undefined) {
         Image(this.heroArtwork)
-          .width('100%')
-          .height(HERO_ART_HEIGHT)
+          .width(374.4)
+          .height(258.76)
+          .position({ x: 0, y: -4.98 }) // web layout ref: the img box is 374.4 x 258.76 at (0, -4.98)
           .objectFit(ImageFit.Cover)
           .grayscale(1)
+          .brightness(resolvedThemeMode() === 'dark' ? 0.6 : 1.1)
+          .contrast(resolvedThemeMode() === 'dark' ? 0.82 : 0.88)
+          .opacity(resolvedThemeMode() === 'dark' ? 0.72 : 0.42) // web `.tv-key-art img`: the phone block sets 0.42, the dark rule 0.72
           .draggable(false)
           .focusable(false)
       } else {
         Skeleton({ blockWidth: TouchGeometry.homeRailCardWidthLandscape * 4, blockHeight: HERO_ART_HEIGHT, radius: 0 })
       }
-      // opacity 0.42 as a surface veil over the art (ArkUI's Image opacity/brightness did not match the web in the Previewer)
+      // web `.tv-key-art::after` (phone): `linear-gradient(90deg, color-mix(surface 54%, transparent), transparent)` under the vertical one
       Column()
         .width('100%')
-        .height(HERO_ART_HEIGHT)
-        .backgroundColor(toResourceColorWithAlpha(activeColors().surface, resolvedThemeMode() === 'dark' ? 0.6 : 0.76)) // measured against the static refs (web art opacity 0.72 dark with brightness 0.6, 0.24 light)
+        .height(HERO_TOUCH_HEIGHT)
+        .linearGradient({
+          direction: GradientDirection.Right,
+          colors: [[toResourceColorWithAlpha(activeColors().surface, 0.54), 0.0], [toResourceColorWithAlpha(activeColors().surface, 0), 1.0]],
+        })
       Column()
         .width('100%')
         .height(HERO_TOUCH_HEIGHT)
@@ -2592,81 +2671,94 @@ struct Detail {
         })
         Column({ space: TouchGeometry.detailListSpacing }) {
           Column() {
-            Text(this.resumePlan !== null && resumeKicker(this.resumePlan).length > 0 ? resumeKicker(this.resumePlan) : (this.detail !== null ? (this.detail.work.genres.length > 0 ? this.detail.work.genres[0] : kindLabel(this.detail.work.kind)) : '')).fontFamily(nunito(900))
-              .fontSize(10.56)
+            Text(this.resumePlan !== null && resumeKicker(this.resumePlan).length > 0 ? resumeKicker(this.resumePlan) : (this.detail !== null ? (this.detail.work.genres.length > 0 ? this.detail.work.genres[0] : kindLabel(this.detail.work.kind)) : '')).fontFamily(nunitoAt(820, 10.56))
+              .fontSize(10.56).lineHeight(webLineHeight(10.56)).halfLeading(true)
               .height(16)
               .fontWeight(FontWeight.Bolder)
-              .letterSpacing(0.8)
+              .letterSpacing((0.8) + (!isTvMetrics() ? -0.153 : 0))
               .textCase(TextCase.UpperCase)
               .fontColor(brandInk())
+              .translate({ y: -1.1 }) // web's kicker box sits 1.1 higher
               .margin({ bottom: this.detail !== null && this.detail.work.kind === 'series' ? 12.7 : 11.3 })
-            Text(this.detail !== null ? this.detail.work.title : '').fontFamily(nunito(500))
-              .fontSize(33.5) // measured against the static refs
-              .fontWeight(FontWeight.Medium)
-              .letterSpacing(-1.5)
-              .lineHeight(34)
-              .fontColor(toResourceColor(activeColors().ink))
-              // web phone: a series title wraps at about 235 vp (the Previewer fits "Golden Cathedral" in 250, web balances the lines) (measured on the static fixture: "Golden / Cathedral 1")
-              .constraintSize({ maxWidth: this.detail !== null && this.detail.work.kind === 'series' ? 235 : '100%' })
-            if (this.detail !== null && planEpisodeTitle(this.detail, this.resumePlan).length > 0) {
-              Text(planEpisodeTitle(this.detail, this.resumePlan)).fontFamily(nunito(500))
-                .fontSize(14.4)
+            // web: each wrapped line of the title is a run as tall as the font's content area (49), the lines only 34 apart; one Text per
+            // line (the breaks balanced like the TV hero) with the pitch from a negative margin, as ArkUI's line spacing cannot be negative
+            Column() {
+              ForEach(this.phoneTitleLines(), (line: string, index: number) => {
+                Text(line).fontFamily(nunitoAt(560, 36))
+                .fontSize(36) // measured against the static refs
                 .fontWeight(FontWeight.Medium)
+                .letterSpacing((-2.59) + (!isTvMetrics() ? -0.089 : 0)) // web -0.072em (fitted to the refs' run width)
+                .lineHeight(webLineHeight(36)).lineSpacing(webLineSpacing(34, 36)).halfLeading(true)
                 .fontColor(toResourceColor(activeColors().ink))
+                  .margin({ top: index > 0 ? 34 - webLineHeight(36) : 0 })
+              }, (line: string, index: number) => `${index}-${line}`)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .translate({ y: this.detail !== null && this.detail.work.kind === 'series' ? -3.2 : -1.5 }) // web's title box sits higher than ArkUI lays it out
+            .margin({ top: (34 - webLineHeight(36)) / 2, bottom: (34 - webLineHeight(36)) / 2 }) // web: the run is 49 tall in a 34 line box
+            if (this.detail !== null && planEpisodeTitle(this.detail, this.resumePlan).length > 0) {
+              Text(planEpisodeTitle(this.detail, this.resumePlan)).fontFamily(nunitoAt(500, 14.4))
+                .fontSize(14.4).letterSpacing((!isTvMetrics() ? -0.628 : 0)).lineHeight(webLineHeight(14.4)).halfLeading(true)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(toResourceColor(activeColors().inkSoft))
+                
                 .maxLines(1)
-                .margin({ top: 5.7 })
+                .translate({ y: 1.37 }) // web's episode line sits 3.2 lower than the old offset put it
+                .margin({ top: 2 })
             }
             this.touchMetaChips()
-            Text(this.detail !== null ? planSynopsis(this.detail, this.resumePlan) : '').fontFamily(nunito(400))
-              .fontSize(11.52)
-              .fontColor(toResourceColor(activeColors().inkSoft))
-              .lineHeight(16.7)
-              .margin({ top: this.detail !== null && this.detail.work.kind === 'series' ? (planEpisodeTitle(this.detail, this.resumePlan).length > 0 ? 12.3 : 10) : 12 })
-              .maxLines(3)
-              // web phone: a series synopsis reserves its three lines, so the actions sit at the same y for any text
-              .constraintSize({ minHeight: this.detail !== null && this.detail.work.kind === 'series' ? 50.1 : 0 })
-              .align(Alignment.TopStart) // the reserved lines sit below the text, which must not centre in them
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            Column() {
+              Text(this.detail !== null ? planSynopsis(this.detail, this.resumePlan) : '').fontFamily(nunitoAt(400, 11.52))
+                .fontSize(11.52).letterSpacing((!isTvMetrics() ? -0.073 : 0))
+                .fontColor(toResourceColor(activeColors().inkMuted))
+                .lineHeight(webLineHeight(11.52)).lineSpacing(webLineSpacing(16.7, 11.52)).halfLeading(true)
+                .margin({ top: this.detail !== null && this.detail.work.kind === 'series' ? (planEpisodeTitle(this.detail, this.resumePlan).length > 0 ? 12.3 : 10) : 10.6 })
+                .maxLines(3)
+                // web phone: a series synopsis reserves its three lines, so the actions sit at the same y for any text
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .justifyContent(FlexAlign.Start)
+            .constraintSize({ minHeight: this.detail !== null && this.detail.work.kind === 'series' ? 50.1 + (planEpisodeTitle(this.detail, this.resumePlan).length > 0 ? 12.3 : 10) : 0 }) // the reserved lines (and the margin above them) sit below the text
             Column() {
               this.touchActionRows()
             }
             .width('100%')
             .alignItems(HorizontalAlign.Start)
-            .margin({ top: this.detail !== null && this.detail.work.kind === 'series' ? 12.5 : 12 })
+            .margin({ top: this.detail !== null && this.detail.work.kind === 'series' ? 11.2 : 12 })
           }
           .width('100%')
           .alignItems(HorizontalAlign.Start)
 
           // the TV page's rails, Chapters and Cast column, one copy: its sizes are web CSS px, which are vp here
           // web phone: the rails of a film sit on a glass panel that fades in from the left edge, bleeding to both sides.
-          // Series keep the unpanelled rails: a panel layer behind the season rails left the dark episode art unpainted in the Previewer.
-          if (this.detail !== null && this.detail.work.kind === 'series') {
-            this.tvRightColumn()
-          } else {
-            Stack({ alignContent: Alignment.TopStart }) {
-              Column()
-                .width('100%')
-                .height('100%')
-                .linearGradient({
-                  direction: GradientDirection.Right,
-                  colors: resolvedThemeMode() === 'dark' ?
-                    [['rgba(255, 244, 255, 0)', 0.0], ['rgba(255, 244, 255, 0.058)', 0.35], ['rgba(255, 244, 255, 0.058)', 1.0]] :
-                    [['rgba(255, 255, 255, 0.71)', 0.0], ['rgba(255, 255, 255, 0.71)', 1.0]],
-                })
-              Column() {
-                this.tvRightColumn()
-              }
-              .width('100%')
-              .alignItems(HorizontalAlign.Start)
-              .padding({ top: 36, left: atLeast(16, this.safeLeft), right: atLeast(16, this.safeRight) })
+          // The glass is the panel's own background (a child sized by '100%' resolved against the Stack before its content, 325 of 535 vp).
+          // Both kinds sit on the web `.tv-rail-surface`: 494.3 vp tall, 24 vp above the first heading.
+          Stack({ alignContent: Alignment.TopStart }) {
+            Column() {
+              this.tvRightColumn()
             }
-            .width(`calc(100% + ${atLeast(16, this.safeLeft) + atLeast(16, this.safeRight)}vp)`)
-            .margin({ left: -atLeast(16, this.safeLeft) })
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ top: this.detail !== null && this.detail.work.kind === 'series' ? 25.2 : 25.74, left: atLeast(16, this.safeLeft), right: atLeast(16, this.safeRight) })
           }
+          .height(PHONE_RAIL_SURFACE_HEIGHT)
+          // Previewer limit (measured r24 on the dark series page, with the fill as the Stack's gradient, a sibling child or an opaque gradient):
+          // a translucent or gradient layer behind the season rails leaves the dark episode art unpainted. The dark series panel keeps its
+          // geometry (494.3 vp surface) but not its 5.8% white fill; every other panel is filled as on web.
+          .linearGradient(this.detail !== null && this.detail.work.kind === 'series' && resolvedThemeMode() === 'dark' ? undefined : {
+            direction: GradientDirection.Right,
+            colors: resolvedThemeMode() === 'dark' ?
+              [['rgba(255, 244, 255, 0)', 0.0], ['rgba(255, 244, 255, 0.058)', 0.35], ['rgba(255, 244, 255, 0.058)', 1.0]] :
+              [['rgba(255, 255, 255, 0.71)', 0.0], ['rgba(255, 255, 255, 0.71)', 1.0]],
+          })
+          .width(`calc(100% + ${atLeast(16, this.safeLeft) + atLeast(16, this.safeRight)}vp)`)
+          .margin({ left: -atLeast(16, this.safeLeft), top: this.detail !== null && this.detail.work.kind === 'series' ? 10 : 10.26 }) // web: the panel starts 10 lower than the list spacing alone puts it
         }
         .padding({
           top: TOUCH_TEXT_TOP,
-          bottom: TouchGeometry.detailListBottom,
+          bottom: PHONE_PAGE_BOTTOM,
           left: atLeast(16, this.safeLeft),
           right: atLeast(16, this.safeRight),
         })
@@ -2675,6 +2767,7 @@ struct Detail {
 
        }
        .width('100%')
+       .backgroundColor(toResourceColor(activeColors().surface)) // web: the page (bg) shows behind a scroll content that is painted with the surface colour
       }
       .id(TOUCH_SCROLL_ID)
       .width('100%')
@@ -2685,39 +2778,55 @@ struct Detail {
       .onAppear(() => { this.settleTouchEpisode(0); })
 
       // web (#175): on phones the Back row stays pinned and the content fades out under it (solid to the row, then the edge fade)
-      Column()
+      // the solid part is a real surface fill (the Back row and its title sit on it, as on web's pinned header), then the edge fade
+      Column() {
+        // the Back row is a child of the solid fill, so its text sits on the page surface as on web (the exporter reads the ancestor's fill)
+        Stack({ alignContent: Alignment.TopStart }) {
+          Row({ space: 10 }) {
+            Text('←').fontFamily(arrowFont(720))
+              .fontSize(12.8).lineHeight(webLineHeight(12.8)).halfLeading(true)
+              .fontWeight(FontWeight.Normal)
+              .fontColor(toResourceColor(activeColors().inkSoft))
+              .textAlign(TextAlign.Center)
+              .width(PHONE_BACK_SIZE)
+              .height(PHONE_BACK_SIZE)
+              .padding({ bottom: 2.9 }) // web's glyph box sits 1.45 higher than the centred one
+              .borderRadius(PHONE_BACK_SIZE / 2)
+              .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceStrong, 0.7))
+              .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
+              .accessibilityText('Back to ' + this.phoneKindTitle()).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+              .onClick(() => {
+                popRoute(getNavStack());
+              })
+            Text(this.phoneKindTitle()).fontFamily(nunitoAt(580, 21.6))
+          
+              .fontSize(21.6).lineHeight(webLineHeight(21.6)).halfLeading(true)
+              .letterSpacing((-0.972) + (!isTvMetrics() ? -0.096 : 0))
+              .fontWeight(FontWeight.Medium)
+              .fontColor(toResourceColor(activeColors().ink))
+              .translate({ y: (-1.2) + (!isTvMetrics() ? 1.2 : 0) }) // web's title box sits 1.2 higher
+          }
+          .padding({ left: atLeast(16, this.safeLeft), top: atLeast(PHONE_HEADER_TOP, this.safeTop) })
+          .alignItems(VerticalAlign.Center)
+        }
         .width('100%')
-        .height(atLeast(PHONE_HEADER_TOP, this.safeTop) + PHONE_BACK_SIZE + PHONE_HEADER_GAP + PHONE_HEADER_FADE)
-        .linearGradient({
-          direction: GradientDirection.Bottom,
-          colors: [
-            [toResourceColor(activeColors().surface), 0.0],
-            [toResourceColor(activeColors().surface), (atLeast(PHONE_HEADER_TOP, this.safeTop) + PHONE_BACK_SIZE + PHONE_HEADER_GAP) / (atLeast(PHONE_HEADER_TOP, this.safeTop) + PHONE_BACK_SIZE + PHONE_HEADER_GAP + PHONE_HEADER_FADE)],
-            [toResourceColorWithAlpha(activeColors().surface, 0), 1.0],
-          ],
-        })
-        .hitTestBehavior(HitTestMode.None)
-      Row({ space: 10 }) {
-        Text('←').fontFamily(nunito(700))
-          .fontSize(11)
-          .fontWeight(FontWeight.Normal)
-          .fontColor(toResourceColor(activeColors().inkSoft))
-          .textAlign(TextAlign.Center)
-          .width(PHONE_BACK_SIZE)
-          .height(PHONE_BACK_SIZE)
-          .borderRadius(PHONE_BACK_SIZE / 2)
-          .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceStrong, 0.7))
-          .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
-          .onClick(() => {
-            popRoute(getNavStack());
+        .height(atLeast(PHONE_HEADER_TOP, this.safeTop) + PHONE_BACK_SIZE + PHONE_HEADER_GAP)
+        .backgroundColor(toResourceColor(activeColors().surface))
+        .hitTestBehavior(HitTestMode.Transparent)
+        Column()
+          .width('100%')
+          .height(PHONE_HEADER_FADE)
+          .hitTestBehavior(HitTestMode.None)
+          .linearGradient({
+            direction: GradientDirection.Bottom,
+            colors: [
+              [toResourceColor(activeColors().surface), 0.0],
+              [toResourceColorWithAlpha(activeColors().surface, 0), 1.0],
+            ],
           })
-        Text(this.detail !== null ? (this.detail.work.kind === 'series' ? t('pages.home.workKind.series', 'Series') : kindLabel(this.detail.work.kind) + 's') : '').fontFamily(nunito(500))
-          .fontSize(22)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(toResourceColor(activeColors().ink))
       }
-      .padding({ left: atLeast(16, this.safeLeft), top: atLeast(PHONE_HEADER_TOP, this.safeTop) })
-      .alignItems(VerticalAlign.Center)
+      .width('100%')
+      .hitTestBehavior(HitTestMode.Transparent)
 
       // Keep the floating nav above page overlays and below title actions.
       TouchNavBar({ selectedId: this.detail !== null ? this.detail.work.kind : '' })
@@ -2742,7 +2851,7 @@ struct Detail {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(toResourceColor(activeColors().surface))
+    .backgroundColor(toResourceColor(activeColors().bg))
   }
 
   @Builder
@@ -2779,7 +2888,7 @@ struct Detail {
       }
     }
     .hideTitleBar(true)
-    .backgroundColor(toResourceColor(isTvMetrics() ? activeColors().bg : activeColors().surface))
+    .backgroundColor(toResourceColor(activeColors().bg)) // web: the page root is bg on phone and TV; the content paints surface over it
     .onKeyEvent((event: KeyEvent): boolean => {
       if (event.type === KeyType.Down) {
         this.cancelInitialEpisodeFocus();

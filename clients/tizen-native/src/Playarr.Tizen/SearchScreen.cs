@@ -49,6 +49,7 @@ internal sealed class SearchScreen : IPage
     private View? _fadeTop, _fadeBottom;
     private int _xRow = -1; private bool _xLink; // focus inside Other sources (row, title link instead of the pill)
     private int _extrasGen;
+    private BackControl _back = null!;
     private int _focus = -1;       // -1 = on the query field
     private int _sideFocus = -1;
     private float _scroll;
@@ -83,7 +84,7 @@ internal sealed class SearchScreen : IPage
             return "/search" + (query.Count == 0 ? "" : "?" + string.Join("&", query));
         }
     }
-    public string? FocusedLabel => _filters?.FocusedLabel ?? (_xRow >= 0 && _extras is not null ? (_xLink ? $"open {_extras.Rows[_xRow].Title.Title}" : (_extras.Rows[_xRow].Listed ? "\u2713remove from watchlist" : "+add to watchlist")).ToLowerInvariant() : null) ?? (_sideFocus >= 0 ? _side[_sideFocus].Label : _focus < 0 ? "search" : $"open {_items[_focus].Title}".ToLowerInvariant());
+    public string? FocusedLabel => _filters?.FocusedLabel ?? (_xRow >= 0 && _extras is not null ? (_xLink ? $"open {_extras.Rows[_xRow].Title.Title}" : (_extras.Rows[_xRow].Listed ? "\u2713remove from watchlist" : "+add to watchlist")).ToLowerInvariant() : null) ?? (_back.Focused ? "back" : _sideFocus >= 0 ? _side[_sideFocus].Label : _focus < 0 ? "search" : $"open {_items[_focus].Title}".ToLowerInvariant());
     public float FocusCentreY => _filters is not null ? 79 : _sideFocus >= 0 ? _side[_sideFocus].Rect().CentreY : _focus < 0 ? 210.8f : FirstRowY - _scroll + (_focus / Columns) * RowPitch + _layout.ArtHeight / 2;
 
     public SearchScreen(AppEnv env, string route = "/search")
@@ -95,15 +96,15 @@ internal sealed class SearchScreen : IPage
         _mediaType = requestedOption.Value is not null ? requestedType : "all";
         _root.Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight);
         _root.BackgroundColor = Ui.C(_t.Surface);
+        _root.Add(Ui.Box(0, 0, TizenClient.DesignWidth, TizenClient.DesignHeight, _t.Surface)); // web: the page section and its stage are two full-viewport layers
+        
+        _root.Add(Sem.Tag(Ui.PanelWash(_t, 1190.39f), "container"));
         _keyArt = new KeyArt(env);
         _panel = new DetailsPanel(env, library: true, flow: true);
         _root.Add(_keyArt.Root);
         _root.Add(_panel.Root);
-        var back = Ui.Box(153.6f, 56.2f, 50, 50, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.7f), 25);
-        back.BorderlineWidth = 1; back.BorderlineColor = Ui.LineA(_t, 0.153f);
-        back.Add(Ui.Text("←", 0, 12, 17.28f, 700, _t.InkSoft, 50, 25.92f, HorizontalAlignment.Center));
-        _root.Add(back);
-        _root.Add(Ui.Text("Search", 226.6f, 56.2f, 33.6f, 600, _t.Ink, 400, 50, spacing: -1.51f));
+        _back = new BackControl(env, _t, _root, "link", "Back to Home");
+        _root.Add(Ui.Heading("Search", 226.6f, 56.2f, 33.6f, 600, _t.Ink, 400, 50, spacing: -1.51f));
         _count = new PageSubtitle(env, _root, "Search");
         _notice = Ui.Text("", 153.6f, 266, 13.5f, 500, _t.InkMuted, 590, 54, multiline: true, maxLines: 2);
         _notice.Show(false);
@@ -117,13 +118,18 @@ internal sealed class SearchScreen : IPage
         BuildSide();
 
         // query pill
-        var form = Ui.Box(153.6f, 172.8f, 590, 76, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.78f), 38);
+        var form = Ui.Box(153.6f, 172.8f, 590, 76, _t.SurfaceStrong.Mixed(0.78f), 38);
         form.BorderlineWidth = 1; form.BorderlineColor = Ui.LineA(_t, 0.15f);
+        Sem.Tag(form, "search");
         form.Add(Ui.Icon("search", 25, 26, 24, _t.InkMuted));
-        _field = new TextField { PositionX = 66, PositionY = 18, Size = new Size(440, 40), PixelSize = 17f, TextColor = Ui.C(_t.Ink), FontFamily = Ui.Font,
-            PlaceholderText = "Search your libraries and playlists", PlaceholderTextColor = Ui.C(_t.InkMuted), EnableCursorBlink = true };
-        _field.TextChanged += (_, e) => OnText(_field.Text);
+        _field = new TextField { PositionX = 62, PositionY = 8, Size = new Size(506, 60), Padding = new Extents(4, 0, 10, 10), PixelSize = 17f, TextColor = Ui.C(_t.Ink), FontFamily = Ui.Font,
+            EnableCursorBlink = true };
+        // web: the placeholder is its own text row; a real label (not the field's internal placeholder) so it is laid out and measured like every other text
+        var placeholder = Ui.Text("Search your libraries and playlists", 62, 26.2f, 17.664f, 400, _t.InkMuted, 506, 24);
+        _field.TextChanged += (_, e) => { placeholder.Show(string.IsNullOrEmpty(_field.Text)); OnText(_field.Text); };
+        Sem.Tag(_field, "textbox", "Search your libraries and playlists");
         form.Add(_field);
+        form.Add(placeholder);
         _clear = Ui.Box(514, 11, 67, 54, null, 27);
         _clear.Add(Ui.Text("Clear", 0, 18.8f, 10.944f, 800, _t.InkMuted, 67, 16.4f, HorizontalAlignment.Center));
         _clear.Show(false);
@@ -154,19 +160,21 @@ internal sealed class SearchScreen : IPage
 
     private void BuildEmpty()
     {
-        _empty.Add(Ui.Text("Find any available movie, series, artist or playlist.", 153.6f, 302.8f, 13.824f, 400, _t.InkMuted, 272, 21.43f, multiline: true, maxLines: 3));
-        var art = Ui.Box(1125f, 311.8f, 132, 132, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.78f), 66);
+        Ui.Paragraph(_empty, "Find any available movie, series, artist or playlist.", 153.6f, 302.8f, 13.824f, 400, _t.InkMuted, 272, 21.43f, 0, 3);
+        var art = Ui.Box(1124.59f, 311.78f, 132, 132, _t.SurfaceStrong.Mixed(0.54f), 66);
         art.BorderlineWidth = 1; art.BorderlineColor = Ui.LineA(_t, 0.15f);
-        art.Add(Ui.Icon("search-empty", 37.6f, 47f, 57.6f, 38.4f, _t.Name == "dark" ? Rgba.Hex(0xd75a79) : Rgba.Hex(0xae2f4b))); // web TvEmptyState "search" graphic (zoom-out, 1.2x)
+        art.Add(Ui.Icon("search-empty", 39f, 48f, 54f, 36f, _t.Name == "dark" ? Rgba.Hex(0xd75a79) : Rgba.Hex(0xae2f4b))); // web TvEmptyState "search" graphic (zoom-out, 1.2x)
+        Sem.Tag(art, "container");
         _empty.Add(art);
-        _empty.Add(Ui.Text("Start typing to search.", 1299f, 365.1f, 16.896f, 700, _t.Ink, 400, 25.344f, spacing: -0.34f));
+        _empty.Add(Ui.Text("Start typing to search.", 1298.6f, 365.1f, 16.896f, 650, _t.Ink, 400, 25.344f, spacing: -0.02f * 16.896f));
     }
 
     private void BuildSide()
     {
-        var tile = Ui.Box(1845.5f, 151.2f, 62, 72, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.78f), 14);
+        var tile = Ui.Box(1845.5f, 151.2f, 62, 72, _t.SurfaceStrong.Mixed(0.78f), 14);
         _filterTile = tile;
         tile.Focusable = true;
+        Sem.Tag(tile, "button", "Filters");
         tile.BorderlineWidth = 1; tile.BorderlineColor = Ui.LineA(_t, 0.075f);
         tile.Add(Ui.Icon("filters", 19, 15, 24, _t.InkMuted));
         tile.Add(Ui.Text("Filters", 0, 44.6f, 8.256f, 700, _t.InkMuted, 62, 12.384f, HorizontalAlignment.Center, spacing: 0.165f));
@@ -176,7 +184,7 @@ internal sealed class SearchScreen : IPage
         _filterCount = count;
         tile.Add(count);
         var ring = Ring.Make(62, 72, 14, new Rgba(1, 1, 1)); ring.Show(false); tile.Add(ring);
-        _root.Add(tile);
+        _env.AddShellView(tile);
         _side.Add(new Focusable { Rect = () => new Box(1845.5f, 151.2f, 62, 72), Label = "filters", Style = f => ring.Show(f), Select = OpenFilters });
     }
 
@@ -252,7 +260,7 @@ internal sealed class SearchScreen : IPage
 
     private void Toast(string text)
     {
-        var toast = Ui.Box(560, 960, 800, 56, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.96f), 28);
+        var toast = Ui.Box(560, 960, 800, 56, _t.SurfaceStrong.Mixed(0.96f), 28);
         toast.Add(Ui.Text(text, 0, 14, 14, 600, _t.Ink, 800, 28, HorizontalAlignment.Center));
         _root.Add(toast);
         var timer = new global::Tizen.NUI.Timer(2500);
@@ -577,6 +585,7 @@ internal sealed class SearchScreen : IPage
     {
         if (key is RemoteKey.Up or RemoteKey.Down or RemoteKey.Left or RemoteKey.Right) _keyArt.Arm();
         if (_filters is not null) return _filters.OnKey(key);
+        if (_back.Focused) return _back.OnKey(key, () => { _back.Show(false); SetFocus(-1); });
         if (_sideFocus >= 0) return SideKey(key);
         if (_xRow >= 0) return ExtrasKey(key);
         if (_focus < 0)
@@ -584,6 +593,7 @@ internal sealed class SearchScreen : IPage
             switch (key)
             {
                 case RemoteKey.Right: EnterSide(); return true;
+                case RemoteKey.Up: SetFieldFocus(false); _back.Show(true); return true;
                 case RemoteKey.Down: if (_items.Count > 0) SetFocus(0); return true;
                 case RemoteKey.Left: case RemoteKey.Back: return false;
                 case RemoteKey.Select: FocusManager.Instance.SetCurrentFocusView(_field); _field.EnableEditing = true; return true;

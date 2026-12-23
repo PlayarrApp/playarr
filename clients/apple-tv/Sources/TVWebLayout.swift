@@ -40,6 +40,8 @@ extension View {
 /// dark keeps the calibrated soft-surface ramp.
 struct TVRailPanelGradient: View {
     var width: CGFloat
+    /// The exported container spans the whole screen (the page panel) unless the panel's own box is the one the web reports.
+    var bleed = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -119,6 +121,9 @@ struct TVPageHeader: View {
     var detail: String? = nil
     /// Settings shows the back button focused (web: a white ring round the same disc).
     var backFocused = false
+    /// The back control's accessible name and role as the web has them (a link home, or a button back to the list).
+    var backName = "Back to Home"
+    var backRole = "link"
     @Environment(\.colorScheme) private var scheme
     /// Web `--line-strong`: rgba(223, 220, 221, .23) in dark, rgba(56, 38, 33, .28) in light.
     private var lineStrong: Color { scheme == .dark ? Color(red: 223 / 255, green: 220 / 255, blue: 221 / 255).opacity(0.23) : Color(red: 56 / 255, green: 38 / 255, blue: 33 / 255).opacity(0.28) }
@@ -135,19 +140,23 @@ struct TVPageHeader: View {
             let size: CGFloat = backFocused ? 58 : 50
             let origin: CGFloat = backFocused ? 149.6 : 153.6
             Circle()
-                .fill(DesignTokens.Color.backgroundElevated.opacity(0.7))
+                .fill(DesignTokens.Stage.surfaceStrong.opacity(0.7))
                 .overlay(
                     Circle().stroke(
                         backFocused ? DesignTokens.Color.textPrimary : DesignTokens.Color.borderDefault.opacity(0.35),
                         lineWidth: backFocused ? 2 : 1
                     )
                 )
-                .overlay(
+                .overlay {
+                    // the arrow drawn in the disc; the disc is not a control here (the shell handles Back), so only what is drawn is reported
                     Text("\u{2190}")
                         .font(TVTheme.font(size: 17.3, weight: .semibold))
                         .foregroundStyle(DesignTokens.Color.textSecondary)
-                )
+                        .parityLayout(text: "\u{2190}", size: 17.3, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textSecondary)
+                        .frame(width: 50, height: 50)
+                }
                 .placed(x: origin, y: backFocused ? 52.2 : 56.2, w: size, h: size)
+                .parityBox("container", radius: size / 2, fill: DesignTokens.Stage.surfaceStrong, alpha: 0.7)
             // Web `.page-header`: the title, a hairline divider and the subtitle in one row, centred on the title. Only when
             // the row would run into the clock (x 466) does the subtitle drop under the title.
             let titleText = Text(title)
@@ -155,6 +164,7 @@ struct TVPageHeader: View {
                 .tracking(-1.5)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
                 .fixedSize()
+                .parityLayout(text: title, role: "heading", size: 33.6, weight: 580, color: DesignTokens.Color.textPrimary, tracking: -1.5)
             let subtitle = detail.map {
                 Text($0.uppercased())
                     .font(TVTheme.font(size: 11.14, css: 680))
@@ -162,6 +172,7 @@ struct TVPageHeader: View {
                     .foregroundStyle(DesignTokens.Color.textPrimary)
                     .lineLimit(1)
                     .fixedSize()
+                    .parityLayout(text: $0.uppercased(), size: 11.14, weight: 680, color: DesignTokens.Color.textPrimary, tracking: 0.5)
             }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .center, spacing: headerSpacing) {
@@ -264,12 +275,8 @@ enum TVWebFormat {
         out.timeZone = TimeZone(identifier: "UTC")
         out.dateFormat = "d MMM yyyy"
         let text = out.string(from: date)
-        #if os(macOS)
-        // Chrome's en-GB abbreviates September as "Sept"; the Mac's ICU says "Sep".
+        // Chrome's en-GB abbreviates September as "Sept"; the system ICU says "Sep".
         return text.replacingOccurrences(of: " Sep ", with: " Sept ")
-        #else
-        return text
-        #endif
     }
 
     static func year(_ iso: String?) -> String? {
@@ -345,6 +352,7 @@ struct TVWebProfileChip: View {
                 .tracking(0.22)
                 .foregroundStyle(DesignTokens.Color.textSecondary)
                 .lineLimit(1)
+                .parityLayout(text: name, size: 11.14, weight: Int(690), color: DesignTokens.Color.textSecondary, tracking: 0.22)
                 .fixedSize()
                 .placed(x: 110, y: 1013, w: nameWidth, h: 16.7)
             Text(version)
@@ -362,6 +370,7 @@ struct TVWebProfileChip: View {
 /// plus its `::after` wash (surface from the left and bottom edges).
 struct TVKeyArt: View {
     var url: URL?
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -374,8 +383,9 @@ struct TVKeyArt: View {
                         Color.clear
                     }
                 }
-                .frame(width: 1038.3, height: 1190.6)
+                .frame(width: 899.97, height: 1190.59)
                 .clipped()
+                .parityBox("image", fill: DesignTokens.Stage.surface, opacity: scheme == .light ? 0.24 : DesignTokens.Shell.keyArtOpacity)
                 .modifier(TVKeyArtFilter())
                 .mask(
                     LinearGradient(
@@ -388,7 +398,7 @@ struct TVKeyArt: View {
                         endPoint: .trailing
                     )
                 )
-                .offset(x: -20, y: -22.9)
+                .offset(x: 133.03, y: -22.9) // web: the key art box starts 133 pt in and is 900 wide
             }
             keyArtAfter.frame(width: 1920, height: 1080)
         }
@@ -455,6 +465,7 @@ struct TVStageWash: View {
 struct TVHeroTitle: View {
     var title: String
     var cssWeight: CGFloat = 560
+    var role = "heading"
 
     var body: some View {
         #if os(macOS)
@@ -469,6 +480,7 @@ struct TVHeroTitle: View {
                     .tracking(-4.98)
                     .foregroundStyle(DesignTokens.Color.textPrimary)
                     .lineLimit(1)
+                    .parityLayout(text: line, role: role, size: 69.12, weight: Int(cssWeight), color: DesignTokens.Color.textPrimary, tracking: -4.98)
                     .fixedSize()
                     .frame(width: 379.5, height: 62.2, alignment: .leading)
             }
@@ -517,12 +529,18 @@ struct TVDrawer<Content: View>: View {
     let onClose: () -> Void
     /// The content takes the first focus (web: the actions drawer opens on Play), not the close button.
     var focusesContent = false
+    #if os(macOS)
+    @State private var backHandlerID = UUID()
+    #endif
     @ViewBuilder var content: () -> Content
     /// Focus moves into the drawer when it opens (web: the panel takes focus; Back closes it).
     @FocusState private var closeFocused: Bool
 
     /// The web close button is a circle (the 2026-10-15 refs of every Apple device).
     private static var closeRadius: CGFloat { 25 }
+
+    /// The web sections start 36 pt under the header on both platforms (the 2026-10-30 refs; macOS had 38 against the earlier ones).
+    private var drawerContentTop: CGFloat { 36 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -532,26 +550,36 @@ struct TVDrawer<Content: View>: View {
                         .font(TVTheme.font(size: 9.6, css: 720))
                         .tracking(0.672)
                         .foregroundStyle(DesignTokens.Color.textDisabled)
+                        .parityLayout(text: kicker.uppercased(), size: 9.6, weight: Int(720), color: DesignTokens.Color.textDisabled, tracking: 0.672)
                         .frame(height: 14.4)
-                    Text(title)
-                        .font(TVTheme.font(size: 38.4, css: 590))
-                        .tracking(-2.1)
-                        .foregroundStyle(DesignTokens.Color.textPrimary)
-                        .lineLimit(2)
-                        .frame(width: 204, alignment: .leading)
+                    // Web: the title wraps in 204 pt and each line is its own heading, 57.6 pt apart.
+                    VStack(alignment: .leading, spacing: 5.2) {
+                        ForEach(Array(TVTextWrap.lines(title, weight: 590, size: 38.4, kern: -2.1, width: 204).prefix(2).enumerated()), id: \.offset) { _, line in
+                            Text(line)
+                                .font(TVTheme.font(size: 38.4, css: 590))
+                                .tracking(-2.1)
+                                .foregroundStyle(DesignTokens.Color.textPrimary)
+                                .lineLimit(1)
+                                .fixedSize()
+                                .parityLayout(text: line, role: "heading", size: 38.4, weight: 590, color: DesignTokens.Color.textPrimary, tracking: -2.1)
+                        }
+                    }
+                    .frame(width: 204, alignment: .leading)
                 }
                 Spacer(minLength: 0)
                 Button(action: onClose) {
                     Text("\u{00D7}")
                         .font(TVTheme.font(size: 26.88, css: 720))
                         .foregroundStyle(DesignTokens.Color.textPrimary)
+                        .parityLayout(text: "\u{00D7}", size: 26.88, weight: Int(720), color: DesignTokens.Color.textPrimary)
                         .frame(width: 48, height: 50)
+                        .parityBox("button", text: "Close", radius: Self.closeRadius, fill: DesignTokens.Stage.surfaceSoft)
                         .background(RoundedRectangle(cornerRadius: Self.closeRadius, style: .continuous).fill(DesignTokens.Stage.surfaceSoft))
                         #if os(macOS)
                         // Web `.drawer-close`: a round button with the shared dark focus ring; the frozen capture draws the ring of
                         // the focused close button too (the web reference opens with it focused).
                         .overlay {
-                            if TVParityLaunch.frozen, !focusesContent {
+                            if TVParityLaunch.pinnedClock, !focusesContent {
                                 RoundedRectangle(cornerRadius: Self.closeRadius + 3.5, style: .continuous)
                                     .stroke(DesignTokens.Stage.focusRing, lineWidth: 3).padding(-3.5)
                             }
@@ -569,12 +597,13 @@ struct TVDrawer<Content: View>: View {
             .padding(.top, 54)
             // Static refs (2026-10-19): the web title sits 2 pt and the sections 4 pt lower than the earlier live-server refs.
             content()
-                .padding(.top, 36)
+                .padding(.top, drawerContentTop)
             Spacer(minLength: 0)
         }
         .padding(.leading, 46)
         .padding(.trailing, 46)
         .frame(width: 360, height: 1080, alignment: .topLeading)
+        .parityBox("dialog", fill: DesignTokens.Stage.surfaceStrong, alpha: 0.94)
         .background {
             ZStack {
                 #if os(tvOS)
@@ -591,7 +620,21 @@ struct TVDrawer<Content: View>: View {
         .macFocusLayer() // every drawer keeps keyboard focus inside it on the Mac (macOS/MacFocus.swift)
         #endif
         .onExitCommand(perform: onClose)
-        .task { if !focusesContent { closeFocused = true } }
+        #if os(macOS)
+        // Escape closes the open drawer through the keyboard monitor itself (the responder chain dropped it on some pages).
+        .onAppear { MacKeyboard.shared.pushBackHandler(backHandlerID) { onClose(); return true } }
+        .onDisappear { MacKeyboard.shared.popBackHandler(backHandlerID) }
+        #endif
+        .task {
+            if !focusesContent { closeFocused = true }
+            #if os(macOS)
+            // The grid card may still hold the key window's focus on the first frames: ask again once the layer has settled.
+            for _ in 0..<3 where !focusesContent {
+                try? await Task.sleep(for: .milliseconds(500))
+                closeFocused = true
+            }
+            #endif
+        }
         #if DEBUG && (os(tvOS) || os(macOS))
         .onAppear { TVParityState.setPanel(title) }
         .onDisappear { TVParityState.setPanel(nil) }
@@ -613,15 +656,17 @@ struct TVChoiceSection<Value: Hashable>: View {
                 .font(TVTheme.font(size: 9.6, css: 720))
                 .tracking(0.672)
                 .foregroundStyle(DesignTokens.Color.textDisabled)
+                .parityLayout(text: title.uppercased(), role: "heading", size: 9.6, weight: Int(720), color: DesignTokens.Color.textDisabled, tracking: 0.672)
                 .frame(height: 14.4)
             HStack(spacing: 8) {
                 ForEach(options, id: \.value) { option in
                     let active = option.value == selection
                     Button { selection = option.value } label: {
                         choiceLabel(option, active: active)
-                            .font(TVTheme.font(size: 10.56, css: 680))
+                            .font(TVTheme.font(size: 10.56, css: title == "View" ? 900 : 680))
                             .foregroundStyle(active ? DesignTokens.Color.backgroundBase : DesignTokens.Color.textDisabled)
                             .frame(width: (268 - 8 * CGFloat(options.count - 1)) / CGFloat(options.count), height: 56)
+                            .parityBox("button", text: option.label, radius: 12, fill: active ? DesignTokens.Stage.ink : DesignTokens.Stage.surfaceSoft, alpha: active ? 1 : 0.64)
                             .background(
                                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                                     .fill(active ? DesignTokens.Color.textPrimary : DesignTokens.Stage.surfaceSoft.opacity(0.64))
@@ -646,9 +691,11 @@ struct TVChoiceSection<Value: Hashable>: View {
             VStack(spacing: 7) {
                 TVViewGlyph(kind: key)
                 Text(option.label)
+                    .parityLayout(text: option.label, size: 10.56, weight: 900, color: active ? DesignTokens.Color.backgroundBase : DesignTokens.Color.textDisabled)
             }
         } else {
             Text(option.label)
+                .parityLayout(text: option.label, size: 10.56, weight: 680, color: active ? DesignTokens.Color.backgroundBase : DesignTokens.Color.textDisabled)
         }
     }
 }
@@ -661,12 +708,12 @@ struct TVViewGlyph: View {
         Group {
             if kind == "list" {
                 VStack(spacing: 1.5) {
-                    ForEach(0..<3, id: \.self) { _ in RoundedRectangle(cornerRadius: 1).stroke(lineWidth: 1.2).frame(width: 20, height: 3.6) }
+                    ForEach(0..<3, id: \.self) { _ in RoundedRectangle(cornerRadius: 1).stroke(lineWidth: 1.2).frame(width: 20, height: 3.6).parityBox("container", radius: 1) }
                 }
             } else {
                 HStack(spacing: kind == "cover" ? 1.5 : 2) {
                     ForEach(0..<3, id: \.self) { _ in
-                        RoundedRectangle(cornerRadius: 1).stroke(lineWidth: 1.2).frame(width: kind == "cover" ? 4.5 : 6, height: 13)
+                        RoundedRectangle(cornerRadius: 1).stroke(lineWidth: 1.2).frame(width: kind == "cover" ? 4.5 : 6, height: 13).parityBox("container", radius: 1)
                     }
                 }
             }
@@ -738,6 +785,8 @@ struct TVCardButton<Label: View>: View {
     var parityPosition: (rail: Int, index: Int)? = nil
     /// Debug parity only: a library grid cell's zero-based row and column.
     var parityGridPosition: TVParityGridPosition? = nil
+    /// The card's accessible name as the web has it (library cards "Open <title>", Home cards "<title> <kind> · <year>").
+    var accessibleName: String? = nil
     @ViewBuilder var label: () -> Label
     @Environment(\.openActions) private var openActions
     @Environment(\.openRoute) private var openRoute
@@ -754,12 +803,15 @@ struct TVCardButton<Label: View>: View {
         } label: {
             label().parityFocusTag(work.title, id: work.id.uuidString, rail: parityPosition?.rail, index: parityPosition?.index,
                                    gridPosition: parityGridPosition)
+
         }
         #if DEBUG && (os(tvOS) || os(macOS))
         .onChange(of: focused) { _, now in TVParityState.setFocus(work.title, now, id: work.id.uuidString,
                                                                   rail: parityPosition?.rail, index: parityPosition?.index,
                                                                   gridPosition: parityGridPosition) }
         #endif
+        .accessibilityLabel(accessibleName ?? work.title)
+        .accessibilityAddTraits(.isLink) // it opens the title
         .simultaneousGesture(LongPressGesture(minimumDuration: 0.65).onEnded { _ in
             longPressed = true
             openActions(work)
@@ -846,19 +898,23 @@ struct TVActionRow: View {
                 Text(glyph)
                     .font(TVTheme.font(size: 19.52, css: 400))
                     .foregroundStyle(DesignTokens.Stage.brandPink)
+                    .parityLayout(text: glyph.replacingOccurrences(of: "\u{FE0E}", with: ""), size: 19.52, weight: Int(400), color: DesignTokens.Stage.brandPink) // the text-style selector is not a displayed character
                     .frame(width: 42, alignment: .leading)
                 Text(label)
                     .font(TVTheme.font(size: 19.2, css: 700))
                     .foregroundStyle(DesignTokens.Color.textPrimary)
                     .lineLimit(1)
+                    .parityLayout(text: label, size: 19.2, weight: Int(700), color: DesignTokens.Color.textPrimary)
                 Spacer(minLength: 0)
             }
             .padding(.leading, 18)
             .frame(width: 268, height: 68)
+            .parityBox("button", text: label, radius: 14, fill: DesignTokens.Stage.surfaceSoft)
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(DesignTokens.Stage.surfaceSoft))
         }
         .buttonStyle(TVRingButtonStyle(cornerRadius: 14))
         .focusEffectDisabled()
+        .accessibilityLabel(label) // the glyph is decoration (web: aria-hidden)
         .focused($focused)
         #if DEBUG && (os(tvOS) || os(macOS))
         .onChange(of: focused) { _, now in TVParityState.setFocus(label, now) }
@@ -886,6 +942,7 @@ struct TVMultiSelectSection: View {
                 .font(TVTheme.font(size: 9.6, css: 720))
                 .tracking(0.672)
                 .foregroundStyle(DesignTokens.Color.textDisabled)
+                .parityLayout(text: title.uppercased(), role: "heading", size: 9.6, weight: Int(720), color: DesignTokens.Color.textDisabled, tracking: 0.672)
                 .frame(height: 14.4)
             if !loaded {
                 RoundedRectangle(cornerRadius: 12).fill(DesignTokens.Stage.surfaceSoft.opacity(0.5)).frame(width: 268, height: 58.8)
@@ -893,6 +950,7 @@ struct TVMultiSelectSection: View {
                 Text("No languages to filter by.")
                     .font(TVTheme.font(size: 11.84, css: 400))
                     .foregroundStyle(DesignTokens.Color.textDisabled)
+                    .parityLayout(text: "No languages to filter by.", size: 11.84, weight: Int(400), color: DesignTokens.Color.textDisabled)
             } else {
                 Button { open.toggle() } label: {
                     HStack {
@@ -900,17 +958,24 @@ struct TVMultiSelectSection: View {
                             .font(TVTheme.font(size: 11.84, css: 680))
                             .foregroundStyle(DesignTokens.Color.textPrimary)
                             .lineLimit(1)
+                            .parityLayout(text: summary, size: 11.84, weight: Int(680), color: DesignTokens.Color.textPrimary)
                         Spacer(minLength: 0)
                         Text(open ? "\u{2303}" : "\u{2304}")
                             .font(TVTheme.font(size: 11.84, css: 680))
                             .foregroundStyle(DesignTokens.Color.textSecondary)
+                            .parityLayout(text: open ? "\u{2303}" : "\u{2304}", size: 11.84, weight: Int(680), color: DesignTokens.Color.textSecondary)
                     }
-                    .padding(.horizontal, 19.4)
-                    .frame(width: 268, height: 58.8)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignTokens.Stage.surfaceSoft.opacity(0.64)))
+                    // Web `.multi-select`: a 268 x 58.8 field whose button sits 7.4 pt inside it (253.2 x 44, radius 10).
+                    .padding(.horizontal, 12)
+                    .frame(width: 253.2, height: 44)
                 }
-                .buttonStyle(TVRingButtonStyle(cornerRadius: 12))
+                .buttonStyle(TVRingButtonStyle(cornerRadius: 10))
                 .focusEffectDisabled()
+                .accessibilityLabel(summary)
+                .padding(7.4)
+                .frame(width: 268, height: 58.8)
+                .parityBox("group", radius: 12, fill: DesignTokens.Stage.surfaceSoft, alpha: 0.64)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(DesignTokens.Stage.surfaceSoft.opacity(0.64)))
                 if open {
                     ForEach(options) { facet in
                         let chosen = selection.contains(facet.code)
@@ -967,6 +1032,8 @@ struct TVStatusPill: View {
         Text(label)
             .font(TVTheme.font(size: 13.44, css: 750))
             .foregroundStyle(DesignTokens.Color.textPrimary)
+            // Web: the pill is the text node's parent, so the text carries the pill's fill (over the page surface) and radius.
+            .parityLayout(text: label, size: 13.44, weight: 750, color: DesignTokens.Color.textPrimary, fill: colour, fillAlpha: 0.14, radius: 13.44, over: DesignTokens.Stage.surface)
             .padding(.horizontal, 10.4)
             .frame(height: 26.6)
             .background(Capsule().fill(colour.opacity(0.14)).background(Capsule().fill(DesignTokens.Stage.surface)))
@@ -974,7 +1041,9 @@ struct TVStatusPill: View {
             .fixedSize()
     }
 
-    private var label: String {
+    private var label: String { Self.label(tone) }
+
+    static func label(_ tone: Tone) -> String {
         switch tone {
         case .available: return "Available"
         case .upcoming: return "Upcoming"
@@ -1002,7 +1071,7 @@ struct TVWorkDetailLoader: View {
     }
 }
 
-#if os(macOS)
+#if os(macOS) || os(tvOS)
 extension View {
     /// Web `[data-fade-axis][data-fade-end]` mask: a smoothstep ramp (0.844 / 0.5 / 0.156 at 25 / 50 / 75 %) over the page's edge-fade
     /// size, down to `endFloor` at the very edge. The start side is left alone: the web fades it only once content has scrolled past.
@@ -1037,3 +1106,4 @@ private struct MacEdgeFade: ViewModifier {
     private func alpha(_ t: Double) -> Double { endFloor + (1 - endFloor) * t }
 }
 #endif
+

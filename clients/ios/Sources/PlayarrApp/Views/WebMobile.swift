@@ -11,8 +11,11 @@ enum WM {
     static let shell = PlayarrStyle.background
     static let page = PlayarrStyle.surface
     static let ink = PlayarrStyle.ink
-    static let inkSoft = PlayarrStyle.inkSoft
-    static let muted = PlayarrStyle.muted
+    /// Web library preview copy (year, genres, overview) and its kicker, measured on the tablet refs.
+    static let previewInk = adaptive(light: (79, 63, 59), dark: (218, 214, 215))
+    static let previewKicker = adaptive(light: (130, 30, 54), dark: (234, 166, 182))
+    static let inkSoft = adaptive(light: (68, 58, 64), dark: (205, 193, 198)) // web --ink-soft
+    static let muted = adaptive(light: (77, 66, 72), dark: (194, 181, 187)) // web --ink-muted
     static let detailMuted = adaptive(light: (77, 66, 72), dark: (194, 181, 187))
     /// Detail-page subtitle and bold meta ink, measured from the web (darker than the shared soft ink).
     static let detailInkSoft = adaptive(light: (68, 58, 64), dark: (205, 193, 198))
@@ -105,7 +108,30 @@ enum WM {
     }
 }
 
-/// One line of text with a CSS-style line box (height) and letter spacing.
+/// The CSS line box of one line of Nunito Sans (`line-height: lh`), as Blink lays it out: the content area is the
+/// font's hhea ascent (1.011 em) and descent (0.353 em), each rounded to a whole CSS px, and the half-leading
+/// `(lh - (ascent + descent)) / 2` is floored (LayoutNG `CalculateLeadingSpace`, 1/64 px LayoutUnit) above the content area.
+enum WMLineBox {
+    static let ascentEm: CGFloat = 1.011
+    static let descentEm: CGFloat = 0.353
+
+    static func ascent(_ size: CGFloat) -> CGFloat { (ascentEm * size).rounded() }
+    static func descent(_ size: CGFloat) -> CGFloat { (descentEm * size).rounded() }
+
+    /// Distance from the top of the line box to the top of the content area.
+    static func contentTop(size: CGFloat, lineHeight: CGFloat) -> CGFloat {
+        let line = (lineHeight * 64).rounded(.down) / 64
+        return ((line - (ascent(size) + descent(size))) / 2).rounded(.down)
+    }
+
+    /// Distance from the top of the line box to the baseline.
+    static func baseline(size: CGFloat, lineHeight: CGFloat) -> CGFloat {
+        contentTop(size: size, lineHeight: lineHeight) + ascent(size)
+    }
+}
+
+/// One line of text with a CSS line box (height), laid out like Blink: the baseline sits at the line box top plus
+/// the floored half-leading plus the rounded hhea ascent (`WMLineBox`). The export reports the CSS content area.
 struct WMText: View {
     let text: String
     let size: CGFloat
@@ -113,6 +139,7 @@ struct WMText: View {
     let color: Color
     let lineHeight: CGFloat
     let tracking: CGFloat
+    let role: String
 
     init(
         _ text: String,
@@ -120,7 +147,8 @@ struct WMText: View {
         _ weight: Int = 400,
         color: Color = WM.ink,
         lh: CGFloat,
-        ls: CGFloat = 0
+        ls: CGFloat = 0,
+        role: String = "text"
     ) {
         self.text = text
         self.size = size
@@ -128,6 +156,7 @@ struct WMText: View {
         self.color = color
         self.lineHeight = lh
         self.tracking = ls
+        self.role = role
     }
 
     var body: some View {
@@ -137,7 +166,12 @@ struct WMText: View {
             .foregroundStyle(color)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(height: lineHeight, alignment: .leading)
+            .parityRenderedText(text, role: role, size: size, weight: weight, color: color,
+                                cssBox: (WMLineBox.ascent(size), WMLineBox.descent(size)))
+            // SwiftUI puts the baseline one unrounded hhea ascent below the top of the view; move it to the CSS baseline.
+            .padding(.top, WMLineBox.baseline(size: size, lineHeight: lineHeight) - WMLineBox.ascentEm * size)
+            .frame(height: lineHeight, alignment: .topLeading)
+            .accessibilityAddTraits(role == "heading" ? .isHeader : [])
     }
 }
 
@@ -379,7 +413,38 @@ enum WMIcon {
     }
 }
 
+/// The full-bleed page colour every web mobile screen paints over the shell. It is the layer that really shows on screen,
+/// so the parity export reports the web page container from here (the shell box behind it is covered).
+struct WMPageFill: View {
+    var body: some View {
+        WM.page.parityBox("container", background: WM.page).ignoresSafeArea()
+    }
+}
+
 struct WMIconView: View {
+    let icon: WMIcon
+    let color: Color
+    var size: CGFloat = 21
+    @Environment(\.self) private var environment
+
+    var body: some View {
+        // Parity captures blit a bitmap drawn once (the vector strokes antialias a little differently on each simulator).
+        #if DEBUG
+        if ParityLaunch.zeroInsets, let image = WMIconBitmap.image(icon: icon, color: color, size: size, environment: environment) {
+            Image(uiImage: image).resizable().frame(width: size, height: size)
+                .parityBox("image")
+        } else {
+            WMIconCanvas(icon: icon, color: color, size: size)
+                .parityBox("image")
+        }
+        #else
+        WMIconCanvas(icon: icon, color: color, size: size)
+            .parityBox("image")
+        #endif
+    }
+}
+
+struct WMIconCanvas: View {
     let icon: WMIcon
     let color: Color
     var size: CGFloat = 21
@@ -401,6 +466,22 @@ struct WMIconView: View {
             }
         }
         .frame(width: size, height: size)
+    }
+}
+
+@MainActor
+enum WMIconBitmap {
+    private static var cache: [String: UIImage] = [:]
+
+    static func image(icon: WMIcon, color: Color, size: CGFloat, environment: EnvironmentValues) -> UIImage? {
+        let resolved = color.resolve(in: environment)
+        let key = "\(icon)|\(size)|\(resolved)"
+        if let cached = cache[key] { return cached }
+        let renderer = ImageRenderer(content: WMIconCanvas(icon: icon, color: Color(resolved), size: size))
+        renderer.scale = UIScreen.main.scale
+        guard let image = renderer.uiImage else { return nil }
+        cache[key] = image
+        return image
     }
 }
 
@@ -445,7 +526,7 @@ struct WMKeyArt: View {
             if work != nil || backdropWorkID != nil {
                 art
                     .saturation(0)
-                    .opacity(scheme == .dark ? darkOpacity : lightOpacity)
+                    .parityOpacity(scheme == .dark ? darkOpacity : lightOpacity)
                     .frame(width: 406 * artScale, height: (contain ? 406 * 9 / 16 : imageHeight) * artScale)
                     .mask {
                         if webMask && scheme == .light {
@@ -456,6 +537,12 @@ struct WMKeyArt: View {
                         } else {
                             Color.black
                         }
+                    }
+                    .parityFade(.horizontal) { _ -> [Gradient.Stop] in
+                        if webMask && scheme == .light {
+                            return [Gradient.Stop(color: .black, location: 0), Gradient.Stop(color: .black, location: 0.72), Gradient.Stop(color: .clear, location: 1)]
+                        }
+                        return [Gradient.Stop(color: .black, location: 0), Gradient.Stop(color: .black, location: 1)]
                     }
                     .offset(x: -8, y: imageTop)
             }
@@ -474,7 +561,7 @@ struct WMKeyArt: View {
             )
         }
         .frame(width: 390, height: 844, alignment: .topLeading)
-        .clipped()
+        .parityClipped()
         .allowsHitTesting(false)
     }
 }
@@ -515,12 +602,48 @@ extension View {
 // MARK: - Cards
 
 struct WMUnseenDot: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        // Parity captures draw the dot from a bitmap rendered once per theme: the GPU antialiasing of the ring and its
+        // shadow differs a little from one simulator to the next, a blitted bitmap does not.
+        #if DEBUG
+        if ParityLaunch.zeroInsets, let image = WMUnseenDotBitmap.image(scheme) {
+            Image(uiImage: image).resizable().frame(width: 33, height: 33).frame(width: 9, height: 9)
+                .parityBox("img", background: WM.pink, radius: 4.5)
+        } else {
+            WMUnseenDotVector()
+                .parityBox("img", background: WM.pink, radius: 4.5)
+        }
+        #else
+        WMUnseenDotVector()
+            .parityBox("img", background: WM.pink, radius: 4.5)
+        #endif
+    }
+}
+
+struct WMUnseenDotVector: View {
     var body: some View {
         Circle()
             .fill(WM.pink)
             .frame(width: 9, height: 9)
             .overlay(Circle().strokeBorder(Color.white.opacity(0.94), lineWidth: 2))
             .shadow(color: Color(red: 31 / 255, green: 14 / 255, blue: 20 / 255).opacity(0.45), radius: 4.5, y: 2)
+    }
+}
+
+@MainActor
+enum WMUnseenDotBitmap {
+    private static var cache: [Bool: UIImage] = [:]
+
+    static func image(_ scheme: ColorScheme) -> UIImage? {
+        let dark = scheme == .dark
+        if let cached = cache[dark] { return cached }
+        let renderer = ImageRenderer(content: WMUnseenDotVector().padding(12).frame(width: 33, height: 33).environment(\.colorScheme, scheme))
+        renderer.scale = UIScreen.main.scale
+        guard let image = renderer.uiImage else { return nil }
+        cache[dark] = image
+        return image
     }
 }
 
@@ -595,16 +718,20 @@ struct WMRailCard: View {
                         .frame(height: 3)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .parityBox("container", background: WM.artFill, radius: 8)
                 .wmCardShadow()
                 .overlay(alignment: .topTrailing) {
                     if unseen { WMUnseenDot().padding(.top, 7).padding(.trailing, 7) }
                 }
                 .overlay { if focused { WMFocusRing(width: width, height: art) } }
-            WMText(work.title, 8.8, 600, lh: 19.5, ls: -0.15).padding(.top, 8).padding(.leading, 2)
-            WMText(work.singularKindYearLabel, 7.3, 400, color: WM.ink, lh: 12.3).padding(.leading, 2).offset(y: -1.3)
+            WMText(work.title, 8.8, 600, lh: 19.5, ls: -0.15).padding(.top, 6.83).padding(.leading, 2)
+            WMText(work.singularKindYearLabel, 6.88, 400, color: WM.muted, lh: 12.3).padding(.leading, 2).offset(y: -1.3)
         }
+        .frame(height: art + 24.7, alignment: .top)
         .frame(width: width, height: WMRailCard.height(cover: cover), alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(work.title) \(work.singularKindYearLabel)")
     }
 }
 
@@ -673,15 +800,19 @@ struct WMLibraryCard: View {
             PlayarrArtwork(work: work, kind: cover ? .poster : .backdrop, apiClient: apiClient)
                 .frame(width: width, height: art)
                 .background(WM.artFill)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .parityBox("container", background: WM.artFill, radius: 8)
                 .wmCardShadow()
                 .overlay(alignment: .topTrailing) {
                     if unseen { WMUnseenDot().padding(.top, 7).padding(.trailing, 7) }
                 }
                 .overlay { if focused { WMFocusRing(width: width, height: art) } }
-            WMText(work.title, 8.8, 600, lh: 19.5, ls: -0.15).padding(.top, 8).padding(.leading, 2)
+            WMText(work.title, 8.8, 600, lh: 19.5, ls: -0.15).padding(.top, 6.83).padding(.leading, 2)
         }
+        .frame(height: art + 24.7, alignment: .top)
         .frame(width: width, height: WMLibraryCard.rowHeight(cover: cover), alignment: .topLeading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Open \(work.title)")
     }
 }
 
@@ -697,6 +828,7 @@ struct WMSearchCard: View {
                 .frame(width: 173, height: 97.3)
                 .background(WM.chip)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .parityBox("container", background: WM.chip, radius: 8)
                 .wmCardShadow()
                 .overlay(alignment: .topTrailing) { WMUnseenDot().padding(.top, 7).padding(.trailing, 7) }
                 .overlay { if focused { WMFocusRing(width: 173, height: 97.3, cornerRadius: 8) } }
@@ -705,7 +837,8 @@ struct WMSearchCard: View {
                 .padding(.top, 2)
         }
         .frame(width: 173, height: 142.5, alignment: .topLeading)
-
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Open \(work.title)")
     }
 }
 
@@ -715,20 +848,37 @@ struct WMHeaderCircleButton: View {
     let height: CGFloat
     let glyph: String
     var weight: Int = 720
+    var role = "container"
+    var name: String?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            // The web draws the arrow glyph about 0.65 times the size of the app's fallback glyph, 1.3 pt lower.
-            Text(glyph)
-                .font(WM.font(glyph == "\u{2190}" ? 8.3 : 12.8, weight))
-                .foregroundStyle(WM.inkSoft)
-                .offset(y: glyph == "\u{2190}" ? 1.3 : 0)
+            if glyph == "\u{2190}" {
+                // The design font has no arrow glyph, so it is drawn as a vector in the web glyph's 12.8 x 18 box.
+                Canvas { context, _ in
+                    var arrow = Path()
+                    arrow.move(to: CGPoint(x: 11.6, y: 9)); arrow.addLine(to: CGPoint(x: 1.4, y: 9))
+                    arrow.move(to: CGPoint(x: 5.6, y: 4.8)); arrow.addLine(to: CGPoint(x: 1.4, y: 9)); arrow.addLine(to: CGPoint(x: 5.6, y: 13.2))
+                    context.stroke(arrow, with: .color(WM.inkSoft), style: StrokeStyle(lineWidth: 1.3, lineCap: .round, lineJoin: .round))
+                }
+                .frame(width: 12.8, height: 18)
+                .offset(y: -0.6)
+                .parityBox("image")
+                .accessibilityHidden(true)
                 .frame(width: width, height: height)
-                .background(WM.chip.opacity(0.66), in: Ellipse())
+                .parityShape(role, name: name, color: WM.chip.opacity(0.66), in: Ellipse(), radius: width == height ? width / 2 : 0)
                 .overlay(Ellipse().stroke(WM.line.opacity(0.14), lineWidth: 1))
+            } else {
+            Text(glyph)
+                .wm(12.8, weight, color: WM.inkSoft, text: glyph)
+                .foregroundStyle(WM.inkSoft)
+                .frame(width: width, height: height)
+                .parityShape(role, name: name, color: WM.chip.opacity(0.66), in: Ellipse(), radius: width == height ? width / 2 : 0)
+                .overlay(Ellipse().stroke(WM.line.opacity(0.14), lineWidth: 1))
+            }
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
     }
 }
 
@@ -744,8 +894,8 @@ struct WMLibraryHeader: View {
         ZStack(alignment: .topLeading) {
             PlayarrBackButton(action: onBack)
                 .offset(x: PlayarrPageTokens.gutter, y: top)
-            WMText(title, 22, 520, lh: 33, ls: -1)
-                .offset(x: 71, y: top + 5)
+            WMText(title, 21.6, 580, lh: 33, ls: -1, role: "heading")
+                .offset(x: 70, y: top + 5.5)
             // The web hides the header subtitle on phones (#1299), so `detail` is not drawn here.
             HStack {
                 Spacer()
@@ -810,6 +960,7 @@ struct WMHeaderDetail: View {
             .font(WM.font(size, 680))
             .tracking(size * 0.045)
             .foregroundStyle(WM.ink)
+            .parityRenderedText(text.uppercased(), role: "text", size: size, weight: 680, color: WM.ink)
             .lineLimit(1)
             .truncationMode(.tail)
             .padding(.leading, divider ? gap : 0)
@@ -845,6 +996,7 @@ struct WMTitleWithDetail<Title: View>: View {
                         .font(WM.font(size, 680))
                         .tracking(size * 0.045)
                         .foregroundStyle(WM.ink)
+                        .parityRenderedText(detail.uppercased(), role: "text", size: size, weight: 680, color: WM.ink)
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .padding(.top, 6)
@@ -864,20 +1016,23 @@ extension View {
     /// The web's scroll-edge fade (`page-layout.css`): on the end side the content dims to 30% over 64 pt along a smoothstep
     /// ramp (alpha 1, .891, .65, .409, .3 at 0, 25, 50, 75 and 100% of the ramp); the start side is clear.
     func webEdgeFade(_ axis: Axis, size: CGFloat = 64, enabled: Bool = true) -> some View {
-        mask {
+        func stops(_ viewSize: CGSize) -> [Gradient.Stop] {
+            let length = axis == .horizontal ? viewSize.width : viewSize.height
+            let f = min(0.5, size / max(1, length))
+            return [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 1 - f),
+                .init(color: .black.opacity(0.891), location: 1 - f * 0.75),
+                .init(color: .black.opacity(0.65), location: 1 - f * 0.5),
+                .init(color: .black.opacity(0.409), location: 1 - f * 0.25),
+                .init(color: .black.opacity(0.3), location: 1),
+            ]
+        }
+        return mask {
             GeometryReader { proxy in
                 if enabled {
-                    let length = axis == .horizontal ? proxy.size.width : proxy.size.height
-                    let f = min(0.5, size / max(1, length))
                     LinearGradient(
-                        stops: [
-                            .init(color: .black, location: 0),
-                            .init(color: .black, location: 1 - f),
-                            .init(color: .black.opacity(0.891), location: 1 - f * 0.75),
-                            .init(color: .black.opacity(0.65), location: 1 - f * 0.5),
-                            .init(color: .black.opacity(0.409), location: 1 - f * 0.25),
-                            .init(color: .black.opacity(0.3), location: 1),
-                        ],
+                        stops: stops(proxy.size),
                         startPoint: axis == .horizontal ? .leading : .top,
                         endPoint: axis == .horizontal ? .trailing : .bottom
                     )
@@ -886,5 +1041,6 @@ extension View {
                 }
             }
         }
+        .parityFade(axis) { enabled ? stops($0) : [.init(color: .black, location: 0), .init(color: .black, location: 1)] }
     }
 }

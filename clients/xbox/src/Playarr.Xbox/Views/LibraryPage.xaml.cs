@@ -53,9 +53,9 @@ namespace Playarr.Xbox.Views
         public LibraryPage()
         {
             InitializeComponent();
-            Background = Theme.PageStage();
+            Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
             _header = Ui.PageHeader(Root, "Library", null, () => App.Navigation.GoBack());
-            Root.Children.Add(Ui.ActionTile(Ui.FiltersIcon(), "Filters", 152, OpenFilters));
+            Root.Children.Add(Ui.ActionTile(Ui.FiltersIcon(), "Filters", 151.19, OpenFilters));
             _viewModel = new LibraryViewModel(App.Environment);
             WorksGridView.ItemContainerStyle = Appearance.LibraryList ? CatalogTileFactory.ListCardContainerStyle : Appearance.LibraryCover ? CatalogTileFactory.CoverGridCardContainerStyle : CatalogTileFactory.GridCardContainerStyle;
             WorksGridView.GotFocus += WorksGridView_GotFocus;
@@ -68,7 +68,7 @@ namespace Playarr.Xbox.Views
                 CardFocus.Attach(WorksGridView, true, 4, CardFocus.LibraryLift);
             }
 
-            EdgeFade.AttachVertical(Root, WorksGridView);
+            EdgeFade.AttachVertical(Root, WorksGridView, null, true);
             CardActions.Attach(WorksGridView, id => _worksById.TryGetValue(id, out var work) ? work : null);
             Root.GotFocus += Root_GotFocus;
             Root.SizeChanged += (s, e) => UpdateLetterRailViewport(e.NewSize.Height);
@@ -374,16 +374,17 @@ namespace Playarr.Xbox.Views
                     var button = new Button
                     {
                         Content = LetterContent(letter, letter == _activeLetter),
-                        Width = 40,
+                        Width = 44,
                         Height = 44,
                         Padding = new Thickness(0),
-                        CornerRadius = new CornerRadius(20),
+                        CornerRadius = new CornerRadius(22),
                         HorizontalContentAlignment = HorizontalAlignment.Center,
                         Background = new Windows.UI.Xaml.Media.SolidColorBrush(Windows.UI.Colors.Transparent),
                         BorderThickness = new Thickness(0),
                         Tag = letter,
                     };
                     button.Click += LetterButton_Click;
+                    LayoutExport.Named(button, letter == '#' ? "Numbers and symbols" : letter.ToString());
                     LetterRail.Children.Add(button);
                 }
                 _renderedActiveLetter = _activeLetter;
@@ -397,7 +398,7 @@ namespace Playarr.Xbox.Views
         {
             var top = Math.Max(214, Math.Min(height * 0.25, 286));
             var bottomPadding = Math.Max(48, Math.Min(height * 0.06, 78));
-            LetterRailScrollViewer.Margin = new Thickness(0, top, 21, 0);
+            LetterRailScrollViewer.Margin = new Thickness(0, top, 19, 0);
             LetterRailContent.Padding = new Thickness(0, 8, 0, bottomPadding);
         }
 
@@ -407,15 +408,25 @@ namespace Playarr.Xbox.Views
             var soft = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["PlayarrInkSoft"];
             var surface = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["PlayarrSurfaceStrong"];
             return active
+                // The web draws the active letter as a disc inside a 2 px gap and a 2 px crimson ring (32 px overall), in both themes.
                 ? new Border
                 {
-                    Width = 24,
-                    Height = 24,
-                    CornerRadius = new CornerRadius(12),
-                    Background = ink,
-                    Child = new TextBlock { Text = letter.ToString(), FontSize = 10, FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = surface },
+                    Width = 32,
+                    Height = 32,
+                    CornerRadius = new CornerRadius(16),
+                    BorderThickness = new Thickness(2),
+                    BorderBrush = new Windows.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, 220, 45, 90)),
+                    Background = new Windows.UI.Xaml.Media.SolidColorBrush(Theme.IsLight ? Windows.UI.Colors.White : Windows.UI.Color.FromArgb(255, 12, 10, 12)),
+                    Child = new Border
+                    {
+                        Width = 24,
+                        Height = 24,
+                        CornerRadius = new CornerRadius(12),
+                        Background = ink,
+                        Child = new TextBlock { Text = letter.ToString(), FontSize = 9.22, FontWeight = FontWeights.Normal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Foreground = Ui.Res("PlayarrBg") },
+                    },
                 }
-                : new TextBlock { Text = letter.ToString(), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = soft };
+                : new TextBlock { Text = letter.ToString(), FontSize = 9.22, FontWeight = FontWeights.Normal, Foreground = Ui.Res("PlayarrInkMuted"), Margin = new Thickness(0, 0, 0, 2.2) };
         }
 
         private void UpdateLetterRail()
@@ -480,7 +491,7 @@ namespace Playarr.Xbox.Views
                 Appearance.LibraryView = views[i];
                 Drawer.TryCloseCurrent();
                 App.Navigation.NavigateReplacingCurrent(typeof(LibraryPage), _viewModel.SelectedKind!);
-            }));
+            }, null, new[] { "list", "screen", "cover" }));
             body.Children.Add(Drawer.Segmented("Sort by", new[] { "Title", "Date Added" }, _viewModel.SelectedSort == null ? 0 : 1, i =>
             {
                 _viewModel.SelectSort(i == 0 ? null : LibraryViewModel.SortRecentlyAdded);

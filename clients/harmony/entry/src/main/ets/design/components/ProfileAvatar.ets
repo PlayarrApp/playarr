@@ -142,6 +142,8 @@ export struct ProfileAvatar {
   @Prop initialFocus: boolean = false;
   /** Phone: show the focus ring and glow without real focus (the Previewer never reports it); web rings the current profile on open. */
   @Prop ringOn: boolean = false;
+  /** Extra scale the picker applies on top of the focus lift (web phone enlarges the current profile). Kept here, not on the caller, so the node's own scale is the one drawn. */
+  @Prop lift: number = 1;
 
   onSelect: () => void = () => {};
 
@@ -171,7 +173,7 @@ export struct ProfileAvatar {
   }
 
   private avatarScale(): number {
-    return 1 + (FOCUS_LIFT.profileAvatar.scale - 1) * this.effective();
+    return (1 + (FOCUS_LIFT.profileAvatar.scale - 1) * this.effective()) * this.lift;
   }
 
   /** "ring opacity → 1" -- rest is fully transparent (`0`), focus is fully
@@ -181,6 +183,9 @@ export struct ProfileAvatar {
   }
 
   private ringColour(): RgbaColor {
+    if (this.ringOn) { // web phone picker: the ring is crimson on dark and soft pink on light (static-ref pixels), the inverse of the TV's
+      return resolvedThemeMode() === 'dark' ? { r: 98, g: 32, b: 49, a: 1 } : { r: 225, g: 159, b: 174, a: 1 };
+    }
     return resolvedThemeMode() === 'dark' ? BRAND_PINK_SOFT : { r: 165, g: 39, b: 69, a: 1 };
   }
 
@@ -191,6 +196,7 @@ export struct ProfileAvatar {
       Column()
         .width('100%')
         .height('100%')
+        .borderRadius(this.diameter / 2)
         .linearGradient({
           angle: GRADIENT_ANGLE_DEG,
           colors: [
@@ -203,6 +209,7 @@ export struct ProfileAvatar {
       Column()
         .width('100%')
         .height('100%')
+        .borderRadius(this.diameter / 2)
         .radialGradient({
           center: [HIGHLIGHT_CENTER_X_PCT, HIGHLIGHT_CENTER_Y_PCT],
           radius: this.diameter,
@@ -224,14 +231,16 @@ export struct ProfileAvatar {
     }
     .width(this.diameter)
     .height(this.diameter)
+    
     .borderRadius(this.diameter / 2)
     .clip(true)
     // A circle clip: the rounded-rect clip left the drawing's sides flat in the Previewer.
     .clipShape(new CircleShape({ width: this.diameter, height: this.diameter }))
-    .border({
+    // web: the ring is a box-shadow spread outside the 244 box (.profile-avatar:hover), and the box keeps its 1px border inside it; an ArkTS border would eat the layout box, an outline does not
+    .outline({
       width: this.ringWidth,
       color: toResourceColorWithAlpha(this.ringColour(), this.ringOpacity()),
-      radius: this.diameter / 2,
+      radius: this.diameter / 2 + this.ringWidth,
     })
     .scale({ x: this.avatarScale(), y: this.avatarScale() })
     .focusable(true)

@@ -58,15 +58,20 @@ sub init()
     m.profilesTitle = m.top.findNode("profilesTitle")
     if m.profilesKicker <> invalid
         m.profilesKicker.ObserveField("textWidth", "centerProfilesKicker")
-        m.profilesKicker.spec = { text: "PROFILES", size: 10, weight: 800, tracking: 1.35, role: "brandInk", upper: true }
+        m.profilesKicker.spec = { text: "PROFILES", size: 10.37, weight: 820, tracking: 0.13 * 10.37, role: "brandInk", upper: true }
     end if
     if m.profilesTitle <> invalid
         m.profilesTitle.ObserveField("textWidth", "centerProfilesTitle")
-        m.profilesTitle.spec = { text: "Who’s watching?", size: 81, weight: 500, tracking: -5.806, role: "ink" }
+        m.profilesTitle.spec = { text: "Who’s watching?", size: 80.64, weight: 500, tracking: -5.806, role: "ink", aria: "heading" }
     end if
     m.profileActionsGroup = m.top.findNode("profileActionsGroup")
     m.profilesSettingsBtn = m.top.findNode("profilesSettingsBtn")
     m.profilesSignOutBtn = m.top.findNode("profilesSignOutBtn")
+    m.profilesSettingsIcon = m.top.findNode("profilesSettingsIcon")
+    m.profilesSettingsRing = m.top.findNode("profilesSettingsRing")
+    m.profilesSignOutRing = m.top.findNode("profilesSignOutRing")
+    m.profilesSignOutIcon = m.top.findNode("profilesSignOutIcon")
+    m.profilesSignOutLabel = m.top.findNode("profilesSignOutLabel")
     m.profilesSettingsHit = m.top.findNode("profilesSettingsHit")
     m.profilesSignOutHit = m.top.findNode("profilesSignOutHit")
     m.profilesClientsBtn = m.top.findNode("profilesClientsBtn")
@@ -90,7 +95,7 @@ sub init()
     m.homeHeroPendingWorkId = ""
     m.pendingHomeHeroRequest = invalid
     m.homeHeroRuntimeById = {}
-    m.homeStage.contentBase = [783.36, 182.9]
+    m.homeStage.contentBase = [783.36, homeContentTop()]
     m.homeContent = m.homeStage.contentTarget
     m.artTelemetryEnabled = false
     if m.global.parityArtEnabled = true then m.artTelemetryEnabled = true
@@ -105,10 +110,21 @@ sub init()
     m.navHighlights = []
     m.navIcons = []
     m.navLabels = []
+    m.navHits = []
+    m.navGroupBgs = []
     for i = 0 to 9
         m.navHighlights.Push(m.top.findNode("navHighlight" + i.ToStr()))
         m.navIcons.Push(m.top.findNode("navIcon" + i.ToStr()))
         m.navLabels.Push(m.top.findNode("navLabel" + i.ToStr()))
+        m.navLabels[i].setFields({ size: 8.83, weight: 680, tracking: 0.31 })
+        ' The link box of the item (64 px tile; its highlight chip when active or focused), named as the label reads.
+        m.navHits.Push(pgMark(m.navDock, "link", m.navLabels[i].text, 0, 0, 64, 64, 16))
+        m.navHighlights[i].id = "a11y|link|16|" + m.navLabels[i].text
+    end for
+    ' The panels behind the dock items are bitmaps; their ids name them for assistive tech (role container, radius 22).
+    for i = 0 to 3
+        m.navGroupBgs.Push(m.top.findNode("navGroupBg" + i.ToStr()))
+        m.navGroupBgs[i].id = "a11y|container|22|"
     end for
     m.browseGroup = m.top.findNode("browseGroup")
     m.browseGrid = m.top.findNode("browseGrid")
@@ -129,6 +145,8 @@ sub init()
     m.browseTitle = m.top.findNode("browseTitle")
     m.browseCountLabel = m.top.findNode("browseCountLabel")
     m.browseKeyArt = m.top.findNode("browseKeyArt")
+    m.browseKeyArtVeil = m.top.findNode("browseKeyArtVeil")
+    m.browseKeyArtVeil.id = "a11y|fill|0|"
     if m.browseKeyArt <> invalid then m.browseKeyArt.ObserveField("loadStatus", "onBrowseKeyArtLoadStatus")
     m.browseKeyArtFade = m.top.findNode("browseKeyArtFade")
     ThemeSetRole(m.browseKeyArtFade, "bg")
@@ -147,9 +165,16 @@ sub init()
     m.searchTitle = m.top.findNode("searchTitle")
     searchChromeInit()
     m.searchFieldLabel = m.top.findNode("searchFieldLabel")
-    ThemeSetRole(m.top.findNode("searchFieldBg"), "surface")
+    m.searchInput = m.top.findNode("searchInput")
+    m.searchInput.font = PlayarrMakeFont(400, 17.66)
+    m.searchInput.textColor = ThemeColor("ink")
+    m.searchInput.hintTextColor = ThemeColor("inkMuted")
+    m.searchInput.maxTextLength = 120
+    ThemeSetRole(m.top.findNode("searchFieldBg"), "surfaceStrong", 217)
+    m.top.findNode("searchFieldBg").blendColor = ThemeColor("surfaceStrong", 217)
     ThemeSetRole(m.top.findNode("searchFieldRing"), "focusRing")
     m.searchEmptyState = m.top.findNode("searchEmptyState")
+    searchA11y()
     m.searchEmptyHint = m.top.findNode("searchEmptyHint")
     m.searchHint = m.top.findNode("searchHint")
     m.searchPreviewKind = m.top.findNode("searchPreviewKind")
@@ -210,6 +235,11 @@ sub init()
     end for
     detailChromeInit()
     m.profileLabel = m.top.findNode("profileLabel")
+    ' The identity tile: its panel, the link to the profiles and the avatar circle name themselves like the web's.
+    ident = m.top.findNode("userIdentity")
+    m.userPillBg = m.top.findNode("userPillBg")
+    m.userPillBg.id = "a11y|container|22|"
+    m.userLinkMark = pgMark(ident, "link", "", 6.8, 7.7, 64, 64, 16)
     m.userFocusRing = m.top.findNode("userFocusRing")
     m.persistentHeader = m.top.findNode("persistentHeader")
     m.video = m.top.findNode("video")
@@ -385,15 +415,21 @@ sub init()
     m.deviceId = m.session.deviceId
     publishArtAuthHeaders()
     m.profileLabel.text = FirstWord(m.session.profileName)
+    m.userLinkMark.id = "hit|link|16|Signed in as " + m.session.profileName + ". Open profiles."
     ' The build label under the tile reads like web's (major.minor.0).
     ai = CreateObject("roAppInfo")
-    m.top.findNode("userVersion").text = "v" + ai.GetValue("major_version") + "." + ai.GetValue("minor_version") + ".0"
+    userVersion = m.top.findNode("userVersion")
+    ' .app-user-version follows the 79.44 high profile group by margin-top 0.35rem; its line box is 8 px (line-height 1), the text box inside it
+    ' is JetBrains Mono's content height.
+    userVersion.translation = [0.23, PlayarrMonoTextTop(79.44 + 0.35 * 16.0, 8.0, 8.0)]
+    userVersion.text = "v" + ai.GetValue("major_version") + "." + ai.GetValue("minor_version") + ".0"
     m.profileId = m.session.profileId
     if m.profileId = invalid then m.profileId = ""
     m.avatarKind = ""
     m.avatarValue = ""
     m.avatarCustomUri = ""
     m.userAvatar = m.top.findNode("userAvatar")
+    m.userAvatarBg = m.top.findNode("userAvatarBg")
     m.userAvatarCustomMask = m.top.findNode("userAvatarCustomMask")
     m.userAvatarCustom = m.top.findNode("userAvatarCustom")
     applyShellAvatar()
@@ -1418,11 +1454,14 @@ sub applyAppTheme()
     mode = ResolvePairingTheme(m.themePreference)
     m.global.themeMode = mode
     ' Dock images are white masks (alpha carries the shape), tinted by their token.
-    for i = 0 to 4
-        bg = m.top.findNode("navGroupBg" + i.ToStr())
-        if bg <> invalid then ThemeSetRole(bg, "surfaceStrong")
+    for each bg in m.navGroupBgs
+        ThemeSetRole(bg, "surfaceStrong")
+        bg.blendColor = ThemeColor("surfaceStrong")
+        A11yStamp(bg, true, 143)
     end for
-    ThemeSetRole(m.top.findNode("userPillBg"), "surfaceStrong")
+    ThemeSetRole(m.userPillBg, "surfaceStrong")
+    m.userPillBg.blendColor = ThemeColor("surfaceStrong")
+    A11yStamp(m.userPillBg, true, 143)
     ThemeSetRole(m.top.findNode("profilesKicker"), "brandInk")
     ThemeSetRole(m.top.findNode("searchPreviewKind"), "brandInk")
     for i = 0 to m.navHighlights.Count() - 1
@@ -1715,10 +1754,12 @@ sub applyProfilesChrome()
     if m.profilesThemeLabel <> invalid
         m.profilesThemeLabel.color = ink
         m.profilesThemeLabel.text = PairingThemeChromeLabel(m.themePreference, lang)
+        m.profilesThemeHit.id = "hit|button|0|Theme: " + m.profilesThemeLabel.text
     end if
     if m.profilesLangLabel <> invalid
         m.profilesLangLabel.color = ink
         m.profilesLangLabel.text = PairingLanguageChromeLabel(m.languagePreference)
+        m.profilesLangHit.id = "hit|button|0|" + m.profilesLangLabel.text
     end if
     if m.profilesThemeIcon <> invalid
         if isLight
@@ -1742,14 +1783,14 @@ sub centerProfilesKicker()
     if m.profilesKicker = invalid then return
     width = m.profilesKicker.textWidth
     if width <= 0 then return
-    m.profilesKicker.translation = [Int((1920 - width) / 2), 162]
+    m.profilesKicker.translation = [(1920 - width) / 2, 162]
 end sub
 
 sub centerProfilesTitle()
     if m.profilesTitle = invalid then return
     width = m.profilesTitle.textWidth
     if width <= 0 then return
-    m.profilesTitle.translation = [Int((1920 - width) / 2), 169]
+    m.profilesTitle.translation = [(1920 - width) / 2, 167.8]
 end sub
 
 sub applyProfilesChromeFocus()
@@ -1763,20 +1804,39 @@ sub applyProfilesChromeFocus()
     ' Gear and Sign out images have a light-theme twin (theme tokens, brand red kept).
     suffix = ""
     if ResolvePairingTheme(m.themePreference) = "light" then suffix = "-light"
-    if m.profilesSettingsBtn <> invalid
-        if settingsF
-            m.profilesSettingsBtn.uri = "pkg:/images/profiles-gear-focus" + suffix + ".png"
-        else
-            m.profilesSettingsBtn.uri = "pkg:/images/profiles-gear" + suffix + ".png"
-        end if
+    ' Gear and Sign out are tinted pills (surface fill, line outline, glyph bitmaps); focus turns the pill ink, or brand for Sign out.
+    pillRole = "surfaceStrong"
+    pillAlpha = 171
+    gearRole = "brand"
+    if settingsF
+        pillRole = "ink"
+        pillAlpha = 255
     end if
-    if m.profilesSignOutBtn <> invalid
-        if signOutF
-            m.profilesSignOutBtn.uri = "pkg:/images/profiles-signout-focus" + suffix + ".png"
-        else
-            m.profilesSignOutBtn.uri = "pkg:/images/profiles-signout" + suffix + ".png"
-        end if
+    m.profilesSettingsBtn.blendColor = ThemeColor(pillRole, pillAlpha)
+    ThemeSetRole(m.profilesSettingsBtn, pillRole, pillAlpha)
+    m.profilesSettingsIcon.blendColor = ThemeColor(gearRole)
+    ThemeSetRole(m.profilesSettingsIcon, gearRole)
+    outRole = "line"
+    m.profilesSettingsRing.blendColor = ThemeColor(outRole)
+    ThemeSetRole(m.profilesSettingsRing, outRole)
+    signRole = "surfaceStrong"
+    signAlpha = 171
+    signInk = "inkSoft"
+    if signOutF
+        signRole = "brand"
+        signAlpha = 255
+        signInk = "playerInk"
     end if
+    m.profilesSignOutBtn.blendColor = ThemeColor(signRole, signAlpha)
+    ThemeSetRole(m.profilesSignOutBtn, signRole, signAlpha)
+    m.profilesSignOutRing.blendColor = ThemeColor(outRole)
+    ThemeSetRole(m.profilesSignOutRing, outRole)
+    m.profilesSignOutIcon.blendColor = ThemeColor(signInk)
+    ThemeSetRole(m.profilesSignOutIcon, signInk)
+    m.profilesSignOutLabel.color = ThemeColor(signInk)
+    ThemeSetRole(m.profilesSignOutLabel, signInk)
+    A11yStamp(m.profilesSettingsBtn, true)
+    A11yStamp(m.profilesSignOutBtn, true)
     if m.profilesClientsFocus <> invalid
         m.profilesClientsFocus.visible = clientsF
         m.profilesClientsFocus.blendColor = ThemeColor("focusRing")
@@ -1836,15 +1896,21 @@ sub updateProfileActionsLayout()
         rowY = m.profilesRow.translation[1]
     end if
     centerX = rowX + targetIndex * (itemWidth + spacing) + Int(itemWidth / 2)
-    actionsW = 158 ' 44 gear + 10 gap + 104 Sign out pill
+    actionsW = 154 ' 44 gear + 8.8 gap + 101.2 Sign out pill
     x = centerX - Int(actionsW / 2)
     if x < 40 then x = 40
     if x > 1920 - actionsW - 40 then x = 1920 - actionsW - 40
     ' Sit just under the name/status block (web profile-actions margin below it).
-    y = rowY + 376
+    y = rowY + 374.6
     if y > 980 then y = 980
     m.profileActionsGroup.translation = [x, y]
     m.profileActionsGroup.opacity = 1
+    who = ""
+    if m.profiles[targetIndex] <> invalid and m.profiles[targetIndex].display_name <> invalid then who = m.profiles[targetIndex].display_name
+    m.profilesSettingsBtn.id = "a11y|button|999|" + who + " settings"
+    m.profilesSignOutBtn.id = "a11y|button|999|Sign out " + who
+    A11yStamp(m.profilesSettingsBtn, true)
+    A11yStamp(m.profilesSignOutBtn, true)
 end sub
 
 sub onProfilesRowFocused(event as Object)
@@ -1962,7 +2028,7 @@ sub buildProfileAvatarContent(profiles as Object)
     rowWidth = count * itemWidth + (count - 1) * spacing
     x = 960 - Int(rowWidth / 2)
     if x < 40 then x = 40
-    m.profilesRow.translation = [x, 328]
+    m.profilesRow.translation = [x, 329.4]
     itemHeight = 392
     m.profilesRow.rowItemSize = [[itemWidth, itemHeight]]
     m.profilesRow.rowItemSpacing = [[spacing, 0]]
@@ -2131,9 +2197,15 @@ sub applyShellAvatar()
         m.userAvatarCustom.uri = m.avatarCustomUri
         m.userAvatarCustomMask.visible = true
         m.userAvatar.uri = ""
+        m.userAvatarBg.uri = ""
+        m.userAvatarBg.id = "userAvatarBg"
     else
         m.userAvatarCustomMask.visible = false
-        m.userAvatar.uri = "pkg:/images/avatar-" + currentAvatarPresetId(m.profileId) + ".png"
+        preset = currentAvatarPresetId(m.profileId)
+        ' The disc is a painted bitmap of its own (the web's rounded avatar container); the mascot image sits on it.
+        m.userAvatarBg.uri = "pkg:/images/avatar-bg-" + preset + ".png"
+        m.userAvatarBg.id = "a11y|container|10|"
+        m.userAvatar.uri = "pkg:/images/avatar-" + preset + ".png"
     end if
 end sub
 
@@ -2481,6 +2553,7 @@ end sub
 sub enterLibrary(profileName as String)
     SaveProfileName(profileName)
     m.profileLabel.text = FirstWord(profileName)
+    m.userLinkMark.id = "hit|link|16|Signed in as " + profileName + ". Open profiles."
     m.items = []
     m.totalItems = invalid
     ' Stay in the library shell while the catalogue loads (no fullscreen status).
@@ -2767,6 +2840,8 @@ end function
 sub buildAlphabetStrip()
     letters = alphabetLetterList()
     m.alphabetLabels = []
+    ' Web .tv-directory .tv-alphabet: top clamp(214px, 25 * --viewport-unit, 286px) plus its 8 px padding; the column starts unscrolled.
+    m.browseAlphabet.translation = [1858, WebAlphabetTop()]
     ' Web .tv-alphabet: 44 px letter buttons; the active letter is a filled 24 px ink circle inside a 2 px brand ring (32 px).
     m.alphabetRing = CreateObject("roSGNode", "Poster")
     m.alphabetRing.uri = "pkg:/images/round-ring-r16.9.png"
@@ -2784,23 +2859,25 @@ sub buildAlphabetStrip()
     m.browseAlphabet.AppendChild(m.alphabetDot)
     y = 0
     for each letter in letters
-        label = CreateObject("roSGNode", "Label")
-        label.translation = [0, y]
-        label.width = 44
-        label.height = 44
+        ' Web: a 44 px button, the letter 9.22 px, its text box 15.2 px below the button top.
+        label = CreateObject("roSGNode", "WebLabel")
+        label.translation = [0, y + 15.2]
+        label.setFields({ size: 9.22, weight: 400, width: 44, height: 12, horizAlign: "center" })
         label.text = letter
-        label.horizAlign = "center"
-        label.vertAlign = "center"
         label.color = ThemeColor("inkMuted")
-        label.font = PlayarrMakeFont(400, 9)
+        ThemeSetRole(label, "inkMuted")
         m.browseAlphabet.AppendChild(label)
         m.alphabetLabels.Push(label)
+        name = letter
+        if letter = "#" then name = "Numbers and symbols"
+        pgMark(m.browseAlphabet, "button", name, -0.5, y, 44, 44, 50)
         y += 44
     end for
     m.browseLetterIndex = 0
     m.alphabetDot.translation = [10, 10]
     m.alphabetRing.translation = [6, 6]
     m.alphabetLabels[0].color = ThemeColor("bg")
+    ThemeSetRole(m.alphabetLabels[0], "bg")
 end sub
 
 sub enterBrowseAlphabet(preserveCurrent as Boolean)
@@ -2832,8 +2909,10 @@ sub renderBrowseAlphabetFocus()
     for i = 0 to m.alphabetLabels.Count() - 1
         if i = active
             m.alphabetLabels[i].color = ThemeColor("bg")
+            ThemeSetRole(m.alphabetLabels[i], "bg")
         else
             m.alphabetLabels[i].color = ThemeColor("inkMuted")
+            ThemeSetRole(m.alphabetLabels[i], "inkMuted")
         end if
     end for
     m.alphabetDot.translation = [10, active * 44 + 10]
@@ -2929,7 +3008,7 @@ sub applyBrowseView()
         m.browseGrid.itemSize = [210.7, 349]
         m.browseGrid.itemSpacing = [0, 0]
         ' The cards reserve the focus lift and ring inside the cell (8 px sides, 15 px top), so the grid sits that far out.
-        m.browseGrid.translation = [775.4, 139]
+        m.browseGrid.translation = [WebGridLeft(), 139]
     else if m.browseView = "list"
         ' Web list view: a 173 x 97 thumbnail with the title and genre line beside it, 122 px apart.
         m.browseGrid.numColumns = 1
@@ -2939,7 +3018,7 @@ sub applyBrowseView()
         m.browseGrid.translation = [792, 157]
     else
         applyBrowseArtworkSize()
-        m.browseGrid.translation = [775.4, 139]
+        m.browseGrid.translation = [WebGridLeft(), 139]
     end if
 end sub
 
@@ -2957,7 +3036,7 @@ sub applyBrowseArtworkSize()
     else
         m.browseGrid.numColumns = 3
         m.browseGrid.numRows = 4
-        m.browseGrid.itemSize = [353.5, 240.5]
+        m.browseGrid.itemSize = [WebGridPitchX(), WebGridPitchY()]
         m.browseGrid.itemSpacing = [0, 0]
     end if
 end sub
@@ -2969,7 +3048,8 @@ end sub
 function browseCardScale() as Float
     if m.browseArtworkSize = "small" then return 240.0 / 220.0
     if m.browseArtworkSize = "large" then return 480.0 / 220.0
-    return 327.2 / 220.0
+    ' PosterCard is authored at 220 px wide; the web card is --card-w (WebCardWidth in Theme.brs).
+    return WebCardWidth() / 220.0
 end function
 
 ' Mirrors web Library.tsx aside.tv-library-preview + TvStageShell key art.
@@ -2984,8 +3064,10 @@ sub updateBrowsePreview(work as Object)
     if work.genres <> invalid and work.genres.Count() > 0
         kicker = UCase(work.genres[0])
     end if
-    m.browsePreviewKind.spec = { text: kicker, size: 12, weight: 800, tracking: 0.983, role: "brandInk", upper: true }
-    m.browsePreviewTitle.spec = { text: work.title, size: 69, weight: 560, tracking: -4.53, role: "ink", width: 373.2, lineHeight: 62.208, maxLines: 3, balance: true }
+    m.browsePreviewKind.translation = [153.6, PlayarrTextTop(WebPanelTop(), WebPanelKickerSize(), WebPanelKickerLineHeight())]
+    m.browsePreviewTitle.translation = [153.6, PlayarrTextTop(WebPanelTitleLineTop(), 69.12, WebPanelTitleLineHeight())]
+    m.browsePreviewKind.spec = { text: kicker, size: 12.29, weight: 860, tracking: 0.08 * 12.29, role: "brandInk", upper: true }
+    m.browsePreviewTitle.spec = { text: work.title, size: 69.12, weight: 560, tracking: -0.072 * 69.12, role: "ink", width: 373.2, lineHeight: 62.208, maxLines: 3, balance: true, aria: "heading" }
     year = ""
     ' Web LibraryPreview: release year only (never the added date).
     if work.release_date <> invalid and work.release_date.Len() >= 4 then year = work.release_date.Left(4)
@@ -2997,21 +3079,23 @@ sub updateBrowsePreview(work as Object)
     ' Web flows the meta line (year in ink-soft, genres in ink-muted) and the synopsis under the title.
     titleLines = m.browsePreviewTitle.lineCount
     if titleLines < 1 then titleLines = 1
-    metaY = 303.5 + 62.208 * titleLines + 27
+    metaY = WebPanelTitleLineTop() + WebPanelTitleLineHeight() * titleLines + WebLayoutUnit(WebClamp(18.0, 2.5 * 10.8, 34.0))
     m.browsePreviewMeta.translation = [153.6, metaY]
-    m.browsePreviewMeta.spec = { text: year, size: 13.2, weight: 400, tracking: 0, role: "inkSoft", width: 60, lineHeight: 18.144, maxLines: 1 }
+    m.browsePreviewMeta.spec = { text: year, size: 13.06, weight: 600, tracking: 0, role: "heroSoft", width: 60, lineHeight: 18.144, maxLines: 1 }
     metaX = 153.6
-    if year <> "" then metaX = 153.6 + m.browsePreviewMeta.textWidth + 14.4
+    if year <> "" then metaX = 153.6 + m.browsePreviewMeta.textWidth + 12.8
     m.browsePreviewMeta2.translation = [metaX, metaY]
-    m.browsePreviewMeta2.spec = { text: genreLine, size: 13.2, weight: 400, tracking: 0, role: "inkMuted", width: 300, lineHeight: 18.144, maxLines: 1 }
+    m.browsePreviewMeta2.spec = { text: genreLine, size: 13.06, weight: 600, tracking: 0, role: "heroSoft", width: 300, lineHeight: 18.144, maxLines: 1 }
     m.browseMetaY = metaY
     m.browseMetaGenreLine = genreLine
     m.homeHeroFocusedWorkId = work.id
     showBrowsePreviewRuntime(work.id)
     overview = work.overview
-    if overview = invalid or overview = "" then overview = "No synopsis available."
-    m.browsePreviewOverview.translation = [153.6, metaY + 39.8]
-    m.browsePreviewOverview.spec = { text: overview, size: 15.4, weight: 400, tracking: 0, role: "inkMuted", width: 336, lineHeight: 23, maxLines: 5 }
+    if overview = invalid or overview = "" then overview = "No synopsis is available."
+    ' Meta line box (1.5 x 13.056), then the overview's margin-top; the overview text box sits its half-leading into its first line.
+    overviewLineTop = metaY + WebLayoutUnit(1.5 * 13.056) + WebLayoutUnit(WebClamp(16.0, 2.0 * 10.8, 28.0))
+    m.browsePreviewOverview.translation = [153.6, PlayarrTextTop(overviewLineTop, WebPanelOverviewSize(), WebPanelOverviewLineHeight())]
+    m.browsePreviewOverview.spec = { text: overview, size: WebPanelOverviewSize(), weight: 600, tracking: 0, role: "heroSoft", width: 336, lineHeight: WebPanelOverviewLineHeight(), maxLines: 5 }
     ' Defer key-art download so acceptBrowseCatalog paints the grid first.
     ' Home hero uses sync GetToFile successfully; here it must not block paint.
     if m.browseKeyArt <> invalid
@@ -3022,7 +3106,7 @@ sub updateBrowsePreview(work as Object)
             m.browseArtTelemetryArmed = false
             previewSlot = m.artActiveScope + "-preview"
             if uri <> ""
-                emitArtSlot(m.artActiveGeneration, m.artActiveScope, previewSlot, true, -20, -22.9, 1038, 1191, m.browseArtTelemetryVersion)
+                emitArtSlot(m.artActiveGeneration, m.artActiveScope, previewSlot, true, 133.03, -22.9, 900, 1190.6, m.browseArtTelemetryVersion)
                 emitArtStatus(m.artActiveGeneration, m.artActiveScope, previewSlot, "pending", m.browseArtTelemetryVersion)
             else
                 emitArtOptionalEmpty(m.artActiveGeneration, m.artActiveScope, previewSlot, m.browseArtTelemetryVersion)
@@ -3056,7 +3140,7 @@ sub onBrowseKeyArtTimer()
     g = GetGlobalAA()
     if g.playarrArtHeaders <> invalid then agent.SetHeaders(g.playarrArtHeaders)
     m.browseKeyArt.SetHttpAgent(agent)
-    m.browseKeyArt.loadWidth = 1038
+    m.browseKeyArt.loadWidth = 900
     m.browseKeyArt.loadHeight = 1191
     m.browseArtTelemetryArmed = m.artTelemetryEnabled and (m.artActiveScope = "movies" or m.artActiveScope = "series" or m.artActiveScope = "music") and m.artActiveGeneration > 0
     m.browseKeyArt.uri = uri
@@ -3064,7 +3148,19 @@ sub onBrowseKeyArtTimer()
         emitArtStatus(m.artActiveGeneration, m.artActiveScope, m.artActiveScope + "-preview", "pending", m.browseArtTelemetryVersion)
         sampleBrowseKeyArtStatus()
     end if
-    if Instr(1, uri, "style=stage-light") > 0 then m.browseKeyArt.opacity = 0.15 else if Instr(1, uri, "style=stage") > 0 then m.browseKeyArt.opacity = 0.15 else m.browseKeyArt.opacity = 0.4
+    ' Web .tv-key-art img opacity (dark 0.72, light 0.24). The server bakes its own opacity into the stage PNG's alpha (dark 0.72,
+    ' light 0.4; style.rs STAGE_DARK / STAGE_LIGHT), so the Poster opacity is the CSS value over the baked one. No veil.
+    baked = 1.0
+    web = 0.72
+    if Instr(1, uri, "style=stage-light") > 0
+        baked = 0.4
+        web = 0.24
+    else if Instr(1, uri, "style=stage") > 0
+        baked = 0.72
+    end if
+    m.browseKeyArt.opacity = web / baked
+    m.browseKeyArtVeil.color = ThemeColor("surface", 0)
+    ThemeSetRole(m.browseKeyArtVeil, "surface", 0)
     m.browseKeyArt.visible = true
     m.browseKeyArtFade.visible = true
 end sub
@@ -3091,7 +3187,7 @@ sub declareCurrentBrowsePreviewArt(generation as Integer)
     if m.browseArtTelemetryVersion < 1 then m.browseArtTelemetryVersion = 1
     m.browseArtTelemetryArmed = true
     previewSlot = m.artActiveScope + "-preview"
-    emitArtSlot(generation, m.artActiveScope, previewSlot, true, -20, -22.9, 1038, 1191, m.browseArtTelemetryVersion)
+    emitArtSlot(generation, m.artActiveScope, previewSlot, true, 133.03, -22.9, 900, 1190.6, m.browseArtTelemetryVersion)
     emitArtStatus(generation, m.artActiveScope, previewSlot, "pending", m.browseArtTelemetryVersion)
     if m.browseKeyArt.uri = uri then sampleBrowseKeyArtStatus()
 end sub
@@ -3127,12 +3223,21 @@ sub buildGridContent(grid as Object, works as Object, cardScale = 1.5 as Float)
         ' rebuildBrowseContent, since its item box size changes with it.
         ' Real .tv-title-card also never shows a kind line under the title.
         item.AddField("cardScale", "float", false)
+        item.AddField("gridCard", "boolean", false)
+        item.gridCard = true
         item.cardScale = cardScale
         item.AddField("showKind", "boolean", false)
         item.showKind = false
         ' The browse grid sits 8 px higher and each card 8 px lower in its cell: the lift and ring are not clipped at the top row.
         item.AddField("padTop", "float", false)
         if grid.id = "browseGrid" then item.padTop = 8
+        ' Web rows sit WebGridPitchY apart and the grid places each at a whole pixel (floor), the web rounds: shift the card where they differ.
+        ' Columns are one whole-pixel pitch apart, so each card moves right by its column's remainder.
+        item.AddField("colShift", "float", false)
+        if grid.id = "browseGrid" and m.browseArtworkSize <> "small" and m.browseArtworkSize <> "large"
+            item.padTop = item.padTop + WebGridRowShift(Int(artIndex / m.browseGrid.numColumns))
+            item.colShift = WebGridColumnShift(artIndex mod m.browseGrid.numColumns)
+        end if
         ' Screen view reserves the focus lift, ring and glow overflow inside the grid's clip (8 px sides, 15 px top, grid shifted to match).
         if grid.id = "browseGrid" and (m.browseView = "screen" or m.browseView = "cover")
             item.AddField("focusRingOutsideArt", "boolean", false)
@@ -3169,7 +3274,7 @@ sub buildGridContent(grid as Object, works as Object, cardScale = 1.5 as Float)
             x = m.browseGrid.translation[0] + 8 + column * (m.browseGrid.itemSize[0] + m.browseGrid.itemSpacing[0])
             y = m.browseGrid.translation[1] + 15 + rowIndex * (m.browseGrid.itemSize[1] + m.browseGrid.itemSpacing[1]) + item.padTop
             artWidth = 220 * cardScale
-            artHeight = 124 * cardScale
+            artHeight = artWidth * 9 / 16
             slot = m.artActiveScope + "-r" + rowIndex.ToStr() + "-c" + column.ToStr()
             if artRectVisible(x, y, artWidth, artHeight)
                 addPosterArtTelemetry(item, m.artActiveGeneration, m.artActiveScope, slot, 0)
@@ -3210,9 +3315,9 @@ sub onBrowseItemFocused(event as Object)
     ' Web keeps the focused row 70 px clear of the bottom edge once the grid scrolls (its rows then sit 56 px higher).
     if m.browseView = "screen"
         if Int(itemIndex / m.browseGrid.numColumns) >= 4
-            m.browseGrid.translation = [775.4, 83]
+            m.browseGrid.translation = [WebGridLeft(), 83]
         else
-            m.browseGrid.translation = [775.4, 139]
+            m.browseGrid.translation = [WebGridLeft(), 139]
         end if
     end if
     moreAvailable = m.browseTotal = invalid or m.browseItems.Count() < m.browseTotal
@@ -3245,29 +3350,33 @@ end sub
 
 ' Web /search page header: back circle, title, result count (after a divider or under the title) and the pill field with its
 ' magnifier and Clear. Built once; the XML ring and fill (searchFieldBg, searchFieldRing) are the pill itself.
+' Semantics of the search field (its pill) and of the empty-state badge; ECP prints node ids.
+sub searchA11y()
+    searchBg = m.top.findNode("searchFieldBg")
+    searchBg.id = "a11y|search|999|"
+    A11yStamp(searchBg, true)
+    m.top.findNode("searchEmptyIcon").id = "a11y|container|66|"
+    m.searchInput.id = "a11y|textbox|0|Search your libraries and playlists"
+end sub
+
 sub searchChromeInit()
     holder = m.searchGroup
     m.searchTitle.visible = false
     pgBackButton(holder, 153.6)
     m.searchHeaderTitle = CreateObject("roSGNode", "TrackedText")
-    m.searchHeaderTitle.translation = [226.6, 56.2]
+    m.searchHeaderTitle.translation = [226.6, 58.2]
     m.searchHeaderTitle.spec = PageTitleSpec("Search")
     holder.AppendChild(m.searchHeaderTitle)
     m.searchHeaderDivider = pgRect(holder, 348, 73, 1, 16, "line")
     m.searchHeaderRule = pgRect(holder, 226.6, 112, 1, 1, "line")
     m.searchHeaderCount = CreateObject("roSGNode", "TrackedText")
     holder.AppendChild(m.searchHeaderCount)
-    pgIcon(holder, 181.6, 199, 22, "nav-search.png", "inkSoft")
-    m.searchClearLabel = CreateObject("roSGNode", "Label")
-    m.searchClearLabel.translation = [655, 201]
-    m.searchClearLabel.width = 70
-    m.searchClearLabel.height = 30
-    m.searchClearLabel.horizAlign = "right"
-    m.searchClearLabel.text = "Clear"
-    m.searchClearLabel.font = PlayarrMakeFont(700, 13)
+    pgIcon(holder, 178.6, 198.8, 24, "nav-search.png", "inkSoft")
+    ' A web text run at its natural width, right edge at x 725 (a fixed 70 x 30 Label would export its whole frame as the text).
+    m.searchClearLabel = pgLabel(holder, 655, 201, 0, 30, "Clear", 13, 700, "inkSoft", { vertAlign: "center" })
+    m.searchClearLabel.translation = [725 - m.searchClearLabel.textWidth, 201]
     m.searchClearLabel.visible = false
-    ThemeSetRole(m.searchClearLabel, "inkSoft")
-    holder.AppendChild(m.searchClearLabel)
+    pgShellTile(holder, shellActionX(), shellActionY(0), "Filters", "tile-filters.png")
     setSearchHeader("")
 end sub
 
@@ -3283,15 +3392,9 @@ sub setSearchHeader(count as String)
 end sub
 
 sub setSearchFieldText(query as String)
-    if m.searchFieldLabel <> invalid
-        if query = ""
-            m.searchFieldLabel.text = "Search your libraries and playlists"
-            m.searchFieldLabel.color = ThemeColor("inkMuted")
-        else
-            m.searchFieldLabel.text = query
-            m.searchFieldLabel.color = ThemeColor("ink")
-        end if
-    end if
+    ' The placeholder is the field's own app-drawn hint (web ::placeholder); typed text is the TextEditBox's.
+    if m.searchInput <> invalid then m.searchInput.text = query
+    if m.searchFieldLabel <> invalid then m.searchFieldLabel.visible = query = ""
     if m.searchClearLabel <> invalid then m.searchClearLabel.visible = query <> ""
 end sub
 
@@ -3320,7 +3423,7 @@ sub showSearchEmptyState(empty as Boolean)
     if m.searchPreviewOverview <> invalid then m.searchPreviewOverview.visible = not empty
     ' Empty shell: Filters summary label; after results, type-filter Labels.
     chip = m.top.findNode("searchFiltersChip")
-    if chip <> invalid then chip.visible = empty
+    if chip <> invalid then chip.visible = false
     if m.searchFilterLabels <> invalid
         for each lab in m.searchFilterLabels
             if lab <> invalid then lab.visible = not empty
@@ -3516,7 +3619,7 @@ sub updateSearchPreview(work as Object)
     end if
     m.searchPreviewMeta.text = meta
     overview = work.overview
-    if overview = invalid or overview = "" then overview = "No synopsis available."
+    if overview = invalid or overview = "" then overview = "No synopsis is available."
     m.searchPreviewOverview.text = overview
 end sub
 
@@ -3801,6 +3904,12 @@ sub buildRailContent(row as Object, works as Object, isActive as Boolean, cardSc
         item.focusRingOutsideArt = homeRailIndex(row) >= 0
         item.AddField("homeCardFocusStyle", "boolean", false)
         item.homeCardFocusStyle = homeRailIndex(row) >= 0
+        ' The RowList lays its items out at a whole-pixel pitch (352), the web rail at card + gap (352.13): card i moves right by i * the remainder.
+        item.AddField("colShift", "float", false)
+        if homeRailIndex(row) >= 0 and m.homeCover <> true
+            railPitch = WebCardWidth() + WebRailGap()
+            item.colShift = artCardIndex * (railPitch - Int(railPitch))
+        end if
         ' Home and Similar Titles pass scaled art dimensions to match their
         ' respective web cards. homeCardFocusStyle separates Home's 6px /
         ' 1.025 focus transform from the larger layout scale.
@@ -3991,10 +4100,6 @@ function createHomeRail(contentTarget as Object) as Object
     ' Rail heading matches Web's uniform .tv-rail h2 typography; focus changes the card, not the heading.
     title = CreateObject("roSGNode", "TrackedText")
     title.translation = [0, -21]
-    ' Fresh 1920x1080 r11 Web glyph bounds are about 4% wider for both
-    ' Home rail headings. Widen only the tracked heading group so its font
-    ' size, line height, tracking and vertical alignment stay unchanged.
-    title.scale = [1.04, 1]
     group.AppendChild(title)
 
     row = CreateObject("roSGNode", "RowList")
@@ -4020,8 +4125,9 @@ function createHomeRail(contentTarget as Object) as Object
     ' card's lifted/scaled outer ring. The extra item height contains the
     ' full shadow canvas below the art, so its blur fades before the RowList
     ' clip instead of ending at the old 262 px row boundary.
-    row.rowItemSize = [[343, 320]]
-    row.rowItemSpacing = [[9, 0]]
+    row.rowItemSize = [[WebRailCellWidth(), 320]]
+    ' Rail pitch = web card (--card-w) + .tv-home-rail gap (WebRailGap) = 352.13; the row item is WebRailCellWidth (card plus the focus-ring inset).
+    row.rowItemSpacing = [[WebCardWidth() + WebRailGap() - WebRailCellWidth(), 0]]
     row.rowHeights = [320]
     row.showRowLabel = false
     row.focusXOffset = [96]
@@ -4041,6 +4147,7 @@ end function
 sub enterHome(profileName as String)
     SaveProfileName(profileName)
     m.profileLabel.text = FirstWord(profileName)
+    m.userLinkMark.id = "hit|link|16|Signed in as " + profileName + ". Open profiles."
     loadProfileAvatar()
     m.currentProfileName = profileName
     m.homeContinueEntries = []
@@ -4059,7 +4166,8 @@ sub enterHome(profileName as String)
     m.top.screenState = "home"
     if m.homeStage <> invalid
         m.homeStage.stageTitle = "Home"
-        m.homeStage.stageKicker = "PLAYARR"
+        m.homeStage.kickerWeight = 860
+    m.homeStage.stageKicker = "PLAYARR"
         m.homeStage.stageMeta = ""
         m.homeStage.stageOverview = ""
         m.homeStage.callFunc("revealStage")
@@ -4479,7 +4587,7 @@ sub finishHomeLoad()
         m.homeStage.artTelemetryVersion = 0
         m.homeStage.artTelemetryActive = heroUri <> ""
         if heroUri <> ""
-            emitArtSlot(m.artActiveGeneration, "home", "home-hero", true, -20, -22.9, 1038, 1191, 0)
+            emitArtSlot(m.artActiveGeneration, "home", "home-hero", true, 133.03, -22.9, 900, 1190.6, 0)
         end if
     else
         m.homeStage.artTelemetryActive = false
@@ -4506,13 +4614,13 @@ sub finishHomeLoad()
             rail.row.itemSize = [1232, 423]
             rail.row.rowHeights = [423]
         else
-            rail.row.rowItemSize = [[343, 320]]
+            rail.row.rowItemSize = [[WebRailCellWidth(), 320]]
             rail.row.itemSize = [1232, 320]
             rail.row.rowHeights = [320]
         end if
-        buildRailContent(rail.row, rail.works, isActiveRail, 1.4864, m.artActiveGeneration, "home", railIndex)
+        buildRailContent(rail.row, rail.works, isActiveRail, WebCardWidth() / 220.0, m.artActiveGeneration, "home", railIndex)
         m.visibleRails.Push({ row: rail.row, works: rail.works, first: 0, col: 0, last: 0, jumping: -1, rightAligned: false })
-        ' Rails sit 366 px apart (web .tv-home-rail rhythm with the 327 px cards); 470 px with covers.
+        ' Rails sit WebHomeRailPitch() apart (365.86, the .tv-home-rail rhythm from CSS); 470 px with covers.
         y += homeRailPitch()
         railIndex = railIndex + 1
     end for
@@ -4556,6 +4664,7 @@ sub updateHeroFromWork(work as Object)
     if work.genres <> invalid and work.genres.Count() > 0
         kicker = kicker + " · " + UCase(work.genres[0])
     end if
+    m.homeStage.kickerWeight = 860
     m.homeStage.stageKicker = kicker
     meta = ""
     if work.release_date <> invalid and work.release_date.Len() >= 4
@@ -4586,7 +4695,7 @@ end sub
 
 ' Web LibraryPreview third span: the focused work's runtime, filled in once its detail is known (same cache and request as the Home hero).
 sub showBrowsePreviewRuntime(workId as String)
-    m.browsePreviewMeta3.spec = { text: "", size: 13.2, weight: 400, tracking: 0, role: "inkMuted", width: 120, lineHeight: 18.144, maxLines: 1 }
+    m.browsePreviewMeta3.spec = { text: "", size: 13.06, weight: 600, tracking: 0, role: "heroSoft", width: 120, lineHeight: 18.144, maxLines: 1 }
     if workId = "" or m.homeHeroDetailTimer = invalid then return
     runtimeMs = m.homeHeroRuntimeById.Lookup(workId)
     if runtimeMs <> invalid
@@ -4601,10 +4710,10 @@ end sub
 
 sub placeBrowsePreviewRuntime(runtimeMs as Dynamic)
     label = formatRuntime(runtimeMs)
-    x = m.browsePreviewMeta2.translation[0] + 13.6
+    x = m.browsePreviewMeta2.translation[0] + 12.8
     if m.browseMetaGenreLine <> invalid and m.browseMetaGenreLine <> "" then x = x + m.browsePreviewMeta2.textWidth
     m.browsePreviewMeta3.translation = [x, m.browseMetaY]
-    m.browsePreviewMeta3.spec = { text: label, size: 13.2, weight: 400, tracking: 0, role: "inkMuted", width: 120, lineHeight: 18.144, maxLines: 1 }
+    m.browsePreviewMeta3.spec = { text: label, size: 13.06, weight: 600, tracking: 0, role: "heroSoft", width: 120, lineHeight: 18.144, maxLines: 1 }
 end sub
 
 sub onHomeHeroDetailTimer()
@@ -4736,8 +4845,9 @@ end sub
 ' Home headings keep the same Web typography regardless of which rail owns card focus.
 sub setRailTitle(rail as Object)
     if rail.label = invalid then return
-    rail.title.spec = { text: rail.label, size: 18, weight: 600, tracking: -0.53, role: "ink" }
-    rail.title.translation = [0, -21]
+    railHeadingSize = WebClamp(12.16, 0.92 * WebVw(), 18.88)
+    rail.title.spec = { text: rail.label, size: railHeadingSize, weight: 610, tracking: -0.03 * railHeadingSize, role: "ink", aria: "heading" }
+    rail.title.translation = [0, WebHomeRailHeadingTop(rail.row.translation[1] + 15)]
 end sub
 
 sub onHomeItemSelected(event as Object)
@@ -4781,7 +4891,7 @@ function moveHomeFocus(delta as Integer) as Boolean
     if oldIndex >= 0 and oldIndex < m.visibleRails.Count()
         oldRail = m.visibleRails[oldIndex]
         oldRail.row.SetFocus(false)
-        buildRailContent(oldRail.row, oldRail.works, false, 1.4864)
+        buildRailContent(oldRail.row, oldRail.works, false, WebCardWidth() / 220.0)
     end if
     m.homeFocusIndex = newIndex
     newRail = m.visibleRails[newIndex]
@@ -4798,7 +4908,7 @@ function moveHomeFocus(delta as Integer) as Boolean
         newRail.last = desired
         newRail.row.jumpToRowItem = [0, desired]
     end if
-    buildRailContent(newRail.row, newRail.works, true, 1.4864)
+    buildRailContent(newRail.row, newRail.works, true, WebCardWidth() / 220.0)
     newRail.row.SetFocus(true)
     if desired = 0 and m.homeLeftProxy <> invalid then m.homeLeftProxy.SetFocus(true)
     scrollHomeToFocusedRail()
@@ -4951,10 +5061,12 @@ sub layoutNavDock()
     if m.navIcons = invalid or m.navIcons.Count() = 0 then return
     ' Web .app-nav at 1920x1080: groups at x 42.2 (77.5 wide), items 67.2 square on a 73.6 pitch, 5.8 group padding,
     ' 13.7 between groups, the whole dock centred vertically. Icons are 20 px, labels sit 41.6 px below the item top.
+    ' Icon top: the 64 px link (1.62 below this 67 px chip box) centres icon 20 + gap 0.44vh (4.752) + label line 8.83 =
+    ' 33.582 px, so the icon sits (64 - 33.582) / 2 = 15.209 below the link top; the 1.05 scale about the link centre lifts it 0.84.
     itemSize = 67
     itemStep = 73.6
     groupPad = 5.8
-    groupGap = 13.7
+    groupGap = 13.59
     dockLeft = 42
     ' Groups match web NAV_GROUPS: Downloads+Search | library kinds | Playlists, Watchlist, Requests, Calendar.
     ' Downloads (offline storage) cannot exist on Roku, so the first group is Search alone.
@@ -4975,7 +5087,7 @@ sub layoutNavDock()
     end for
     ' Web's first group starts at y 120 whatever the other groups hold. Roku has no Downloads, so Search sits first in it
     ' (the Roku web reference hides Downloads and packs the group the same way).
-    y = 120
+    y = 119.11
     for g = 0 to groupRanges.Count() - 1
         range = groupRanges[g]
         groupStartY = y
@@ -4987,14 +5099,25 @@ sub layoutNavDock()
                 m.navHighlights[i].translation = [dockLeft + 5.2, itemY]
                 m.navHighlights[i].width = itemSize
                 m.navHighlights[i].height = itemSize
-                m.navIcons[i].translation = [dockLeft + 5.2 + 23.6, itemY + 16]
+                m.navIcons[i].translation = [dockLeft + 5.2 + 23.78, itemY + 16.83]
                 m.navIcons[i].width = 20
                 m.navIcons[i].height = 20
-                m.navLabels[i].translation = [dockLeft + 5.2 + 33.6 - 50, itemY + 41.6]
+                m.navLabels[i].translation = [dockLeft + 5.2 + 33.6 - 50, itemY + 39.6]
                 itemY = itemY + itemStep
             end if
         end for
-        bg = m.top.findNode("navGroupBg" + g.ToStr())
+        bg = m.navGroupBgs[g]
+        shadow = m.top.findNode("navGroupShadow" + g.ToStr())
+        if shadow <> invalid
+            shadow.visible = visibleCount > 0
+            if visibleCount > 0
+                shadow.uri = "pkg:/images/nav-group-shadow-" + visibleCount.ToStr() + ".png"
+                faceH = Int(groupPad + visibleCount * itemStep + 0.5)
+                shadow.width = 78 + 160
+                shadow.height = faceH + 160
+                shadow.translation = [dockLeft - 80, groupStartY - 80]
+            end if
+        end if
         if bg <> invalid
             if visibleCount > 0
                 faceH = Int(groupPad + visibleCount * itemStep + 0.5)
@@ -5008,6 +5131,12 @@ sub layoutNavDock()
                 bg.visible = false
             end if
         end if
+    end for
+    ' The dock has three groups; the fourth panel and shadow of the scene file stay hidden instead of drawing a stray face.
+    for g = groupRanges.Count() to m.navGroupBgs.Count() - 1
+        m.navGroupBgs[g].visible = false
+        spare = m.top.findNode("navGroupShadow" + g.ToStr())
+        if spare <> invalid then spare.visible = false
     end for
 end sub
 
@@ -5136,6 +5265,7 @@ sub renderNavDockFocus()
             if m.navHighlights[i] <> invalid then m.navHighlights[i].visible = false
             if m.navIcons[i] <> invalid then m.navIcons[i].visible = false
             if m.navLabels[i] <> invalid then m.navLabels[i].visible = false
+            m.navHits[i].visible = false
         else
             if m.navIcons[i] <> invalid then m.navIcons[i].visible = true
             if m.navLabels[i] <> invalid then m.navLabels[i].visible = true
@@ -5148,22 +5278,48 @@ sub renderNavDockFocus()
             if m.navHighlights[i] <> invalid
                 m.navHighlights[i].visible = showChip
                 if showChip
+                    ' The chip bitmaps are white masks carrying alpha 46 (focus) and 23 (active), tinted with the ink colour.
                     if isFocused
                         m.navHighlights[i].uri = "pkg:/images/nav-item-focus.png"
+                        A11yStamp(m.navHighlights[i], true, 46)
                     else
                         m.navHighlights[i].uri = "pkg:/images/nav-item-active.png"
+                        A11yStamp(m.navHighlights[i], true, 23)
                     end if
                 end if
             end if
-            if isFocused
+            ' The web scales an active or focused tile 1.05 about its centre: the icon is 21 px and the label 1.05 times as large.
+            hl = m.navHighlights[i].translation
+            ' The chip (active or focused) is the link's drawn box; an idle item has only its 64 px hit box.
+            m.navHits[i].visible = not showChip
+            m.navHits[i].setFields({ translation: [hl[0] + WebNavHitInset(), hl[1] + WebNavHitInset()], width: 64, height: 64 })
+            base = m.navIcons[i].translation
+            if showChip
                 m.navIcons[i].opacity = 1
+                m.navIcons[i].blendColor = ThemeColor("ink")
+                ThemeSetRole(m.navIcons[i], "ink")
                 m.navLabels[i].color = ThemeColor("ink")
-            else if isActive
-                m.navIcons[i].opacity = 1
-                m.navLabels[i].color = ThemeColor("ink")
+                if m.navIcons[i].width <> 21
+                    m.navIcons[i].translation = [base[0] - 0.5, base[1] - 0.84]
+                    m.navIcons[i].width = 21
+                    m.navIcons[i].height = 21
+                    m.navLabels[i].setFields({ size: 9.27, tracking: 0.325 })
+                    lt = m.navLabels[i].translation
+                    m.navLabels[i].translation = [lt[0], lt[1] + 0.3]
+                end if
             else
-                m.navIcons[i].opacity = 0.72
+                m.navIcons[i].opacity = 1
+                m.navIcons[i].blendColor = ThemeColor("inkMuted")
+                ThemeSetRole(m.navIcons[i], "inkMuted")
                 m.navLabels[i].color = ThemeColor("inkMuted")
+                if m.navIcons[i].width <> 20
+                    m.navIcons[i].translation = [base[0] + 0.5, base[1] + 0.84]
+                    m.navIcons[i].width = 20
+                    m.navIcons[i].height = 20
+                    m.navLabels[i].setFields({ size: 8.83, tracking: 0.31 })
+                    lt = m.navLabels[i].translation
+                    m.navLabels[i].translation = [lt[0], lt[1] - 0.3]
+                end if
             end if
         end if
     end for
@@ -5261,6 +5417,7 @@ sub showDetail(detail as Object)
     ' the split is kicker=kind, meta=year+genres rather than one combined
     ' string.
     m.detailStage.stageTitle = work.title
+    m.detailActions.workTitle = work.title
     ' Hero art: backdrop with the web stage treatment.
     setStageKeyArt(m.detailStage, heroArtworkUrl(work))
     overview = JsonString(work.overview)
@@ -5505,7 +5662,7 @@ sub layoutDetailRails()
             m.detailChapters.translation = [-8, y + 65.7]
             slot = slot + 1
             y = y + 314.3
-            if m.detailCastList = invalid or m.detailCastList.Count() = 0 then y = y + 36
+            if m.detailCastList = invalid or m.detailCastList.Count() = 0 then y = y + 37.7
         end if
         if m.detailSimilar.visible and (m.detailCastList = invalid or m.detailCastList.Count() = 0)
             ' Similar Titles (web grid-sized cards): heading 350 px under Chapters', cards 67 px below it.
@@ -5514,7 +5671,7 @@ sub layoutDetailRails()
             titles = n.ToStr() + " titles"
             if n = 1 then titles = "1 title"
             setDetailRailHead(slot, y, "Similar Titles", titles)
-            m.detailSimilar.translation = [-8, y + 66.7]
+            m.detailSimilar.translation = [-8, y + 65.0]
         else if m.detailSimilar.visible
             n = 0
             if m.detailCastList <> invalid then n = m.detailCastList.Count()
@@ -5673,6 +5830,8 @@ sub buildDetailChaptersRail(isActive as Boolean)
         item.AddField("showKind", "boolean", false)
         item.showKind = false
         ' Web chapter card: big index over the art (01), then the start time and the chapter title under it.
+        item.AddField("linkName", "string", false)
+        item.linkName = "Play " + m.detailActions.workTitle + " from " + chapter.title
         item.AddField("overlayNumber", "string", false)
         number = (chapter.index + 1).ToStr()
         if Len(number) < 2 then number = "0" + number
@@ -5748,9 +5907,10 @@ end sub
 ' See buildDetailChaptersRail's comment for why moveDetailFocus (below)
 ' needs to rebuild this rail's content on every focus transition too.
 sub buildDetailSimilarRail(isActive as Boolean)
-    m.detailSimilar.rowItemSize = [[327.2, 270]]
-    m.detailSimilar.rowItemSpacing = [[24.8, 0]]
-    buildRailContent(m.detailSimilar, m.similarWorks, isActive, 327.2 / 220.0)
+    ' Web card --card-w and .tv-home-rail gap (Theme.brs WebCardWidth, WebRailGap).
+    m.detailSimilar.rowItemSize = [[WebCardWidth(), 270]]
+    m.detailSimilar.rowItemSpacing = [[WebRailGap(), 0]]
+    buildRailContent(m.detailSimilar, m.similarWorks, isActive, WebCardWidth() / 220.0)
     row = m.detailSimilar.content.GetChild(0)
     if row <> invalid
         row.title = "Similar Titles"
@@ -6062,7 +6222,7 @@ sub updateSeriesEpisodeHeader()
     ep = epDetail.episode
     season = group.season
     work = m.selectedDetail.work
-    code = "S" + twoDigits(season.season_number) + " · E" + twoDigits(ep.episode_number)
+    code = "S " + twoDigits(season.season_number) + " · E " + twoDigits(ep.episode_number)
     m.detailStage.stageKicker = code
     m.detailStage.stageMeta = ""
     titleLines = m.detailStage.findNode("stageTitleLabel").lineCount
@@ -6071,11 +6231,11 @@ sub updateSeriesEpisodeHeader()
     epTitle = JsonString(ep.title)
     if epTitle = "" then epTitle = "Episode " + ep.episode_number.ToStr()
     m.detailEpisodeTitle.visible = true
-    m.detailEpisodeTitle.translation = [153.6, titleBottom + 19.5]
-    m.detailEpisodeTitle.spec = { text: epTitle, size: 21, weight: 600, tracking: -0.739, role: "inkSoft", width: 312, lineHeight: 24.3, maxLines: 1 }
-    metaY = titleBottom + 69.7
+    m.detailEpisodeTitle.translation = [153.6, titleBottom + 17.5]
+    m.detailEpisodeTitle.spec = { text: epTitle, size: 21.12, weight: 570, tracking: -0.035 * 21.12, role: "inkSoft", aria: "heading", width: 312, lineHeight: 24.3, maxLines: 1 }
+    metaY = titleBottom + 70.7
     parts = []
-    parts.Push({ text: "Season " + season.season_number.ToStr(), role: "inkSoft", weight: 700 })
+    parts.Push({ text: "Season " + season.season_number.ToStr(), role: "inkSoft", weight: 680 })
     parts.Push({ text: code, role: "inkMuted", weight: 400 })
     if ep.runtime_minutes <> invalid and ep.runtime_minutes > 0 then parts.Push({ text: ep.runtime_minutes.ToStr() + " min", role: "inkMuted", weight: 400 })
     if work.release_date <> invalid and work.release_date.Len() >= 4 then parts.Push({ text: WorkYearLabel(work), role: "inkMuted", weight: 400 })
@@ -6086,7 +6246,7 @@ sub updateSeriesEpisodeHeader()
         node = m.detailMetaParts[i]
         if i < parts.Count()
             node.translation = [x, metaY]
-            node.spec = { text: parts[i].text, size: 12, weight: parts[i].weight, tracking: -0.3, role: parts[i].role, width: 400, lineHeight: 15.84, maxLines: 1 }
+            node.spec = { text: parts[i].text, size: 10.56, weight: parts[i].weight, tracking: 0, role: parts[i].role, width: 400, lineHeight: 15.84, maxLines: 1 }
             node.visible = true
             x = x + node.textWidth + 13.6
         else
@@ -6106,7 +6266,7 @@ sub updateSeriesEpisodeHeader()
     overview = JsonString(ep.overview)
     if overview = "" then overview = JsonString(work.overview)
     m.detailSynopsis.translation = [153.6, nextY]
-    m.detailSynopsis.spec = { text: overview, size: 14, weight: 400, tracking: 0, role: "inkMuted", width: 336, lineHeight: 20.33, maxLines: 5 }
+    m.detailSynopsis.spec = { text: overview, size: 12.86, weight: 400, tracking: 0, role: "inkMuted", width: 336, lineHeight: 20.33, maxLines: 5 }
     m.detailActions.translation = [0, nextY + 20.33 * m.detailSynopsis.lineCount + 11 - 508.6]
     m.detailActions.layoutKind = "series"
     label = "Start"
@@ -6158,10 +6318,12 @@ sub buildEpisodeContent(groups as Object, kind as String)
                 item.artHeaders = artworkHeaders(item.hdPosterUrl, headers)
                 addEpisodeCardFields(item, episodeActive)
                 ' Web episode card: two-digit index over the art, "S01 · E01" then the title underneath, and the watch dot.
+                item.AddField("linkName", "string", false)
+                item.linkName = twoDigits(ep.episode_number) + " S" + twoDigits(season.season_number) + " · E" + twoDigits(ep.episode_number) + " " + item.title
                 item.AddField("overlayNumber", "string", false)
                 item.overlayNumber = twoDigits(ep.episode_number)
                 item.AddField("captionPrefix", "string", false)
-                item.captionPrefix = "S" + twoDigits(season.season_number) + " · E" + twoDigits(ep.episode_number)
+                item.captionPrefix = "S " + twoDigits(season.season_number) + " · E " + twoDigits(ep.episode_number)
                 item.AddField("showKind", "boolean", false)
                 item.showKind = false
                 item.AddField("watchState", "string", false)
@@ -6555,6 +6717,8 @@ sub updatePlayerProgress()
     end if
     m.playerProgressFill.width = m.playerProgressTrack.width * fraction
     m.playerBufferedFill.width = m.playerProgressTrack.width * bufferedFraction
+    ' The buffered bar shows only past the played part; where it ends with it there is nothing extra to draw.
+    m.playerBufferedFill.visible = bufferedFraction > fraction + 0.001
     m.playerTimeLabel.text = formatPlaybackTime(position) + " / " + formatPlaybackTime(duration)
     playerChromeUpdate(position, duration, fraction)
 end sub
@@ -6616,9 +6780,11 @@ sub resetPlayerAutoHide()
 end sub
 
 sub hidePlayerControls()
+    if m.paritySeekHold = true then return
     ' Web (shouldAutoHidePlayerControls): the controls hide on their own only while playing; a paused player keeps them.
     if m.video.state = "paused" then return
     m.playerControls.visible = false
+    m.pcKeyed = false
 end sub
 
 ' Dims Previous/Next when there is no adjacent episode to jump to: either
@@ -6672,6 +6838,10 @@ sub sendPlaybackEvent(body as Object)
 end sub
 
 sub finishPlayback(reason as String)
+    if m.paritySeekHold = true
+        m.paritySeekHold = false
+        m.video.UnobserveFieldScoped("state")
+    end if
     if m.playbackEnded then return
     m.playbackEnded = true
     m.heartbeatTimer.control = "stop"
@@ -7098,8 +7268,8 @@ sub showOnly(name as String)
     m.settingsGroup.visible = name = "settings"
     m.pageGroup.visible = name = "page"
     ' Web .app-clock is at the same place on every screen.
-    m.clockTime.translation = [481, 68]
-    m.clockDate.translation = [535, 73]
+    m.clockTime.translation = [481, 69.19]
+    m.clockDate.translation = [535.4, 73.02]
     m.libraryGroup.visible = name = "library"
     m.homeGroup.visible = name = "home"
     m.browseGroup.visible = name = "browse"
@@ -7625,9 +7795,9 @@ end sub
 
 sub detailChromeInit()
     holder = m.top.findNode("detailGroup")
-    pgBackButton(holder, 153.6)
+    m.detailBackMark = pgBackButton(holder, 153.6, "Back to Movies", "button")
     m.detailHeaderTitle = CreateObject("roSGNode", "TrackedText")
-    m.detailHeaderTitle.translation = [226.6, 56.2]
+    m.detailHeaderTitle.translation = [226.6, 58.2]
     holder.AppendChild(m.detailHeaderTitle)
     m.detailHeaderDivider = pgRect(holder, 348, 73, 1, 16, "line")
     m.detailHeaderRule = pgRect(holder, 226.6, 112, 1, 1, "line")
@@ -7655,6 +7825,7 @@ sub layoutDetailHeader(work as Object, detail as Object)
     if work.kind = "site" then heading = "Sites"
     if work.kind = "artist" then heading = "Music"
     m.detailHeaderTitle.spec = PageTitleSpec(heading)
+    if m.detailBackMark <> invalid then pgRename(m.detailBackMark, "Back to " + heading)
         layoutHeaderSub(m.detailHeaderTitle.textWidth, m.detailHeaderChip, m.detailHeaderDivider, m.detailHeaderRule, work.title)
     ' Kicker: the first genre, like the library preview.
     kicker = UCase(work.kind)
@@ -7670,7 +7841,7 @@ sub layoutDetailHeader(work as Object, detail as Object)
     if titleLines < 1 then titleLines = 1
     metaY = 303.5 + 62.208 * titleLines + 27
     parts = []
-    parts.Push({ text: CapitalizeFirst(work.kind), role: "inkSoft", weight: 700 })
+    parts.Push({ text: CapitalizeFirst(work.kind), role: "inkSoft", weight: 680 })
     if detail.runtime_ms <> invalid and detail.runtime_ms > 0 then parts.Push({ text: formatRuntime(detail.runtime_ms), role: "inkMuted", weight: 400 })
     if work.release_date <> invalid and work.release_date.Len() >= 4
         parts.Push({ text: WorkYearLabel(work), role: "inkMuted", weight: 400 })
@@ -7687,7 +7858,7 @@ sub layoutDetailHeader(work as Object, detail as Object)
         node = m.detailMetaParts[i]
         if i < parts.Count()
             node.translation = [x, metaY]
-            node.spec = { text: parts[i].text, size: 12, weight: parts[i].weight, tracking: -0.3, role: parts[i].role, width: 400, lineHeight: 15.84, maxLines: 1 }
+            node.spec = { text: parts[i].text, size: 10.56, weight: parts[i].weight, tracking: 0, role: parts[i].role, width: 400, lineHeight: 15.84, maxLines: 1 }
             node.visible = true
             x = x + node.textWidth + 13.6
         else
@@ -7696,8 +7867,9 @@ sub layoutDetailHeader(work as Object, detail as Object)
     end for
     overview = JsonString(work.overview)
     if overview = "" then overview = "No description is available."
-    m.detailSynopsis.translation = [153.6, metaY + 37.5]
-    m.detailSynopsis.spec = { text: overview, size: 14, weight: 400, tracking: 0, role: "inkMuted", width: 325, lineHeight: 20.33, maxLines: 5 }
+    ' Meta line box (1.5 x 10.56), the synopsis margin-top, then the synopsis text box's half-leading into its first line.
+    m.detailSynopsis.translation = [153.6, PlayarrTextTop(metaY + WebLayoutUnit(1.5 * 10.56) + WebLayoutUnit(WebClamp(16.0, 2.0 * 10.8, 28.0)), 12.864, WebLayoutUnit(1.58 * 12.864))]
+    m.detailSynopsis.spec = { text: overview, size: 12.86, weight: 400, tracking: 0, role: "inkMuted", width: 325, lineHeight: 20.33, maxLines: 5 }
     m.detailActionsTop = metaY + 37.5 + 20.33 * m.detailSynopsis.lineCount + 38
 end sub
 
@@ -7714,9 +7886,9 @@ end function
 sub setDetailRailHead(slot as Integer, y as Float, title as String, caption as String)
     head = m.detailHeads[slot]
     head.title.translation = [0, y]
-    head.title.spec = { text: title, size: 18, weight: 600, tracking: -0.53, role: "ink" }
-    head.sub.translation = [0, y + 30.5]
-    head.sub.spec = { text: caption, size: 10, weight: 400, tracking: 0, role: "inkMuted" }
+    head.title.spec = { text: title, size: 17.66, weight: 610, tracking: -0.03 * 17.66, role: "ink", aria: "heading" }
+    head.sub.translation = [0, y + 29.5]
+    head.sub.spec = { text: caption, size: 9.98, weight: 400, tracking: 0, role: "inkMuted" }
     head.title.visible = true
     head.sub.visible = true
 end sub
@@ -7814,18 +7986,52 @@ function WorkYearLabel(work as Object) as String
     return start
 end function
 
-function homeRailPitch() as Integer
-    if m.homeCover = true then return 470
-    return 366
+function homeRailPitch() as Float
+    if m.homeCover = true then return 470.0
+    return WebHomeRailPitch()
 end function
 
 ' Home opens aligned with the Library grid: the panel starts at web --card-pad-left (53.76) from the 62 vw rail and the first rail at
-' --library-rail-top (162), i.e. 240 px above where it used to centre. Covers rails start 51 px higher inside it (see finishHomeLoad).
+' --library-rail-top (162). The content group sits where the first card's art lands on the CSS art top (WebHomeFirstArtTop), the RowList
+' placing the art 41.1 below the group (row translation 26.1 plus the 15 px the RowList reserves above its items).
+' Covers rails start 51 px higher inside it (see finishHomeLoad).
 function homeContentTop() as Float
-    return 182.9
+    return WebHomeFirstArtTop() - 41.1
 end function
 
 ' Where a focused later rail is held (web centres it): the panel's former top.
 function homeCentredTop() as Float
-    return 422.9
+    return homeContentTop() + 240.0
 end function
+
+' Parity capture only: seek the video to an exact position (ms) and hold it paused there.
+sub onParitySeek()
+    if m.global.parityArtEnabled <> true or m.top.paritySeek < 0 then return
+    m.paritySeekTarget = m.top.paritySeek / 1000
+    ' Scoped observers: the channel's own state observer stays in place when this one is removed.
+    m.video.ObserveFieldScoped("position", "onParitySeekStep")
+    m.video.ObserveFieldScoped("state", "onParitySeekStep")
+    if m.video.hasField("seekMode") then m.video.seekMode = "accurate"
+    if m.video.hasField("autoplayAfterSeek") then m.video.autoplayAfterSeek = false
+    m.video.control = "pause"
+    m.video.seek = m.paritySeekTarget
+end sub
+
+' Re-pause whenever the seek resumes playback. Once the video sits paused on the target the seek is done (position is no longer watched), but
+' the hold stays: a stray resume is paused again and the controls stay up for the capture.
+sub onParitySeekStep()
+    if m.paritySeekTarget = invalid and m.paritySeekHold <> true then return
+    if m.video.state = "playing"
+        m.video.control = "pause"
+    else if m.video.state = "paused" and m.paritySeekTarget <> invalid
+        if Abs(m.video.position - m.paritySeekTarget) < 0.001
+            m.video.control = "pause"
+            print "PARITY|seekat|" + Str(Int(m.video.position * 1000 + 0.5)).Trim()
+            m.video.UnobserveFieldScoped("position")
+            m.paritySeekTarget = invalid
+            m.paritySeekHold = true
+        else
+            m.video.seek = m.paritySeekTarget
+        end if
+    end if
+end sub

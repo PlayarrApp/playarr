@@ -1,0 +1,2 @@
+- Batch-merged `integration/parity` client parity work into `main` while preserving Epic 70 security, CI, and parity harness fixes (`mo-4vl3ce`, `70.10940`).
+- Updated `AGENTS.md` so PRs target `main` directly under the `ci-required` ruleset and noted that `integration/parity` is retired (`mo-4vl3ce`, `70.10940`).

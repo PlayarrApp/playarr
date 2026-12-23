@@ -65,7 +65,7 @@
  * on the topmost rail's own item content to target it explicitly.
  */
 
-import { nunito } from '../Typography';
+import { nunito, nunitoAt, webLineHeight } from '../Typography';
 import { activeColors, toResourceColor, toResourceColorWithAlpha, tintFilter } from '../Theme';
 import type { ThemeModeSetting } from '../Theme';
 import { tv } from '../Metrics';
@@ -81,8 +81,13 @@ import { clientVersion } from '../../core/AppConfig';
 /** The id the rail reports when the profile tile is activated. */
 export const PROFILE_NAV_ID: string = 'profile';
 // Web `.app-user-identity`: the tile group sits at y=954 with the version line under it.
-const PROFILE_GROUP_TOP: number = 954;
-const PROFILE_AVATAR_SIZE: number = 28;
+const PROFILE_GROUP_TOP: number = 952.42;
+const NAV_TILE_X: number = 7; // web: 6.75 in from the group edge
+const NAV_TILE_Y0: number = 7.72; // web: padding 6.72 plus the 1 px border
+const NAV_GROUP_WIDTH: number = 78; // web 77.5
+const NAV_X: number = 42; // web 42.23
+const NAV_TOPS: number[] = [119, 286, 600, 952]; // web group tops 119.11, 285.73, 599.55, 952.42
+const PROFILE_AVATAR_SIZE: number = 20;
 const VERSION_SIZE: number = 8.832;
 
 /** Brief 5.8, "TV nav tile" row: `bg ink@0.14 / ink@0.09`. Not a
@@ -95,14 +100,14 @@ const NAV_TILE_SELECTED_BG_ALPHA: number = 0.09;
 // Web `.app-nav-group` shadow: 0 14px 42px rgba(56, 38, 33, 0.10), the same warm ink in both themes.
 const NAV_GROUP_SHADOW_COLOR: string = 'rgba(56, 38, 33, 0.1)';
 // Web `.app-nav-label` letter spacing (0.035em of 8.832px).
-const NAV_TILE_LABEL_LETTER_SPACING: number = 0.31;
+const NAV_TILE_LABEL_LETTER_SPACING: number = 0.40; // fitted to the web run widths of the rail labels
 
 
 /** Vertical gap between a tile's icon and its label. Not in the brief at
  * all (5.10 gives the tile's own outer size/radius/icon/label sizes, but
  * no internal icon-to-label gap) -- a small named UI constant in the same
  * spirit as `PosterCard.ets`'s own `PROGRESS_BAR_HEIGHT`. */
-const NAV_TILE_ICON_LABEL_GAP: number = 2;
+const NAV_TILE_ICON_LABEL_GAP: number = 3.95;
 
 /** One `NavRail` entry. `icon` accepts any `$r('app.media.*')` resource --
  * `NavTile` applies `.fillColor()` to it (assumes a monochrome/SVG-style
@@ -142,7 +147,7 @@ struct NavTile {
   }
 
   private contentColor(): RgbaColor {
-    return this.selected || this.focusPercent > 0 ? activeColors().ink : activeColors().inkSoft;
+    return this.selected || this.focusPercent > 0 ? activeColors().ink : activeColors().inkMuted;
   }
 
   private targetScale(): number {
@@ -176,19 +181,24 @@ struct NavTile {
         .draggable(false)
         .focusable(false)
 
-      Text(this.item.label).fontFamily(nunito(TvGeometry.navTileLabelWeight))
-        .fontSize(tv(TvGeometry.navTileLabelSize))
+      Text(this.item.label).fontFamily(nunitoAt(TvGeometry.navTileLabelWeight, tv(TvGeometry.navTileLabelSize)))
+        .fontSize(tv(TvGeometry.navTileLabelSize)).lineHeight(webLineHeight(tv(TvGeometry.navTileLabelSize))).halfLeading(true)
         .fontWeight(TvGeometry.navTileLabelWeight)
         .letterSpacing(NAV_TILE_LABEL_LETTER_SPACING)
         .fontColor(toResourceColor(this.contentColor()))
         .textAlign(TextAlign.Center)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .margin({ top: -0.2 }) // web's label run centre sits 1.2 lower than the -1.4 first fitted (layout export, all TV screens)
     }
     .id(`${this.item.id}-nav-tile`)
+    .accessibilityText(this.item.label)
+    .accessibilityRole(AccessibilityRoleType.HYPERLINK)
+    .accessibilityGroup(true)
+    .padding({ top: tv(15.2) }) // web: the icon sits 15.2 below the tile top, the label 2.75 under it
     .width(tv(TvGeometry.navTileSize))
     .height(tv(TvGeometry.navTileSize))
-    .justifyContent(FlexAlign.Center)
+    .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Center)
     .borderRadius(tv(TvGeometry.navTileRadius))
     .clip(true)
@@ -248,22 +258,22 @@ export struct NavRail {
   }
 
   @Builder
-  private group(items: NavRailItem[]): void {
-    Column({ space: tv(TvGeometry.navGroupItemGap) }) {
+  private group(items: NavRailItem[], top: number): void {
+    // ArkUI snaps every box to whole pixels, so flowed groups drift 1 to 5 px from web's fractional positions: tiles are placed absolutely
+    // at web's rounded offsets inside a fixed-size group (positions are from the group's border-box origin).
+    Stack({ alignContent: Alignment.TopStart }) {
       ForEach(
         items,
-        (item: NavRailItem) => {
+        (item: NavRailItem, index: number) => {
           NavTile({ item: item, selected: item.id === this.selectedId, onSelect: this.onSelect })
+            .position({ x: NAV_TILE_X, y: Math.round(NAV_TILE_Y0 + index * (TvGeometry.navTileSize + TvGeometry.navGroupItemGap)) })
         },
         (item: NavRailItem): string => item.id
       )
     }
-    .padding({
-      left: tv(TvGeometry.navGroupPaddingH),
-      right: tv(TvGeometry.navGroupPaddingH),
-      top: tv(TvGeometry.navGroupPaddingV),
-      bottom: tv(TvGeometry.navGroupPaddingV),
-    })
+    .width(NAV_GROUP_WIDTH)
+    .height(this.boxHeight(items.length))
+    .position({ x: 0, y: top })
     .borderRadius(tv(TvGeometry.navGroupRadius))
     .clip(true)
     .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceStrong, TvGeometry.navGroupBackgroundOpacity))
@@ -279,91 +289,84 @@ export struct NavRail {
     })
   }
 
+  /** A group's box height as web lays it out, rounded to a whole pixel. */
+  private boxHeight(count: number): number {
+    return Math.round(this.groupHeight(count));
+  }
+
   /** Web's tile label: the first name. */
   private firstName(): string {
     const parts = this.profileName.trim().split(' ');
     return parts[0].length > 0 ? parts[0] : this.profileName;
   }
 
-  /** Gap that puts the profile group at its web position under the groups above it. */
-  private profileGroupMargin(): number {
-    let used = this.groupHeight(this.items.length);
-    let top = TvGeometry.navGroupTop;
-    if (this.primaryItems.length > 0) {
-      top = top - (this.groupHeight(this.primaryItems.length) + TvGeometry.navGroupGap);
-      used = used + this.groupHeight(this.primaryItems.length) + TvGeometry.navGroupGap;
-    }
-    if (this.secondaryItems.length > 0) {
-      used = used + this.groupHeight(this.secondaryItems.length) + TvGeometry.navGroupGap;
-    }
-    return Math.max(0, PROFILE_GROUP_TOP - top - used - TvGeometry.navGroupGap);
-  }
-
   @Builder
-  private profileGroup(): void {
-    Column({ space: tv(4) }) {
+  private profileGroup(top: number): void {
+    Stack({ alignContent: Alignment.TopStart }) {
       Column({ space: NAV_TILE_ICON_LABEL_GAP }) {
-        ProfileAvatar({ presetId: this.avatarOverride !== '' ? this.avatarOverride : resolveAvatarPreset(this.profileId), diameter: tv(PROFILE_AVATAR_SIZE) })
+        ProfileAvatar({ presetId: this.avatarOverride !== '' ? this.avatarOverride : resolveAvatarPreset(this.profileId), diameter: tv(PROFILE_AVATAR_SIZE), illustrationRatio: 1, ringWidth: 0 }) // web: the rail avatar is 20 px edge to edge, no reserved ring
+          .translate({ y: 1.3 }) // web's circle top is 975.34
           .focusable(false)
-        Text(this.firstName()).fontFamily(nunito(TvGeometry.navTileLabelWeight))
-          .fontSize(tv(TvGeometry.navTileLabelSize))
+        Text(this.firstName()).fontFamily(nunitoAt(TvGeometry.navTileLabelWeight, tv(TvGeometry.navTileLabelSize)))
+          .fontSize(tv(TvGeometry.navTileLabelSize)).lineHeight(webLineHeight(tv(TvGeometry.navTileLabelSize))).halfLeading(true)
           .fontWeight(TvGeometry.navTileLabelWeight)
-          .letterSpacing(NAV_TILE_LABEL_LETTER_SPACING)
-          .fontColor(toResourceColor(activeColors().inkSoft))
+          .letterSpacing((NAV_TILE_LABEL_LETTER_SPACING) + -0.062)
+          .fontColor(toResourceColor(activeColors().inkMuted))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width(tv(TvGeometry.navTileSize - 8))
           .textAlign(TextAlign.Center)
       }
-      .id(`${PROFILE_NAV_ID}-nav-tile`)
+      .accessibilityText('Signed in as ' + this.profileName + '. Open profiles.').accessibilityRole(AccessibilityRoleType.HYPERLINK).accessibilityGroup(true)
       .width(tv(TvGeometry.navTileSize))
       .height(tv(TvGeometry.navTileSize))
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
       .borderRadius(tv(TvGeometry.navTileRadius))
+      .position({ x: NAV_TILE_X, y: Math.round(NAV_TILE_Y0) })
       .focusable(true)
       .onClick(() => {
         this.onSelect(PROFILE_NAV_ID);
       })
     }
-    .padding({
-      left: tv(TvGeometry.navGroupPaddingH),
-      right: tv(TvGeometry.navGroupPaddingH),
-      top: tv(TvGeometry.navGroupPaddingV),
-      bottom: tv(TvGeometry.navGroupPaddingV),
-    })
+    .width(NAV_GROUP_WIDTH)
+    .height(this.boxHeight(1))
+    .position({ x: 0, y: top })
     .borderRadius(tv(TvGeometry.navGroupRadius))
     .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceStrong, TvGeometry.navGroupBackgroundOpacity))
     .border({
       width: tv(TvGeometry.navGroupBorderWidth),
       color: toResourceColorWithAlpha(activeColors().ink, TvGeometry.navGroupBorderOpacity),
     })
-    .margin({ top: tv(this.profileGroupMargin()) })
-    Text('v' + clientVersion).fontFamily(nunito(400))
-      .fontSize(tv(VERSION_SIZE))
-      .fontColor(toResourceColor(activeColors().inkMuted))
-      .width(tv(TvGeometry.navTileSize + 2 * TvGeometry.navGroupPaddingH))
+  }
+
+  @Builder
+  private versionText(): void {
+    Text('v' + clientVersion).fontFamily(nunitoAt(700, tv(8)))
+      .fontSize(tv(8)).translate({ y: -1.55 }).lineHeight(webLineHeight(tv(8))).halfLeading(true)
+      .letterSpacing((1.36) + 0.178) // web's run is 30.73 wide
+      .fontColor(toResourceColor(activeColors().ink))
+      .width(NAV_GROUP_WIDTH)
+      .position({ x: 0, y: 1038.45 })
       .textAlign(TextAlign.Center)
   }
 
   build() {
-    Column({ space: tv(TvGeometry.navGroupGap) }) {
+    Stack({ alignContent: Alignment.TopStart }) {
       if (this.primaryItems.length > 0) {
-        this.group(this.primaryItems)
+        this.group(this.primaryItems, NAV_TOPS[0])
       }
-      this.group(this.items)
+      this.group(this.items, NAV_TOPS[1])
       if (this.secondaryItems.length > 0) {
-        this.group(this.secondaryItems)
+        this.group(this.secondaryItems, NAV_TOPS[2])
       }
       if (this.profileName.length > 0) {
-        this.profileGroup()
+        this.profileGroup(NAV_TOPS[3])
+        this.versionText()
       }
     }
-    .alignItems(HorizontalAlign.Start)
-    .position({
-      x: tv(TvGeometry.navStart),
-      y: tv(TvGeometry.navGroupTop - (this.primaryItems.length > 0 ?
-        this.groupHeight(this.primaryItems.length) + TvGeometry.navGroupGap : 0)),
-    })
+    .width(NAV_GROUP_WIDTH)
+    .height('100%')
+    .position({ x: tv(NAV_X), y: 0 })
   }
 }

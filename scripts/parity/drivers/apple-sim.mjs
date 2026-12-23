@@ -6,7 +6,10 @@
 // (TVParityState in clients/apple-tv), read through `simctl get_app_container`. Screenshots are `simctl io screenshot`.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { PNG } from "pngjs";
+import { FIXTURE_FILM, staticRoute } from "../apple/static-route.mjs";
+import { mapRaw } from "../apple/layout-map.mjs";
 
 // IDB (path of the idb client, with its companion running): headless keys as USB HID usages, no Simulator window, no host keyboard.
 const HID = { up: 82, down: 81, left: 80, right: 79, select: 40, back: 41 };
@@ -142,6 +145,25 @@ function readState(work) {
   const env = {};
   if (existsSync(f)) for (const line of readFileSync(f, "utf8").split("\n")) { const m = /^([A-Z_]+)=(.*)$/.exec(line); if (m) env[m[1]] = m[2].replace(/^'(.*)'$/, "$1").replace(/\\(.)/g, "$1"); }
   return env;
+}
+
+
+// The colour behind an element: the most common pixel in a 2 px ring just outside its box (ancestors composited, as the web dump).
+function addBackgrounds(layout, file) {
+  const png = PNG.sync.read(readFileSync(file));
+  const k = png.width / (layout.viewport?.w || 1920);
+  const at = (x, y) => { const i = (Math.min(png.height - 1, Math.max(0, y)) * png.width + Math.min(png.width - 1, Math.max(0, x))) * 4; return (png.data[i] << 16) | (png.data[i + 1] << 8) | png.data[i + 2]; };
+  for (const e of layout.elements) {
+    const { x, y, w, h } = e.rect;
+    const x0 = Math.round((x - 2) * k), x1 = Math.round((x + w + 1) * k), y0 = Math.round((y - 2) * k), y1 = Math.round((y + h + 1) * k);
+    const counts = new Map();
+    const add = (px, py) => { const c = at(px, py); counts.set(c, (counts.get(c) ?? 0) + 1); };
+    for (let px = x0; px <= x1; px += 2) { add(px, y0); add(px, y1); }
+    for (let py = y0; py <= y1; py += 2) { add(x0, py); add(x1, py); }
+    let best = null, n = 0;
+    for (const [c, v] of counts) if (v > n) { best = c; n = v; }
+    if (best !== null) e.background = "#" + best.toString(16).padStart(6, "0");
+  }
 }
 
 export async function createDriver({ args = [], out } = {}) {
@@ -350,7 +372,14 @@ CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)!.post(tap: .
     async setTheme(t) { if (t !== theme) { theme = t; await launch(); } },
     async home() { await launch(); },
     // Only the pinned detail screens (/movies/<id>, /series/<id>) open by id; every other screen is reached by keys.
-    async route(path) {
+    deepLinks: mac ? new Set(["player-controls"]) : undefined, // screens the suite opens by route although it has keys
+    async route(path, { screenId } = {}) {
+      // The Mac opens the player through its native route (TVParityLaunch.livePlayer): the pinned static film, as the tvOS route swap does.
+      if (mac && screenId === "player-controls") {
+        const title = staticRoute("player:" + FIXTURE_FILM).slice("player:".length);
+        await launch(["-PlayarrParityRoute", `player:${encodeURIComponent(title)}`], 22000);
+        return;
+      }
       const id = /^\/(?:movies|series)\/([0-9a-f-]{36})$/.exec(path)?.[1];
       if (!id) throw new Error(`the Apple driver cannot deep link ${path}`);
       await launch(["-PlayarrOpenWork", id], 22000);
@@ -380,6 +409,7 @@ CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)!.post(tap: .
     async location() { await sleep(300); return state().route ?? "/"; },
     // The Mac's focus settles a moment after a key (the layer settle step): wait up to 4 s for a focused item, never report an empty
     // answer straight away. Bounded, so a screen that really has no focus still ends the check.
+    async panelOpen() { await sleep(300); return state().panel === true; },
     async focused() {
       let s = state();
       if (mac) for (let i = 0; i < 16 && s.focused == null; i += 1) { await sleep(250); s = state(); }
@@ -389,12 +419,17 @@ CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)!.post(tap: .
       await assertCurrentUser();
       // A library page (and the Filters drawer over it) is captured only once its titles have loaded: an empty library behind the
       // drawer scored 78. Bounded at 40 s; a page that never reports a count (not a library) is not held up.
-      if (mac && /^\/(movies|series|music)/.test(state().route ?? "")) {
+      if (/^\/(movies|series|music)/.test(state().route ?? "")) { // tvOS too: a tvOS series light capture was taken before its grid loaded (run 40949685683)
         for (let i = 0; i < 160 && !(state().items > 0); i += 1) await sleep(250);
         if (!(state().items > 0)) console.log("  library still empty after 40 s, capturing anyway");
         await sleep(1500); // artwork for the first screenful
       }
       await assertCurrentUser();
+      // Capture identity: the app publishes its layout only for the request written here, stamped with the same id, so a layout can
+      // never belong to an earlier frame (the old file is removed first, and a missing or mismatched export fails the capture).
+      const base = mac ? dirname(macState) : join(run("xcrun", ["simctl", "get_app_container", udid, bundle, "data"]).trim(), "Documents");
+      const captureID = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      rmSync(join(base, "parity-layout.json"), { force: true });
       if (mac) {
         rmSync(file, { force: true });
         run(notify, [`snapshot:${file}`]);
@@ -402,6 +437,28 @@ CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: false)!.post(tap: .
       } else run("xcrun", ["simctl", "io", udid, "screenshot", "--type=png", file]);
       if (!existsSync(file) || statSync(file).size < 20000) throw new Error("empty frame");
       if ((state().route ?? "").startsWith("/login")) throw new Error("signed out");
+      // The request goes out only now, with the screenshot taken: the app hides each item in turn to measure what is visible, which
+      // must never be on screen while the frame is grabbed. The layout is stamped with this id, so it follows this frame.
+      writeFileSync(join(base, "parity-layout-request"), captureID);
+      // Layout export (docs/parity/LAYOUT.md): the app's own style values and frames for this capture, written beside the screenshot.
+      const themeDir = dirname(file), id = basename(file, ".png");
+      if (!/^(dark|light)$/.test(basename(themeDir))) return; // not a screen capture (a crop or a player case)
+      let layout = null;
+      for (let i = 0; i < 240 && !layout; i += 1) { // the app renders the screen once per batch of hidden items
+        await sleep(500);
+        try {
+          const doc = JSON.parse(readFileSync(join(base, "parity-layout.json"), "utf8"));
+          if (doc.captureID === captureID) layout = doc;
+        } catch { /* not written yet */ }
+      }
+      if (!layout) throw new Error(`layout export missing or not for this capture (${id})`);
+      const dir = join(dirname(themeDir), "layout", basename(themeDir));
+      mkdirSync(dir, { recursive: true });
+      const rawDir = join(dirname(themeDir), "layout-raw", basename(themeDir)); // the unmapped tree, for local replay
+      mkdirSync(rawDir, { recursive: true });
+      writeFileSync(join(rawDir, `${id}.json`), JSON.stringify(layout));
+      writeFileSync(join(dir, `${id}.json`), JSON.stringify(mapRaw(layout, id, basename(themeDir))));
+      rmSync(join(base, "parity-layout.json"), { force: true });
     },
     // Cases a and b: launch straight into the player (-PlayarrPlayFile) and read its state from parity-state.json. The
     // caller serialises runs (one device at a time, playback.lock rules); a 503/404 at a pod restart gets one re-run.

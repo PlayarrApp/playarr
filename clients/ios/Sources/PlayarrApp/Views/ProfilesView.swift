@@ -117,6 +117,7 @@ struct ProfilesView: View {
                 stageContent(proxy: proxy)
             }
         }
+        .parityFill(WM.shell) // the shell colour the picker (and its gradients) sit on
         .ignoresSafeArea(edges: .vertical)
         .webGutter()
     }
@@ -167,6 +168,11 @@ struct ProfilesView: View {
     /// Web mobile profile picker (numbers from the web layout): theme and language dropdowns,
     /// a centred heading and the profile avatars with the "Sign in" tile.
     private var phoneContent: some View {
+        phoneContentStack
+            .parityRadial([WM.pink.opacity(0.1), WM.pink.opacity(0)], center: UnitPoint(x: 0.5, y: 0.5), endRadius: 300, in: CGRect(x: -105, y: 120, width: 600, height: 600))
+    }
+
+    private var phoneContentStack: some View {
         ZStack(alignment: .topLeading) {
             WM.shell.ignoresSafeArea()
             RadialGradient(
@@ -212,7 +218,7 @@ struct ProfilesView: View {
 
             if let errorMessage = viewModel.errorMessage {
                 Text(errorMessage)
-                    .font(WM.font(11, 650)).foregroundStyle(PlayarrStyle.danger)
+                    .wm(11, 650, color: PlayarrStyle.danger, text: errorMessage).foregroundStyle(PlayarrStyle.danger)
                     .offset(x: 24, y: 470)
             }
 
@@ -230,7 +236,7 @@ struct ProfilesView: View {
                 .overlay(Capsule().stroke(WM.line.opacity(0.08), lineWidth: 1))
                 .wmChipShadow()
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .offset(x: 295, y: 782)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -253,9 +259,9 @@ struct ProfilesView: View {
                     .overlay {
                         if selected {
                             if webRing {
-                                // Web focus ring (--card-glow): 3 pt ring flush outside the avatar plus a 20 px glow at 45%.
-                                Circle().stroke(WM.cardRingColor, lineWidth: 3).padding(-1.5)
-                                    .shadow(color: WM.cardGlowColor.opacity(0.45), radius: 10)
+                                // Static-server web ref, measured: a 4 pt ring flush outside the avatar, maroon in dark and
+                                // pink in light, with no glow.
+                                Circle().stroke(WM.adaptive(light: (217, 153, 168), dark: (95, 30, 47)), lineWidth: 4).padding(-2)
                             } else {
                                 Circle().stroke(WM.pink.opacity(0.42), lineWidth: 4).padding(-2)
                             }
@@ -264,7 +270,7 @@ struct ProfilesView: View {
                 }
                 .frame(width: column, height: column)
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .disabled(viewModel.switching)
             WMText(profile.displayName, 13.12, 680, lh: 19.68)
                 .frame(width: column).padding(.top, namePad)
@@ -284,7 +290,7 @@ struct ProfilesView: View {
                             .overlay(Circle().stroke(WM.line.opacity(0.08), lineWidth: 1))
                             .wmChipShadow()
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                     Button {
                         Task { try? await viewModel.environment.signOut() }
                     } label: {
@@ -294,11 +300,11 @@ struct ProfilesView: View {
                             WMText("Sign out", 7.68, 720, color: WM.inkSoft, lh: 11.52).fixedSize()
                         }
                         .frame(width: 92, height: 44)
-                        .background(WM.chip, in: Capsule())
+                        .parityShape("button", color: WM.chip, in: Capsule(), radius: 22)
                         .overlay(Capsule().stroke(WM.line.opacity(0.08), lineWidth: 1))
                         .wmChipShadow()
                     }
-                    .buttonStyle(.plain)
+                    .parityButtonStyle(.plain)
                 }
                 .padding(.top, 24.7).padding(.leading, centredActions ? 0 : 9)
                 .frame(width: column, alignment: centredActions ? .center : .leading)
@@ -323,17 +329,21 @@ struct ProfilesView: View {
                             endPoint: UnitPoint(x: 0.8, y: 0.94)
                         )
                     )
+                    // The web avatar glare, measured on the static ref: a soft white spot up and left of centre.
+                    Circle().fill(RadialGradient(colors: [Color.white.opacity(0.17), .clear], center: UnitPoint(x: 0.27, y: 0.33), startRadius: 0, endRadius: size * 0.3))
                     Circle().stroke(WM.line.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: [3, 3])).padding(5)
                     WMText("+", 38.4, 300, color: WM.inkSoft, lh: 57.6)
                 }
                 .frame(width: size, height: size)
+                .parityRadial([Color.white.opacity(0.17), .clear], center: UnitPoint(x: 0.27, y: 0.33), endRadius: size * 0.3)
+                .parityGradient([.init(color: WM.adaptive(light: (233, 185, 196), dark: (96, 36, 56)), location: 0), .init(color: WM.adaptive(light: (190, 85, 115), dark: (146, 39, 76)), location: 1)], from: UnitPoint(x: 0.2, y: 0.06), to: UnitPoint(x: 0.8, y: 0.94))
                 WMText("Sign in", 13.12, 680, color: WM.inkSoft, lh: 19.68).frame(width: size).padding(.top, 9)
                 WMText("ADD ANOTHER PROFILE", 6.72, 690, color: WM.muted, lh: 10.08, ls: 0.3024)
                     .frame(width: size).padding(.top, 10)
             }
             .frame(width: size, alignment: .top)
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .padding(.top, top)
     }
 
@@ -374,7 +384,7 @@ struct ProfilesView: View {
 
             if let errorMessage = viewModel.errorMessage {
                 Text(errorMessage)
-                    .font(WM.font(11, 650)).foregroundStyle(PlayarrStyle.danger)
+                    .wm(11, 650, color: PlayarrStyle.danger, text: errorMessage).foregroundStyle(PlayarrStyle.danger)
                     .offset(x: 41, y: 900)
             }
 
@@ -389,10 +399,14 @@ struct ProfilesView: View {
                     .overlay(Capsule().stroke(WM.line.opacity(0.08), lineWidth: 1))
                     .wmChipShadow()
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .offset(x: 41, y: 949)
         }
         .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        // The stage's three washes, recorded in the order they are drawn (see `profileBackground`).
+        .parityGradient([.init(color: PlayarrStyle.background.opacity(0.9), location: 0), .init(color: .clear, location: 0.5), .init(color: PlayarrStyle.background.opacity(0.82), location: 1)], from: .bottomLeading, to: .topTrailing)
+        .parityRadial([PlayarrStyle.pink.opacity(0.13), .clear], center: .center, endRadius: 360)
+        .parityGradient([.init(color: PlayarrStyle.surface, location: 0), .init(color: PlayarrStyle.background, location: 1)], from: .topLeading, to: .bottomTrailing)
     }
 
     private var profileBackground: some View {
