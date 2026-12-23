@@ -47,6 +47,7 @@ internal sealed class PlaylistsScreen : IPage
     private readonly TextLabel _status;
     private readonly DetailsPanel _detailPanel;
     private readonly FocusSet _focus = new();
+    private readonly BackControl _back;
     private readonly List<MediaCard> _cards = new();
     private View? _fadeTop, _fadeBottom;
     private readonly List<DetailTrackState> _detailTracks = new();
@@ -83,7 +84,7 @@ internal sealed class PlaylistsScreen : IPage
     public View Root => _root;
     public string Route => _route.ToRoute();
     public bool IsReady => _ready;
-    public string? FocusedLabel => _management?.FocusedLabel ?? _createDrawer?.FocusedLabel ?? _filters?.FocusedLabel ?? (_actionFocus >= 0 ? _actionControls[_actionFocus].Target.Label : _focus.Item?.Label);
+    public string? FocusedLabel => _back.Focused ? "back" : _management?.FocusedLabel ?? _createDrawer?.FocusedLabel ?? _filters?.FocusedLabel ?? (_actionFocus >= 0 ? _actionControls[_actionFocus].Target.Label : _focus.Item?.Label);
     internal bool IsPlaylistNameEditing => _createDrawer?.IsNameEditing == true;
     internal void SetCreateName(string value) => _createDrawer?.SetName(value);
     internal void SubmitCreateFromName() => _createDrawer?.SubmitFromTextInput();
@@ -103,12 +104,8 @@ internal sealed class PlaylistsScreen : IPage
         _detailPanel.Root.Show(false);
         _root.Add(_detailPanel.Root);
 
-        var back = Ui.Box(153.6f, 56.2f, 50, 50, new Rgba(_theme.SurfaceStrong.R, _theme.SurfaceStrong.G, _theme.SurfaceStrong.B, 0.7f), 25);
-        back.BorderlineWidth = 1;
-        back.BorderlineColor = Ui.LineA(_theme, 0.153f);
-        back.Add(Ui.Text("←", 0, 12, 17.28f, 700, _theme.InkSoft, 50, 25.92f, HorizontalAlignment.Center));
-        _root.Add(back);
-        _title = Ui.Text("Playlists", 226.6f, 56.2f, 33.6f, 600, _theme.Ink, 600, 50, spacing: -1.51f);
+        _back = new BackControl(env, _theme, _root, "link", "Back to Home");
+        _title = Ui.Heading("Playlists", 226.6f, 56.2f, 33.6f, 600, _theme.Ink, 600, 50, spacing: -1.51f);
         _root.Add(_title);
         _count = new PageSubtitle(env, _root, "Playlists");
         _eyebrow = Ui.Text("YOUR COLLECTION", 153.6f, 259.2f, 12.288f, 800, _theme.BrandInk, 455, 18.432f, upper: true, spacing: 0.98f);
@@ -171,7 +168,7 @@ internal sealed class PlaylistsScreen : IPage
     private void AddDirectoryAction(string label, string icon, string caption, float y, Action select)
     {
         const float x = 1845.5f;
-        var tile = Ui.Box(x, y, 62, 72, new Rgba(_theme.SurfaceStrong.R, _theme.SurfaceStrong.G, _theme.SurfaceStrong.B, 0.78f), 14);
+        var tile = Ui.Box(x, y, 62, 72, _theme.SurfaceStrong.Mixed(0.78f), 14);
         tile.Focusable = true;
         tile.BorderlineWidth = 1;
         tile.BorderlineColor = Ui.LineA(_theme, 0.075f);
@@ -181,7 +178,7 @@ internal sealed class PlaylistsScreen : IPage
         var ring = Ring.Make(62, 72, 14, new Rgba(1, 1, 1));
         ring.Show(false);
         tile.Add(ring);
-        _root.Add(tile);
+        _env.AddShellView(tile);
         _directoryActionViews.Add(tile);
         _directoryActions.Add(new Focusable
         {
@@ -534,7 +531,7 @@ internal sealed class PlaylistsScreen : IPage
         {
             var entry = entries[index];
             var title = entry.Playlist.Name;
-            var heading = Ui.Text(title, DetailFirstCardX, DetailHeadingY + index * DetailTrackPitch, 17.664f, 610,
+            var heading = Ui.Heading(title, DetailFirstCardX, DetailHeadingY + index * DetailTrackPitch, 17.664f, 610,
                 _theme.InkMuted, 700, 24.7296f, spacing: -0.53f);
             var meta = Ui.Text(MediaTypeWord(entry.Playlist.MediaType), DetailFirstCardX, DetailHeadingY + 25f + index * DetailTrackPitch,
                 9.984f, 500, _theme.InkMuted, 700, 13.9776f);
@@ -689,7 +686,7 @@ internal sealed class PlaylistsScreen : IPage
     private void AddCreateAction(View parent, Action select)
     {
         const float x = 1845.5f, y = 151.2f, width = 62f, height = 72f;
-        var tile = Ui.Box(x, y, width, height, new Rgba(_theme.SurfaceStrong.R, _theme.SurfaceStrong.G, _theme.SurfaceStrong.B, 0.78f), 14);
+        var tile = Ui.Box(x, y, width, height, _theme.SurfaceStrong.Mixed(0.78f), 14);
         tile.Focusable = true;
         tile.BorderlineWidth = 1;
         tile.BorderlineColor = Ui.LineA(_theme, 0.075f);
@@ -698,7 +695,7 @@ internal sealed class PlaylistsScreen : IPage
         var ring = Ring.Make(width, height, 14, new Rgba(1, 1, 1));
         ring.Show(false);
         tile.Add(ring);
-        parent.Add(tile);
+        _env.AddShellView(tile); parent = _env.ShellLayer!; // the action column belongs to the shell, not to the page
         var target = new Focusable
         {
             Rect = () => new Box(x, y, width, height),
@@ -1145,6 +1142,18 @@ internal sealed class PlaylistsScreen : IPage
     }
 
     public bool OnKey(RemoteKey key)
+    {
+        if (_back.Focused)
+            return _back.OnKey(key, () => { _back.Show(false); if (_actionFocus >= 0) FocusAction(_actionFocus); else if (_focus.Current >= 0) FocusAt(_focus.Current); });
+        if (_management is not null || !_ready || _createDrawer is not null || _filters is not null || key != RemoteKey.Up) return OnKeyCore(key);
+        // Up that moves nothing at the top of the page enters the header back arrow
+        var (cur, act) = (_focus.Current, _actionFocus);
+        var handled = OnKeyCore(key);
+        if (handled && _focus.Current == cur && _actionFocus == act) { _focus.Item?.Style(false); if (_actionFocus >= 0) _actionControls[_actionFocus].Target.Style(false); _back.Show(true); }
+        return handled;
+    }
+
+    private bool OnKeyCore(RemoteKey key)
     {
         if (_management is not null) return _management.OnKey(key);
         if (!_ready) return key is not (RemoteKey.Left or RemoteKey.Back);

@@ -35,6 +35,10 @@ on:
         type: choice
         options: [en, th, ja]
         default: en
+      pr:
+        description: Pull request number recorded in build.json
+        type: string
+        default: ''
       skip_player:
         description: Skip the player-controls route while retaining the other full-set captures
         type: boolean
@@ -99,6 +103,8 @@ jobs:
         run: |
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends libgl1
+      - name: Free runner disk (a cold SDK fetch needs about 10 GB)
+        run: sudo -n rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
       - name: Fetch the OpenHarmony SDK + Command Line Tools
         run: bash clients/harmony/scripts/fetch-sdk.sh
       - name: Configure the @ohos registry
@@ -135,6 +141,7 @@ jobs:
     env:
       DEVICE: ${{ inputs.device || 'tv' }}
       TV_SCREENS: ${{ inputs.tv_screens || 'all' }}
+      PARITY_PR: ${{ inputs.pr }}
       SKIP_PLAYER: ${{ inputs.skip_player == true && 'true' || 'false' }}
       PHONE_CORE_ONLY: ${{ inputs.phone_core_only == true && 'true' || 'false' }}
       MOTION: ${{ inputs.motion == true && 'true' || 'false' }}
@@ -195,14 +202,14 @@ jobs:
         run: |
           W=$(cygpath -m "$GITHUB_WORKSPACE"); I="$W/harmony-wall-work/app/entry/.preview/default/intermediates"
           if [ "$DEVICE" = phone ]; then CTL=40117; WS=40107; DBG=40127; else CTL=40017; WS=40007; DBG=40027; fi
-          if [ "$DEVICE" = phone ]; then D=(-device phone -sd 480 -or 1080 2340 -cr 1080 2340 -o portrait); else D=(-device tv -sd 160 -or 1920 1080 -cr 1920 1080 -o landscape); fi
+          if [ "$DEVICE" = phone ]; then D=(-device phone -sd 480 -or 1800 3600 -cr 1800 3600 -o portrait); else D=(-device tv -sd 160 -or 3000 1740 -cr 3000 1740 -o landscape); fi
           if [ "$THEME" = light ]; then CM=light; else CM=dark; fi
           cp scripts/sim-vnc/sim_vnc.py scripts/harmony-wall/
           python scripts/harmony-wall/backend_preflight.py --output backend-preflight.json
           python scripts/harmony-wall/fixture_preflight.py --output fixture-preflight.json
           launch() {
             PLAYARR_VNC_PASSWORD=selftest1 python scripts/harmony-wall/harmony_vnc.py --bind 127.0.0.1 --port 5917 --ws $WS --ctl $CTL \
-              --debug-port $DBG --cmd-name playarr_cmd --password-env PLAYARR_VNC_PASSWORD > bridge.log 2>&1 &
+              --debug-port $DBG --cmd-name playarr_cmd --password-env PLAYARR_VNC_PASSWORD --no-vnc > bridge.log 2>&1 &
             # the Previewer connects to the command pipe once, at start: the bridge must have created it by then
             for i in $(seq 1 60); do grep -q 'control on' bridge.log && break; sleep 1; done
             sleep 2
@@ -234,6 +241,9 @@ jobs:
           path: |
             capture/dark
             capture/light
+            capture/layout
+            capture/layout-raw
+            capture/layout-probe
             capture/poster
             capture/motion
             capture/build.json

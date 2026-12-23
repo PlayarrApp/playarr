@@ -9,7 +9,9 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
 import { chromium } from "playwright-core";
+import { dumpLayout } from "../layout-dump.mjs";
 import { assertAllowedDeviceTestUsername, assertDeviceTestPage, loadAllowedDeviceTestUsernames, loadTrustedDeviceTestServerUrl, trustedLoginUsername } from "../device-test-guard.mjs";
 
 // True when no card-art in view (and none cut by the viewport edge) lacks a loaded poster img. A card-art with no img at all and a text
@@ -228,6 +230,36 @@ export async function clickIfPresent(locator) {
   if (await locator.count()) await locator.click();
 }
 
+// Raster flags for a repeatable reference: one raster thread and whole-tile repaint keep gradient, backdrop-filter and image tiles from
+// depending on thread scheduling; PaintHolding off stops the compositor holding the previous frame. Software raster stays as before.
+export const DETERMINISTIC_RASTER_ARGS = ["--num-raster-threads=1", "--disable-partial-raster", "--disable-features=PaintHolding"];
+
+// Fonts ready, every <img> and CSS background image in the viewport decoded, then two frames, so a shot never catches a half-decoded tile.
+export const settleDecodedPaint = () => (async () => {
+  await document.fonts.ready;
+  // A shot taken after earlier layouts depends on the history of the page (nav label tops moved a device pixel, button text a half CSS pixel, between
+  // identical runs: proved with a before/after screenshot of one page). Hiding and showing the root forces one full style, layout and paint pass from
+  // nothing, so the frame is a function of the DOM only. Scroll offsets are restored; focus survives (checked: activeElement is unchanged).
+  const scrolls = [...document.querySelectorAll("*")].filter((e) => e.scrollTop || e.scrollLeft).map((e) => [e, e.scrollLeft, e.scrollTop]);
+  const root = document.documentElement;
+  root.style.display = "none"; void root.offsetHeight; root.style.display = ""; void root.offsetHeight;
+  for (const [e, x, y] of scrolls) { e.scrollLeft = x; e.scrollTop = y; }
+  const urls = new Set();
+  const inView = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+  const jobs = [];
+  for (const el of document.querySelectorAll("*")) {
+    if (!inView(el)) continue;
+    if (el instanceof HTMLImageElement) jobs.push(el.decode().catch(() => {}));
+    for (const pseudo of [null, "::before", "::after"]) {
+      const bg = getComputedStyle(el, pseudo).backgroundImage;
+      for (const m of bg.matchAll(/url\((['"]?)(.*?)\1\)/g)) urls.add(new URL(m[2], location.href).href);
+    }
+  }
+  for (const u of urls) { const img = new Image(); img.src = u; jobs.push(img.decode().catch(() => {})); }
+  await Promise.all(jobs);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+})();
+
 export async function createDriver({ playwright = chromium, secrets } = {}) {
   const env = process.env;
   const distDir = env.PLAYARR_WEB_DIST ?? join(dirname(fileURLToPath(import.meta.url)), "../../../clients/tv-web/web/dist");
@@ -235,7 +267,12 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
   const web = (env.PLAYARR_WEB_URL ?? localWeb?.url ?? "https://playarr.app").replace(/\/$/, "");
   // The static parity server hosts the web client under /tv: route checks below compare the path inside the app.
   const webBase = new URL(web).pathname.replace(/\/$/, "");
-  const appPath = (url) => { const p = new URL(url).pathname; return webBase && (p === webBase || p.startsWith(`${webBase}/`)) ? p.slice(webBase.length) || "/" : p; };
+  // Packaged TV platforms (PLAYARR_WEB_HASH=1, bundles built with their platform define) route through the URL hash: /tv/#/movies.
+  const hashMode = env.PLAYARR_WEB_HASH === "1";
+  // The player shows no Mute button where the volume is the system's: packaged TVs (hash routing) and the Android TV and Roku user agents (usesSystemVolumeOnly in PlayerSurface).
+  const systemVolume = hashMode || /PlayarrAndroidTV\/|PlayarrRoku\//.test(env.PLAYARR_WEB_USER_AGENT ?? (env.PLAYARR_WEB_MOBILE === "1" ? "" : "PlayarrAndroidTV/"));
+  const appUrl = (p) => (hashMode ? `${web}/#${p}` : web + p);
+  const appPath = (url) => { if (hashMode) { const h = new URL(url).hash; return h.startsWith("#/") ? h.slice(1).replace(/[?].*$/, "") : "/"; } const p = new URL(url).pathname; return webBase && (p === webBase || p.startsWith(`${webBase}/`)) ? p.slice(webBase.length) || "/" : p; };
   const configuredSecrets = secrets ?? (env.PLAYARR_DEVICE_TEST_SERVER_URL ? {
     PLAYARR_DEVICE_TEST_SERVER_URL: env.PLAYARR_DEVICE_TEST_SERVER_URL,
     PLAYARR_DEVICE_TEST_USERNAME: env.PLAYARR_DEVICE_TEST_USERNAME,
@@ -262,8 +299,12 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
   const deviceScaleFactor = positiveNumber("PLAYARR_WEB_VIEWPORT_DPR", mobile ? 3 : 1);
   let cdp, browser, ctx, page, theme = "dark", session, detailActionRequired = false, fixedNow = null, disableAnimations = false, pinnedZone = null, pinnedLocale = null;
   let manualLoginStarted = false, manualLoginSucceeded = false; // session: this run's own storage state, in memory
+  let capsCanDownload = null; // the answer of GET /users/me/capabilities for the current document (null until it arrives)
+  let avatarSynced = false; // the profile-avatar sync answered for the current document
   let networkFlaps = 0; // requests Chrome aborted because the host's network interfaces changed
   const apiErrors = []; // failing /api/ responses of the current page, named in the error-page failure
+  let allowedApiErrors = []; // design report: API failures a screen legitimately shows (a 403 on an admin-only panel), as regexes on "<status> <path>"
+  const dropAllowedApiErrors = () => { for (let i = apiErrors.length - 1; i >= 0; i -= 1) if (allowedApiErrors.some((re) => re.test(apiErrors[i].message ?? ""))) apiErrors.splice(i, 1); };
   let drainApiErrors = async () => {};
   const ownedDownloads = new Map(); // media files started by this run, keyed to their media metadata
   const detailReadyTimeoutMs = 30000;
@@ -317,14 +358,49 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     }
   };
   const labelled = async (what, wait) => { try { return await wait(); } catch (e) { if (e?.name === "TimeoutError") { const bad = await page.evaluate(() => [...document.images].filter((i) => i.getBoundingClientRect().width > 0 && !(i.complete && i.naturalWidth > 0)).map((i) => { try { return `${i.complete ? "broken" : "loading"} ${i.loading} ${new URL(i.currentSrc || i.src).pathname.slice(0, 50)}`; } catch { return "?"; } }).slice(0, 4)).catch(() => []); throw new Error(`readiness timeout: ${what}${bad.length ? ` (${bad.join(", ")})` : ""}`); } throw e; } };
+  // A reload starts the app with no input mode; the key presses that brought the page here had set body[data-input-mode=remote], which switches
+  // the nav rail, nav pill and filter button from backdrop-filter glass to flat translucency (the shipped TV behaviour). Without restoring it a
+  // retried load shot the glass variant, one load in five (proved: the mode was null exactly in the differing movies shots).
+  const reloadKeepingInputMode = async (options) => {
+    const mode = await page.evaluate(() => document.body?.dataset.inputMode ?? null);
+    await page.reload(options);
+    if (mode) await page.evaluate((m) => { document.body.dataset.inputMode = m; }, mode);
+  };
   const settle = async () => {
     await page.evaluate(() => document.fonts.ready);
     await labelled("visible images loaded", () => page.waitForFunction(() => [...document.images].filter((i) => {
       const r = i.getBoundingClientRect();
       return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
     }).every((i) => { if (!i.complete && i.loading === "lazy") i.loading = "eager"; return i.complete && i.naturalWidth > 0; }), null, { timeout: 20000 })); // eager: a lazy image inside the viewport but clipped by a scroller never intersects, so never loads
+    // The Movies preview fills its runtime from the focused item's detail. Sometimes the shown item never gets it (the detail is not stored; web race,
+    // cause unconfirmed), so reload the route up to 3 times until the final state shows it.
+    if (/\/movies\/?$/.test(new URL(page.url()).pathname) && !(await page.evaluate(() => !!document.querySelector("[role=dialog]")))) {
+      const runtime = () => page.waitForFunction(() => !!document.querySelector("[data-detail-field=runtime]"), null, { timeout: 8000 }).then(() => true, () => false);
+      for (let tries = 0; !(await runtime()); tries++) {
+        if (tries >= 3) throw new Error("readiness timeout: the Movies preview never showed its runtime");
+        await reloadKeepingInputMode({ waitUntil: "load" });
+        await labelled("library grid", () => page.waitForFunction(() => document.querySelectorAll(".tv-library-grid-panel .tv-title-card").length > 0, null, { timeout: 30000 }));
+      }
+    }
     await labelled("loading placeholders gone", () => page.waitForFunction(() => !document.querySelector(".skeleton, [class*=skeleton-], .tv-mini-loader, [class*=spinner], [role=progressbar], [aria-busy=true]"), null, { timeout: 20000 }));
+    // the shell's avatar sync (see the response listener): wait for its answer, then for the re-render
+    if (await page.evaluate(() => !!document.querySelector(".app-nav-link"))) {
+      const t0 = Date.now();
+      while (!avatarSynced) {
+        if (Date.now() - t0 > 20000) throw new Error("readiness timeout: the profile avatar sync never answered");
+        await page.waitForTimeout(100);
+      }
+      // The Downloads nav entry appears only after the capabilities answer and the storage probe resolve (DownloadsProvider): a shot before them
+      // lacks a whole nav item (a webOS series-detail twin differed by it). Wait for the answer, then for the entry when the grant is true.
+      const t1 = Date.now();
+      while (capsCanDownload === null) {
+        if (Date.now() - t1 > 20000) throw new Error("readiness timeout: the capabilities request never answered");
+        await page.waitForTimeout(100);
+      }
+      if (capsCanDownload === true) await page.waitForSelector('.app-nav-link[href*="downloads"]', { timeout: 10000 }).catch((e) => { if (e?.name !== "TimeoutError") throw e; }); // never appears when the browser has no download storage: the same in every run
+    }
     await drainApiErrors();
+    dropAllowedApiErrors();
     assertNoApiErrors(apiErrors);
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   };
@@ -338,6 +414,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       ...(session ? { storageState: session } : {}) });
     await ctx.addInitScript((t) => localStorage.setItem("playarr-theme", t), theme);
     if (fixedNow) await ctx.addInitScript(installVisualDate, fixedNow);
+    if (hashMode) await ctx.addInitScript((u) => { window.PlayarrPackagedConfig = { apiBaseUrl: u }; }, String(trustedServerUrl).replace(/\/$/, "")); // what the packaged app reads from its runtime config
     if (disableAnimations) await ctx.addInitScript(() => {
       const css = "*,*::before,*::after{animation:none!important;scroll-behavior:auto!important;transition:none!important;caret-color:transparent!important}";
       const install = () => { if (!document.head || document.getElementById("parity-motion-off")) return; const style = document.createElement("style"); style.id = "parity-motion-off"; style.textContent = css; document.head.append(style); };
@@ -379,14 +456,20 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     });
     page = await ctx.newPage();
     page.on?.("requestfailed", (r) => { if (r.failure()?.errorText === "net::ERR_NETWORK_CHANGED") networkFlaps += 1; });
+    // The shell syncs the account's profile avatar after it mounts (GET /api/v1/users/me/profile-avatar): until that answer is back the nav rail and profile
+    // chip draw the generated default preset, not the server's choice. settle() waits for the answer so a shot never races it.
+    avatarSynced = false; capsCanDownload = null;
+    page.on?.("request", (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) { avatarSynced = false; capsCanDownload = null; } });
+    page.on?.("response", async (response) => { try { if (/\/api\/v1\/users\/me\/capabilities$/.test(new URL(response.url()).pathname) && response.request().method() === "GET") capsCanDownload = response.status() < 300 ? (await response.json()).can_download === true : false; } catch { /* body gone with the page */ } }); // a real document load only: a pushState route change keeps the answered sync
+    page.on?.("response", (response) => { if (/\/api\/v1\/users\/me\/profile-avatar$/.test(new URL(response.url()).pathname) && response.request().method() === "GET" && response.status() < 500) avatarSynced = true; });
     apiErrors.length = 0;
     manualLoginStarted = false;
     manualLoginSucceeded = false;
     drainApiErrors = watchApiErrors(page, apiErrors, { manualLoginStarted: () => manualLoginStarted, manualLoginSucceeded: () => manualLoginSucceeded });
     // /login, not /: the deployed worker serves the marketing site at / to signed-out visitors, and a signed-in session redirects /login to the app.
-    await page.goto(web + "/login", { waitUntil: "load" });
+    await page.goto(appUrl("/login"), { waitUntil: "load" });
     try {
-      await page.waitForFunction(() => !!document.querySelector(".app-nav-link") || !!document.querySelector("input[name=password]") || location.pathname.startsWith("/login"), null, { timeout: 30000 });
+      await page.waitForFunction(() => !!document.querySelector(".app-nav-link") || !!document.querySelector("input[name=password]") || (/\/login(\/|$)/.test(location.pathname) || location.hash.startsWith("#/login")), null, { timeout: 30000 });
     } catch (e) {
       if (e?.name !== "TimeoutError") throw e;
       throw new Error(`${web}/login did not show the Playarr web app (page "${await page.title().catch(() => "?")}" at ${page.url()}); set PLAYARR_WEB_URL to a web app build or build clients/tv-web/web/dist`);
@@ -398,7 +481,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       if (!loginPassword) throw new Error("signed out and PLAYARR_USERNAME/PLAYARR_PASSWORD not set");
       for (let attempt = 1; ; attempt++) {
         try {
-          await page.goto(web + "/login", { waitUntil: "load" });
+          await page.goto(appUrl("/login"), { waitUntil: "load" });
           const manual = page.getByText(/sign in manually|manual/i).first();
           if (await manual.count()) await manual.click();
           await page.fill('input[name="server-url"]', trustedServerUrl);
@@ -406,7 +489,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
           await page.fill('input[name="password"]', loginPassword);
           manualLoginStarted = true;
           await page.locator("button[type=submit]").click();
-          await page.waitForURL((u) => !u.pathname.startsWith("/login"), { timeout: 30000 });
+          await page.waitForURL((u) => !u.pathname.startsWith("/login") && !u.hash.startsWith("#/login"), { timeout: 30000 });
           await page.waitForSelector(".app-nav-link", { timeout: 30000 });
           break;
         } catch (e) {
@@ -453,19 +536,66 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     return { mode: info?.mode ?? null, playMethod: health.play_method ?? null, quality: q ? { id: q.id, height: q.height, bitrate: q.video_bitrate_bps } : null, health, decoded: size,
       timeToFirstFrameSeconds: r.startSeconds ?? null, negotiationStatuses: neg.statuses, no_transcode_capacity: neg.statuses.includes(503), stalled: r.state === "stalled" };
   };
+  const waitProfileName = async () => {
+    const name = await page.evaluate(async () => {
+      try {
+        const tok = JSON.parse(localStorage.getItem("playarr:session")).accessToken, base = localStorage.getItem("playarr:apiBaseUrl").replace(/"/g, "");
+        const claims = JSON.parse(atob(tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+        const res = await fetch(`${base}/api/v1/users/profiles`, { headers: { Authorization: "Bearer " + tok } });
+        return (await res.json()).find((p) => Object.values(claims).includes(p.id))?.display_name?.trim() || null;
+      } catch { return null; }
+    });
+    if (!name) throw new Error("profile display name could not be resolved for the nav chip check");
+    // A fresh sign-in stores the typed username; only a session restore swaps in the display name, and that swap does not always land (the light theme kept "parity").
+    // Store the display name the way a restore does and reload, so every theme and rerun renders the same chip.
+    const chip = () => page.waitForFunction((n) => { const el = document.querySelector(".app-user-identity"); return !el || el.getAttribute("title") === n; }, name, { timeout: 5000 });
+    if (await chip().then(() => false, () => true)) {
+      await page.evaluate((n) => {
+        localStorage.setItem("playarr.currentUserName", n);
+        for (const [key, rename] of [["playarr.activeProfile.v1", (v) => ({ ...v, name: n })], ["playarr.profileSessions.v4", (v) => v.map((p) => ({ ...p, name: n }))]]) {
+          const raw = localStorage.getItem(key);
+          if (raw) localStorage.setItem(key, JSON.stringify(rename(JSON.parse(raw))));
+        }
+      }, name);
+      await page.reload({ waitUntil: "load" });
+      await page.waitForSelector(".app-nav-link", { timeout: 30000 });
+      await page.waitForFunction((n) => document.querySelector(".app-user-identity")?.getAttribute("title") === n, name, { timeout: 30000 });
+    }
+  };
   const waitReady = async ({ screen, phase }) => {
     await guard();
     await drainApiErrors();
+    dropAllowedApiErrors();
     assertWebReady(page.url(), apiErrors);
     const path = appPath(page.url());
     // /profiles sits outside the nav shell, so it has no nav links to wait for.
     if (path === "/profiles") await page.waitForSelector(".profile-choice", { timeout: 30000 });
     else if (!path.startsWith("/player/")) await page.waitForSelector(".app-nav-link", { timeout: 30000 });
+    // The nav chip first shows the typed username, then swaps to the server's display name once the profile list resolves: wait for the swap so every theme and rerun captures the same label.
+    if (path !== "/profiles" && !path.startsWith("/player/")) await waitProfileName();
     if (screen === "home") await page.waitForSelector(".tv-home-card", { timeout: 30000 });
     if (["movies", "series", "calendar", "search"].includes(screen)) await page.waitForSelector("main", { timeout: 30000 });
     if (["/movies", "/series", "/music"].includes(path)) {
       await page.waitForFunction(() => document.querySelectorAll(".tv-library-grid-panel .tv-title-card").length > 0, null, { timeout: 30000 });
+      // The preview panel fills its runtime in when the focused item's detail request lands (useFocusedDetail), and the page keeps a live connection open, so network idle never comes: capture only once the preview text has stayed unchanged for 1.5 s, or a theme can shoot before the final "N min" span exists.
+      await page.waitForFunction(() => {
+        const text = document.querySelector(".tv-library-preview")?.textContent ?? "";
+        const w = window; if (w.__previewSeen?.text !== text) w.__previewSeen = { text, since: performance.now() };
+        return performance.now() - w.__previewSeen.since > 1500;
+      }, null, { timeout: 30000, polling: 100 });
     }
+    // The focused film's runtime fills in when its detail request lands (LibraryPreview, Home hero): a shot taken before it drops the "1 min" span.
+    // The app can drop the answer of that request when the Home page's controller is released as the library mounts (the response is 200 and the span never appears), so the wait is short and a reload retries it.
+    if (path === "/movies" && await page.locator(".tv-library-preview").isVisible()) {
+      for (let attempt = 1; ; attempt++) {
+        try { await page.waitForSelector(".tv-library-preview [data-detail-field=runtime]", { timeout: 8000 }); break; } catch (e) {
+          if (e?.name !== "TimeoutError" || attempt >= 3) throw e;
+          await reloadKeepingInputMode();
+          await page.waitForFunction(() => document.querySelectorAll(".tv-library-grid-panel .tv-title-card").length > 0, null, { timeout: 30000 });
+        }
+      }
+    }
+    if (path === "/") await page.waitForSelector("[data-detail-field=runtime]", { timeout: 8000 }).catch((e) => { if (e?.name !== "TimeoutError") throw e; }); // a series or music first card has no runtime
     if (path === "/calendar") await page.waitForSelector(".calendar-page", { timeout: 30000 });
     if (path === "/search") await page.waitForSelector(".tv-search-results-grid:visible, .tv-empty-state:visible, .tv-search-prompt:visible", { timeout: 30000 }); // :visible, as the phone layout also renders a hidden prompt
     if (path.startsWith("/movies/") || path.startsWith("/series/")) await waitForDetailReady({ requireHeroAction: detailActionRequired });
@@ -479,7 +609,9 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
   };
   async function homeOnce() {
     await guard();
-    await page.goto(web + "/", { waitUntil: "load" });
+    // Leave the previous app document first: the player writes its session to sessionStorage while it unloads, after the next document's init script has cleared it, and the next screen would open with a mini player.
+    await page.goto("about:blank");
+    await page.goto(appUrl("/"), { waitUntil: "load" });
     await guard();
     await waitReady({ screen: "home", phase: "route" });
     await settle();
@@ -519,7 +651,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     const series = () => page.locator("li.tv-download-group[data-level='1'] > .tv-download-group-row", { hasText: m.title });
     const season = () => page.locator("li.tv-download-group[data-level='2'] > .tv-download-group-row", { hasText: `Season ${m.season}` /* shortcut: also matches Season 20, fine for the one pinned season */ });
     const row = () => (m.episode ? series() : page.locator(".tv-download-row:not(.tv-download-group-row)", { hasText: m.title }));
-    const list = async () => { await guard(); await page.goto(web + "/downloads", { waitUntil: "load" }); await guard(); await page.waitForTimeout(2500); };
+    const list = async () => { await guard(); await page.goto(appUrl("/downloads"), { waitUntil: "load" }); await guard(); await page.waitForTimeout(2500); };
     const button = (loc, name) => loc.first().getByRole("button", { name: new RegExp(`^${name}$`, "i") });
     // Delete asks for confirmation in a drawer.
     const del = async (loc) => { await guard(); await button(loc, "delete").click(); await guard(); await page.locator(".download-quality-drawer .is-primary").click(); };
@@ -551,7 +683,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       await list();
       if (await row().count()) throw new Error("download already exists; refusing to claim it for this run");
       if (m.episode) {
-        await page.goto(`${web}/series/${m.work}`, { waitUntil: "load" });
+        await page.goto(appUrl(`/series/${m.work}`), { waitUntil: "load" });
         const card = page.locator(`a.tv-episode-card[href$="${m.file}"]`).first();
         await card.waitFor({ timeout: 20000 });
         await card.focus();
@@ -560,7 +692,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
         await page.waitForTimeout(600);
         await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
       } else {
-        await page.goto(`${web}/movies/${m.work}`, { waitUntil: "load" });
+        await page.goto(appUrl(`/movies/${m.work}`), { waitUntil: "load" });
         for (let i = 0; i < 4 && !(await page.locator(".download-quality-drawer").count()); i += 1) {
           await page.locator("button.tv-detail-download").first().click({ timeout: 20000 });
           await page.waitForSelector(".download-quality-drawer", { timeout: 5000 }).catch(() => {});
@@ -705,7 +837,8 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       return `${info.sha}@${info.builtAt}`;
     },
     waitReady,
-    async start() { browser = await playwright.launch(env.PARITY_CHROME ? { executablePath: env.PARITY_CHROME } : {}); await open(); await guard(); },
+    get page() { return page; }, // for DOM dumps (android-mobile/domdump.mjs)
+    async start() { browser = await playwright.launch({ ...(env.PARITY_CHROME ? { executablePath: env.PARITY_CHROME } : {}), args: DETERMINISTIC_RASTER_ARGS }); await open(); await guard(); },
     async stop() { await browser?.close(); await localWeb?.close(); },
     async setTheme(t) { await guard(); if (t !== theme) { theme = t; await open(); } },
     // TV Home proves first-card focus and the Left/Right nav round trip. Mobile Home waits for populated content and settles without TV focus keys.
@@ -728,10 +861,21 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     // Player chrome for the refs: the clip paused at 2 s, controls revealed, focus dropped (same state as screens.json player-controls).
     async playerControls(file) {
       await guard();
-      await page.goto(web + "/player/" + file, { waitUntil: "load" });
+      await page.goto(appUrl("/player/" + file), { waitUntil: "load" });
       await waitReady({ screen: "player-controls", phase: "route" });
-      // Headless has no user gesture: nudge playback until frames are buffered; play() is never awaited (it can stay pending).
-      await page.waitForFunction(() => { const v = document.querySelector("video"); if (v?.paused) v.play().catch(() => {}); return (v?.readyState ?? 0) >= 2; }, null, { timeout: 60000, polling: 500 });
+      // The seek bar draws the buffered range, and the browser stops downloading at a timing-dependent point. Play the clip through once, muted and fast, so the whole clip is buffered (the clip is a few seconds long);
+      // the pin below then returns to 2 s, and the fill is the full bar on every capture.
+      await page.waitForFunction(() => { const v = document.querySelector("video"); if (!v || v.readyState < 2) { v?.play().catch(() => {}); return false; } return true; }, null, { timeout: 60000, polling: 500 });
+      await page.evaluate(() => new Promise((res) => {
+        const v = document.querySelector("video");
+        v.muted = true; v.playbackRate = 16;
+        const full = () => { const b = v.buffered; return b.length > 0 && Number.isFinite(v.duration) && b.end(b.length - 1) >= v.duration - 0.05; };
+        const done = () => { v.playbackRate = 1; v.pause(); v.muted = false; res(); }; // unmute again: the player's mute button reads the element's state
+        v.play().catch(() => {});
+        const t0 = Date.now();
+        const tick = () => { if (full() || v.ended || Date.now() - t0 > 90000) done(); else setTimeout(tick, 200); };
+        tick();
+      }));
       const pin = (t) => page.evaluate(async (t) => {
         const v = document.querySelector("video");
         v.pause();
@@ -749,13 +893,43 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       let held = 0;
       for (let i = 0; i < 12 && held < 2; i += 1) { held = (await pin(2)) ? held + 1 : 0; await page.waitForTimeout(700); }
       if (held < 2) throw new Error("player did not hold a paused frame at 2 s");
+      // The seek bar draws the buffered range, which grows while the player downloads ahead of the playhead (it stops at the player's buffering goal, short of the clip's end).
+      // Wait until the buffered end reaches the clip's end or holds still for 4 s, so every capture shows the same fill.
+      await page.evaluate(() => new Promise((res) => {
+        const end = () => { const v = document.querySelector("video"); const b = v?.buffered; return b && b.length ? b.end(b.length - 1) : 0; };
+        let last = -1, since = Date.now();
+        const tick = () => {
+          const e = end(), v = document.querySelector("video");
+          if (e !== last) { last = e; since = Date.now(); }
+          if ((v && Number.isFinite(v.duration) && e >= v.duration - 0.05) || Date.now() - since >= 4000) res(); else setTimeout(tick, 250);
+        };
+        tick();
+      }));
+      // The time label follows timeupdate events and can still show the pre-seek second, and the mute button the muted state: wait for 0:02 and an unmuted player. A packaged TV (hash routing) has system volume only: no Mute button to wait for.
+      await page.waitForFunction((system) => /(^|[^\d:])0:02(?![\d:])/.test(document.querySelector(".player-controls")?.textContent?.replace(/\s+/g, " ") ?? "") && document.querySelector("video")?.muted === false && (system || !!document.querySelector(".player-controls [aria-label='Mute'],.player-controls [title='Mute']")), systemVolume, { timeout: 10000, polling: 100 });
       await page.waitForTimeout(600); // the player moves focus to play/pause on a timer: let it, then drop it
       await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
       await guard();
     },
+    // The video picture is a codec and scaler difference, not UI (capture-web.mjs hideVideo): hide it so the chrome shows on black.
+    async hideVideo() { await guard(); await page.addStyleTag({ content: "video{visibility:hidden!important}" }); await guard(); },
+    // ---- Design-report additions (scripts/parity/capture-design.mjs). Additive: nothing above changes.
+    // Runs fn(page) between two account guards, for steps the contract has no verb for (typing a query, opening a form, reading a link).
+    async withPage(fn) { await guard(); const value = await fn(page); await guard(); return value; },
+    allowApiErrors(patterns = []) { allowedApiErrors = patterns.map((p) => new RegExp(p)); },
+    // Screenshot of whatever is on screen now: no nav-link wait (login, household and 404 sit outside or beside the shell) and no poster wait.
+    async plainShot(file) {
+      await guard();
+      await page.mouse.move(-1, -1);
+      await settle();
+      await guard();
+      writeFileSync(file, await page.screenshot({ animations: "disabled" }));
+    },
+    // Context options a signed-out capture needs so it matches the signed-in ones: viewport, UA, theme, locale, zone, clock, motion off.
+    signedOutOptions() { return { web, viewport, deviceScaleFactor, userAgent: env.PLAYARR_WEB_USER_AGENT ?? (mobile ? MOBILE_UA : UA), colorScheme: theme, locale: pinnedLocale ?? "en-GB", timezoneId: pinnedZone ?? "Asia/Bangkok", mobile, fixedNow, trustedServerUrl, browser }; },
     async route(r, { requireHeroAction = false } = {}) {
       await guard();
-      await page.goto(web + r, { waitUntil: "load" });
+      await page.goto(appUrl(r), { waitUntil: "load" });
       await guard();
       detailActionRequired = requireHeroAction && /^\/(?:movies|series)\/[^/]+\/?(?:\?.*)?$/.test(r);
       await waitForDetailReady({ requireHeroAction: detailActionRequired });
@@ -776,7 +950,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     // { label, position } of the focused item, or null when the page body has focus (a check then fails).
     // position: { rail, index } = Home rail number and card number in it, or { rail: "nav", index } for a nav item; null elsewhere.
     async focused() { await guard(); return stableFocus(); },
-    // Touch groups: the web focuses the first card on mount, a touch device has no focus ring at rest. Called by capture-refs on Home only.
+    // Touch groups: the web focuses the first card on mount, a touch device has no focus ring at rest. Called by capture-refs before each shot.
     async blurFocus() { await guard(); await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); }); },
     async screenshot(file) {
       await guard();
@@ -805,6 +979,9 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       // A detail page opens at its top. On a phone the focus-scroll to the first episode card can land late and leave the page scrolled
       // (a different frame per run), so the capture returns every scrolled box to the top first.
       if (detailRoute) await page.evaluate(() => { for (const e of [document.scrollingElement, ...document.querySelectorAll("*")]) if (e && e.scrollTop > 0) e.scrollTop = 0; });
+      // Backdrop art cross-fades (CrossfadeArt): until the older layer is gone and none is pending, the backdrop-filter surfaces (nav rail, filter button) blur a different mix.
+      await page.waitForFunction(() => document.querySelectorAll(".tv-key-art-layer").length <= 1 && !document.querySelector(".tv-key-art-layer.is-pending"), null, { timeout: 20000, polling: 100 });
+      await page.evaluate(settleDecodedPaint);
       if (disableAnimations) {
         await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
         await guard();
@@ -814,6 +991,8 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       await guard();
       await page.screenshot({ path: file });
     },
+    // The layout schema document (docs/parity/LAYOUT.md) of the page as it is now; call right after screenshot().
+    async layoutDump({ screen, theme }) { await guard(); return dumpLayout(page, { screen, theme }); },
     // Facts about the page as it is now, for the reference verifier: theme, the title on detail pages and action drawers, loading
     // placeholders, open dialogs, broken images, fonts.
     async inspect() {
@@ -834,7 +1013,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
           // Per-server data on the calendar link panel (the URL field and the QR card encode the server address), in css px, so scorers can mask them.
           maskRects: [".calendar-subscription-url", ".calendar-link-secret > :last-child"].flatMap((q) => [...document.querySelectorAll(q)].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((n) => Math.round(n * 10) / 10); })),
           fontsReady: document.fonts.status === "loaded",
-          signedOut: !!document.querySelector("input[name=password]") || location.pathname.startsWith("/login"),
+          signedOut: !!document.querySelector("input[name=password]") || (/\/login(\/|$)/.test(location.pathname) || location.hash.startsWith("#/login")),
         };
       });
       await guard();
@@ -862,7 +1041,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
       };
       page.on("request", onReq); page.on("response", onRes);
       try {
-        await page.goto(web + "/player/" + c.file, { waitUntil: "load" });
+        await page.goto(appUrl("/player/" + c.file), { waitUntil: "load" });
         await guard();
         const r = await frames(expect);
         if (c.nowPlaying && r.state === "playing") r.nowPlaying = await nowPlaying();

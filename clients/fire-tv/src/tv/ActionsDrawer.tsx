@@ -13,6 +13,7 @@ import {FilterDrawer} from './FilterDrawer';
 import {FocusRing} from './FocusRing';
 import {T, u} from './kit';
 import {reportFocus} from '../debug/parityControl';
+import {lx} from '../debug/layoutMarks';
 
 export interface Leaf {
   mediaFileId: string;
@@ -29,10 +30,10 @@ export function playableLeaves(detail: Pick<WorkDetail, 'media_file_id' | 'runti
   return detail.media_file_id ? [{mediaFileId: detail.media_file_id, runtimeMs: detail.runtime_ms ?? 0}] : [];
 }
 
-/** Web `.media-context-actions`: 68 px rows, 14 px gap, the first row 35 px below the drawer's content top. */
+/** Web `.media-context-actions`: 68 px rows, 14 px gap, the first row 31.2 px below the first section's label slot (221 px from the top under a two-line title). */
 const ROW_H = 68;
 const ROW_PITCH = 82;
-const ROWS_TOP = 35;
+const ROWS_TOP = 31.2;
 
 export function ActionsDrawer({work, onClose, onOpen, onAddToPlaylist}: {work: Work; onClose: () => void; onOpen: () => void; onAddToPlaylist: () => void}): React.ReactElement {
   const client = useApiClient();
@@ -92,14 +93,15 @@ export function ActionsDrawer({work, onClose, onOpen, onAddToPlaylist}: {work: W
         {
           key: 'actions',
           label: '',
-          height: ROWS_TOP + actions.length * ROW_PITCH + (error ? 40 : 0),
+          // The web's Download row sits between Play and Add to Playlist; this app has no downloads, so its slot stays empty.
+          height: ROWS_TOP + (actions.length + 1) * ROW_PITCH + (error ? 40 : 0),
           render: (top, reveal) => (
             <>
               {actions.map((action, index) => (
-                <ActionRow key={action.id} glyph={action.glyph} label={action.label} y={top + ROWS_TOP + index * ROW_PITCH} first={index === 0} onPress={action.onPress} onReveal={reveal} />
+                <ActionRow key={action.id} glyph={action.glyph} label={action.label} y={top + ROWS_TOP + (index > 0 ? index + 1 : index) * ROW_PITCH} first={index === 0} onPress={action.onPress} onReveal={reveal} />
               ))}
               {error ? (
-                <View style={{position: 'absolute', left: u(46), top: u(top + ROWS_TOP + actions.length * ROW_PITCH), width: u(268)}}>
+                <View style={{position: 'absolute', left: u(46), top: u(top + ROWS_TOP + (actions.length + 1) * ROW_PITCH), width: u(268)}}>
                   <T size={11} weight={600} color="#cf3157" lines={2}>
                     {error}
                   </T>
@@ -120,6 +122,7 @@ function ActionRow({glyph, label, y, first, onPress, onReveal}: {glyph: string; 
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...lx('button', label, 14)}
       hasTVPreferredFocus={first}
       onFocus={() => {
         reportFocus(`${glyph}${label}`);
@@ -133,9 +136,11 @@ function ActionRow({glyph, label, y, first, onPress, onReveal}: {glyph: string; 
       <View style={{width: u(42)}}>
         {glyph === '▶' ? (
           // Vega draws U+25B6 as a colour emoji; a drawn triangle keeps web's pink text glyph.
-          <View style={{width: 0, height: 0, marginLeft: u(2), borderTopWidth: u(8), borderBottomWidth: u(8), borderLeftWidth: u(13), borderTopColor: 'transparent', borderBottomColor: 'transparent', borderLeftColor: '#cf3157'}} />
+          <View style={{width: u(15.02), height: u(27), justifyContent: 'center'}}>
+            <View style={{width: 0, height: 0, marginLeft: u(1), borderTopWidth: u(8), borderBottomWidth: u(8), borderLeftWidth: u(13), borderTopColor: 'transparent', borderBottomColor: 'transparent', borderLeftColor: '#cf3157'}} />
+          </View>
         ) : (
-          <T size={19.52} weight={600} color="#cf3157">
+          <T size={19.52} weight={400} color="#cf3157">
             {glyph}
           </T>
         )}

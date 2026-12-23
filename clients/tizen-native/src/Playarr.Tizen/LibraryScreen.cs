@@ -39,6 +39,7 @@ internal sealed class LibraryScreen : IPage
     private readonly Dictionary<char, View> _letterDots = new();
     private readonly Dictionary<char, TextLabel> _letterLabels = new();
     private int _sideFocus = -1;
+    private BackControl _back = null!;
     private char _activeLetter = '\0';
 
     private Guid? _restoreId;
@@ -49,7 +50,7 @@ internal sealed class LibraryScreen : IPage
     public View Root => _root;
     private readonly string _baseRoute;
     public string Route => _filters is not null ? _baseRoute + "?panel=filters" : _baseRoute;
-    public string? FocusedLabel => _filters?.FocusedLabel ?? _drawer?.FocusedLabel ?? (_sideFocus >= 0 ? _side[_sideFocus].Label : _focus < 0 ? null : $"open {_items[_focus].Title}".ToLowerInvariant());
+    public string? FocusedLabel => _filters?.FocusedLabel ?? _drawer?.FocusedLabel ?? (_back.Focused ? "back" : _sideFocus >= 0 ? _side[_sideFocus].Label : _focus < 0 ? null : $"open {_items[_focus].Title}".ToLowerInvariant());
     public bool HasFocusTarget => _items.Count > 0;
     public float FocusCentreY => FirstRowY - _scroll + (_focus / Columns) * RowPitch + _layout.ArtHeight / 2;
 
@@ -58,11 +59,13 @@ internal sealed class LibraryScreen : IPage
         _env = env; _t = env.Theme; _kind = kind; _layout = CardLayout.Library(env.Store.LibraryView(kind.ToString().ToLowerInvariant()) == "cover", env.Store.Appearance().ArtworkSize); _title = title; _baseRoute = route; _progress = _noProgress;
         _root.Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight);
         _root.BackgroundColor = Ui.C(_t.Surface);
+        _root.Add(Ui.Box(0, 0, TizenClient.DesignWidth, TizenClient.DesignHeight, _t.Surface)); // web: the page section and its stage are two full-viewport layers
+        
         _keyArt = new KeyArt(env, armed: true);
         _panel = new DetailsPanel(env, library: true);
         _root.Add(_keyArt.Root);
         _root.Add(_panel.Root);
-        _root.Add(Ui.PanelWash(_t));
+        _root.Add(Sem.Tag(Ui.PanelWash(_t, 1190.39f), "container"));
         var clip = new View { PositionX = ClipX, Size = new Size(TizenClient.DesignWidth - ClipX, TizenClient.DesignHeight), ClippingMode = ClippingModeType.ClipChildren };
         _grid.PositionX = -ClipX;
         clip.Add(_grid);
@@ -77,40 +80,39 @@ internal sealed class LibraryScreen : IPage
 
     private void BuildHeader()
     {
-        var back = Ui.Box(153.6f, 56.2f, 50, 50, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.7f), 25);
-        back.BorderlineWidth = 1; back.BorderlineColor = Ui.LineA(_t, 0.153f);
-        back.Add(Ui.Text("←", 0, 12, 17.28f, 700, _t.InkSoft, 50, 25.92f, HorizontalAlignment.Center));
-        _root.Add(back);
-        _root.Add(Ui.Text(_title, 226.6f, 56.2f, 33.6f, 600, _t.Ink, 400, 50, spacing: -1.51f));
+        _back = new BackControl(_env, _t, _root, "link", "Back to Home");
+        _root.Add(Ui.Heading(_title, 226.6f, 56.2f, 33.6f, 600, _t.Ink, 400, 50, spacing: -1.51f));
         _subtitle = new PageSubtitle(_env, _root, _title);
     }
 
     private void BuildSide()
     {
         // Filters tile (shell action column: 62x72 at 1845.5,151.2)
-        var tile = Ui.Box(1845.5f, 151.2f, 62, 72, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.78f), 14);
+        var tile = Ui.Box(1845.5f, 151.2f, 62, 72, _t.SurfaceStrong.Mixed(0.78f), 14);
         tile.BorderlineWidth = 1; tile.BorderlineColor = Ui.LineA(_t, 0.075f);
         tile.Add(Ui.Icon("filters", 19, 15, 24, _t.InkMuted)); // web: the sliders glyph
-        _tile = tile;
+        _tile = tile; Sem.Tag(tile, "button", "Filters");
         tile.Add(Ui.Text("Filters", 0, 44.6f, 8.256f, 700, _t.InkMuted, 62, 12.384f, HorizontalAlignment.Center, spacing: 0.165f));
         var ring = Ring.Make(62, 72, 14, new Rgba(1, 1, 1)); ring.Show(false); tile.Add(ring);
-        _root.Add(tile);
+        _env.AddShellView(tile);
         _side.Add(new Focusable { Rect = () => new Box(1845.5f, 151.2f, 62, 72), Label = "filters", Style = f => ring.Show(f), Select = OpenFilters });
         // A-Z rail
         var y = 295.2f;
         foreach (var letter in Alphabet.Letters)
         {
             var cy = y + 4.6f; var ly = y;
-            var dot = Ui.Box(1879.5f - 12, cy - 12, 24, 24, _t.Ink, 12); dot.Show(false);
-            _root.Add(dot); _letterDots[letter] = dot;
+            var hit = Ui.Box(1857.5f, cy - 22, 44, 44, null, 22); // web: the letter is a 44 px round button, its marker a 24 px disc inside
+            Sem.Tag(hit, "button", letter == '#' ? "Numbers and symbols" : letter.ToString());
+            _root.Add(hit);
+            var dot = Ui.Box(10, 10, 24, 24, _t.Ink, 12); dot.Show(false);
+            hit.Add(dot); _letterDots[letter] = dot;
             var l = letter;
-            var lbl = Ui.Text(letter.ToString(), 1869, ly - 2, 9.216f, 400, _t.InkMuted, 21, 13);
-            lbl.HorizontalAlignment = HorizontalAlignment.Center;
-            _root.Add(lbl); _letterLabels[letter] = lbl;
+            var lbl = Ui.Text(letter.ToString(), 1869, ly - 1, 9.216f, 400, _t.InkMuted, 21, 13, HorizontalAlignment.Center);
+            lbl.PositionX -= hit.PositionX; lbl.PositionY -= hit.PositionY; hit.Add(lbl); _letterLabels[letter] = lbl; // web: the button holds its letter
             var ringL = Ring.Make(24, 24, 12, new Rgba(1, 1, 1)); ringL.PositionX = -5; ringL.PositionY = -5; ringL.Show(false); dot.Add(ringL);
             _side.Add(new Focusable
             {
-                Rect = () => new Box(1867.5f, cy - 12, 24, 24), Label = $"jump to {letter}".ToLowerInvariant(),
+                Rect = () => new Box(1857.5f, cy - 22, 44, 44), Label = $"jump to {letter}".ToLowerInvariant(),
                 Style = f => { ringL.Show(f); if (f) dot.Show(true); else if (letter != _activeLetter) dot.Show(false); },
                 Select = () => JumpTo(l),
             });
@@ -132,7 +134,7 @@ internal sealed class LibraryScreen : IPage
         if (l == _activeLetter) return;
         if (_letterDots.TryGetValue(_activeLetter, out var old)) { old.Show(false); _letterLabels[_activeLetter].TextColor = Ui.C(_t.InkMuted); }
         _activeLetter = l;
-        if (_letterDots.TryGetValue(l, out var dot)) { dot.Show(true); _letterLabels[l].TextColor = Ui.C(_t.OnAccent); }
+        if (_letterDots.TryGetValue(l, out var dot)) { dot.Show(true); _letterLabels[l].TextColor = Ui.C(_t.Bg); }
     }
 
     private async Task LoadAsync(int offset)
@@ -191,7 +193,7 @@ internal sealed class LibraryScreen : IPage
             new FilterSection("Order", new[] { "A-Z", "Z-A" }, _order == "asc" ? 0 : 1, i => ApplySort(_sort, i == 0 ? "asc" : "desc")),
             audioSection, subsSection,
         };
-        _filters = new FiltersDrawer(_env, "Library controls", sections, CloseFilters, Toast);
+        _filters = new FiltersDrawer(_env, "Library controls", sections, CloseFilters, Toast, _title + " display filters");
         LoadFacetsAsync(audioSection, subsSection);
         _root.Add(_filters.Root);
         _tile?.Show(false); // the drawer blurs what is behind it on web; nothing of the tile shows through
@@ -260,14 +262,14 @@ internal sealed class LibraryScreen : IPage
     {
         if (_focus < 0) return;
         // web: with the drawer open the card behind it loses its focus look
-        if (_views.TryGetValue(_focus, out var behind)) behind.SetFocused(false);
+        if (_views.TryGetValue(_focus, out var behind)) behind.SetFocused(false, keepInk: true);
         _drawer = new ActionsDrawer(_env, _items[_focus], () => { _root.Remove(_drawer!.Root); _drawer.Root.Dispose(); _drawer = null; if (_focus >= 0 && _views.TryGetValue(_focus, out var again)) again.SetFocused(true); }, msg => Toast(msg));
         _root.Add(_drawer.Root);
     }
 
     private void Toast(string text)
     {
-        var toast = Ui.Box(560, 960, 800, 56, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.96f), 28);
+        var toast = Ui.Box(560, 960, 800, 56, _t.SurfaceStrong.Mixed(0.96f), 28);
         toast.Add(Ui.Text(text, 0, 14, 14, 600, _t.Ink, 800, 28, HorizontalAlignment.Center));
         _root.Add(toast);
         var timer = new global::Tizen.NUI.Timer(2500);
@@ -281,7 +283,8 @@ internal sealed class LibraryScreen : IPage
         if (_filters is not null) return _filters.OnKey(key);
         if (_drawer is not null) return _drawer.OnKey(key);
         if (key == RemoteKey.SelectLong && _sideFocus < 0) { OpenDrawer(); return true; }
-        if (_items.Count == 0) return key is not (RemoteKey.Left or RemoteKey.Back);
+        if (_back.Focused) return _back.OnKey(key, LeaveBack);
+        if (_items.Count == 0) { if (key == RemoteKey.Up) { _back.Show(true); return true; } return key is not (RemoteKey.Left or RemoteKey.Back); }
         if (_sideFocus >= 0) return SideKey(key);
         var col = _focus % Columns;
         switch (key)
@@ -289,17 +292,25 @@ internal sealed class LibraryScreen : IPage
             case RemoteKey.Right: if (col < Columns - 1 && _focus + 1 < _items.Count) SetFocus(_focus + 1); else EnterSide(); return true;
             case RemoteKey.Left: if (col > 0) { SetFocus(_focus - 1); return true; } return false;
             case RemoteKey.Down: if (_focus + Columns < _items.Count) SetFocus(_focus + Columns); else if (_focus + 1 < _items.Count && _focus / Columns < (_items.Count - 1) / Columns) SetFocus(_items.Count - 1); return true;
-            case RemoteKey.Up: if (_focus >= Columns) SetFocus(_focus - Columns); return true;
+            case RemoteKey.Up: if (_focus >= Columns) SetFocus(_focus - Columns); else EnterBack(); return true;
             case RemoteKey.Select: _env.Navigate(HomeScreen.DetailRoute(_items[_focus])); return true;
         }
         return false;
     }
 
+    private void EnterBack()
+    {
+        if (_focus >= 0 && _views.TryGetValue(_focus, out var v)) v.SetFocused(false, keepInk: true);
+        _back.Show(true);
+    }
+
+    private void LeaveBack() { _back.Show(false); if (_focus >= 0) SetFocus(_focus); }
+
     private void EnterSide()
     {
         var cy = FocusCentreY; var best = 0;
         for (var i = 1; i < _side.Count; i++) if (Math.Abs(_side[i].Rect().CentreY - cy) < Math.Abs(_side[best].Rect().CentreY - cy)) best = i;
-        if (_focus >= 0 && _views.TryGetValue(_focus, out var v)) v.SetFocused(false);
+        if (_focus >= 0 && _views.TryGetValue(_focus, out var v)) v.SetFocused(false, keepInk: true);
         _sideFocus = best; _side[best].Style(true);
     }
 
@@ -333,7 +344,9 @@ internal sealed class LibraryScreen : IPage
         var card = _items[index];
         _panel.Show(card, kickerOverride: card.Kicker.Contains('·') ? card.Kicker[(card.Kicker.IndexOf('·') + 2)..] : card.Kicker, metaLead: HomeModel.MetaLead(card));
         _keyArt.Set(card.BackdropUrl);
-        SetActiveLetter(_works[index].SortTitle is { Length: > 0 } st ? st : card.Title);
+        // web: the rail follows the first visible row, not the focused card
+        var topIndex = Math.Clamp((int)Math.Floor(_scroll / RowPitch) * Columns, 0, _works.Count - 1);
+        SetActiveLetter(_works[topIndex].SortTitle is { Length: > 0 } st ? st : _items[topIndex].Title);
         if (index > _items.Count - 40 && _items.Count < _total) _ = LoadAsync(_items.Count);
     }
 

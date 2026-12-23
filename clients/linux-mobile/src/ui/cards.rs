@@ -1,6 +1,7 @@
 //! The one title card: 16:9 art with a caption, as the web's mobile layout draws it (140 wide on a 360 phone, two to a row in grids).
 use super::images::Images;
 use crate::api::Client;
+use crate::layout;
 use crate::model::Work;
 use gtk4::prelude::*;
 
@@ -143,24 +144,24 @@ pub fn card(imgs: &Images, work: &Work, o: CardOpts, on_open: impl Fn(&Work) + '
         ),
     }
     if let Some(p) = o.progress {
-        overlay.add_overlay(
-            &gtk4::ProgressBar::builder()
-                .fraction(p.clamp(0.0, 1.0))
-                .valign(gtk4::Align::End)
-                .css_classes(["pa-progress"])
-                .build(),
-        );
+        let bar = gtk4::ProgressBar::builder()
+            .fraction(p.clamp(0.0, 1.0))
+            .valign(gtk4::Align::End)
+            .accessible_role(gtk4::AccessibleRole::Img)
+            .css_classes(["pa-progress"])
+            .build();
+        overlay.add_overlay(&bar);
     }
     if o.unseen {
-        overlay.add_overlay(
-            &gtk4::Box::builder()
-                .css_classes(["pa-unseen"])
-                .halign(gtk4::Align::End)
-                .valign(gtk4::Align::Start)
-                .margin_top(7)
-                .margin_end(7)
-                .build(),
-        );
+        let dot = gtk4::Box::builder()
+            .accessible_role(gtk4::AccessibleRole::Img)
+            .css_classes(["pa-unseen"])
+            .halign(gtk4::Align::End)
+            .valign(gtk4::Align::Start)
+            .margin_top(7)
+            .margin_end(7)
+            .build();
+        overlay.add_overlay(&dot);
     }
     // A fixed art height (the web's 16:9 at card width); AspectFrame reported no height inside a button.
     overlay.set_size_request(-1, art_h);
@@ -172,7 +173,7 @@ pub fn card(imgs: &Images, work: &Work, o: CardOpts, on_open: impl Fn(&Work) + '
     col.append(&frame);
     let caption = gtk4::Box::builder()
         .orientation(gtk4::Orientation::Vertical)
-        .spacing(3)
+        .spacing(if o.meta.is_some() { 0 } else { 3 })
         .margin_top(11)
         .margin_bottom(0)
         .margin_start(2) // the web's caption sits 2 css px inside the art
@@ -204,6 +205,13 @@ pub fn card(imgs: &Images, work: &Work, o: CardOpts, on_open: impl Fn(&Work) + '
     }
     let b = gtk4::Button::builder()
         .child(&col)
+        .accessible_role(gtk4::AccessibleRole::Link)
+        // Library cards clip to their 12 px corners; Home cards let the caption hang below the box.
+        .overflow(if o.meta.is_some() {
+            gtk4::Overflow::Visible
+        } else {
+            gtk4::Overflow::Hidden
+        })
         .css_classes(["pa-card"])
         .halign(if o.width.is_some() {
             gtk4::Align::Start
@@ -212,6 +220,13 @@ pub fn card(imgs: &Images, work: &Work, o: CardOpts, on_open: impl Fn(&Work) + '
         })
         .valign(gtk4::Align::Start)
         .build();
+    layout::name(
+        &b,
+        &match &o.meta {
+            Some(m) => format!("{} {m}", work.title),
+            None => format!("Open {}", work.title),
+        },
+    );
     let w = work.clone();
     b.connect_clicked(move |_| on_open(&w));
     // Long-press opens the actions sheet.
@@ -227,4 +242,20 @@ pub fn card(imgs: &Images, work: &Work, o: CardOpts, on_open: impl Fn(&Work) + '
     });
     b.add_controller(press);
     b
+}
+
+/// The web draws the page's first card focused (title in pure white); a touch screen has no focus ring, so only the
+/// caption colour is applied.
+pub fn mark_lead(card: &gtk4::Button) {
+    let caption = card
+        .child()
+        .and_then(|c| c.first_child())
+        .and_then(|art| art.next_sibling())
+        .and_then(|cap| cap.first_child());
+    if let Some(title) = caption {
+        title.add_css_class("lead");
+        if let Some(meta) = title.next_sibling() {
+            meta.add_css_class("lead");
+        }
+    }
 }

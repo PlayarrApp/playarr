@@ -8,7 +8,10 @@
 // The device must already be signed in as the Device Test profile and out of touch mode (a fresh emulator boot is).
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { PNG } from "pngjs";
+import { checkLayout } from "../layout-check.mjs";
+import { basename, dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { guardAndroidDeviceAccount } from "../capture-state.mjs";
 
@@ -65,8 +68,10 @@ export function stableCaptureObservation(previous, current) {
     previous.marker === current.marker && previous.focus === current.focus);
 }
 
-export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, readinessTimeoutMs = 60_000, readinessPollMs = 3_000, clock = {}, env: envOverride = process.env, accountGuard = guardAndroidDeviceAccount, execute = run } = {}) {
+export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, readinessTimeoutMs: readinessTimeoutArg = 60_000, readinessPollMs = 3_000, clock = {}, env: envOverride = process.env, accountGuard = guardAndroidDeviceAccount, execute = run } = {}) {
   const env = envOverride, pkg = env.PARITY_PACKAGE ?? "io.playarr.mobile";
+  // A loaded host can need longer than a minute for the player route's artwork: PARITY_READINESS_TIMEOUT_MS raises the wait.
+  const readinessTimeoutMs = env.PARITY_READINESS_TIMEOUT_MS ? Number(env.PARITY_READINESS_TIMEOUT_MS) : readinessTimeoutArg;
   const adbBin = adbOverride ?? (env.ANDROID_HOME ? `${env.ANDROID_HOME}/platform-tools/adb` : "adb");
   // Injectable clock (tests): the readiness loop's deadline arithmetic then never depends on how long a real process took.
   const now = clock.now ?? Date.now;
@@ -120,7 +125,16 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
 
   const parityLines = async () => (await adb("logcat", "-d", "-s", "PlayarrParity:I")).split("\n").map((l) => l.replace(/^.*PlayarrParity: /, "")).filter(Boolean);
   // pause: the debug build pauses the player at 2 s (0:02, as the web ref; PARITY_PAUSE_AT_MS overrides), a still frame for the player-controls screen; off for playback cases.
+  // The software-GL emulator leaks about 190 MiB of host memory per app launch and wedges adb near its cgroup limit: every
+  // PARITY_EMU_RECYCLE_EVERY launches (default 8) PARITY_EMU_RECYCLE_CMD restarts it (app data and the sign-in survive).
+  let launches = 0;
+  const recycleEvery = Number(env.PARITY_EMU_RECYCLE_EVERY ?? 8);
   const launch = async (route, pause = true) => {
+    if (env.PARITY_EMU_RECYCLE_CMD && ++launches > recycleEvery) {
+      launches = 1;
+      const [cmd, ...rest] = env.PARITY_EMU_RECYCLE_CMD.split(" ");
+      await execBounded(cmd, rest, { timeoutMs: 420_000, label: "emulator recycle command" });
+    }
     await guardDeviceAccount();
     const requestedCaptureScreen = captureTarget ? (captureSurface ? "movies" : captureTarget) : null;
     captureScreen = requestedCaptureScreen ?? (["movies", "series", "music"].includes(route) ? route : null);
@@ -154,6 +168,79 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
   };
   // Each adb call gets the full command timeout: clamping it to the time left before a readiness deadline gave calls a few
   // milliseconds near the end, which a real process cannot meet (a flaky "timed out after 26ms").
+  // docs/parity/LAYOUT.md: the debug app writes its own layout (semantics tree: text style, glyph-run bounds, controls) in the same state as the screenshot.
+  // Asks the app for its layout and returns the document text, or null when none arrived.
+  const requestLayout = async (theme, screen) => {
+    const id = randomUUID().replace(/-/g, "");
+    await shell("run-as", pkg, "rm", "-f", "files/parity-layout.json").catch(() => {});
+    await shell("am", "broadcast", "-a", "io.playarr.mobile.PARITY_LAYOUT", "-p", pkg, "--es", "screen", screen, "--es", "theme", theme, "--es", "id", id, "--ez", "rendered", "true");
+    for (let i = 0; i < 20; i++) {
+      await sleep(500);
+      const json = await adb("exec-out", "run-as", pkg, "cat", "files/parity-layout.json").catch(() => "");
+      if (!json.startsWith("{")) continue;
+      // The export must be the one asked for: its id, screen and theme echo the request (a stale or foreign file is refused).
+      const doc = JSON.parse(json);
+      if (doc.captureId !== id || doc.screen !== screen || doc.theme !== theme) throw new Error(`layout export for ${theme}/${screen} is not the one requested (id ${doc.captureId}, ${doc.theme}/${doc.screen})`);
+      return json;
+    }
+    return null;
+  };
+  // Real-screen occlusion (docs/parity/LAYOUT.md): the app flags the elements that lie wholly inside a higher window's opaque container. Toggle and diff:
+  // hide every window below the top one, screenshot again, and keep a flagged element only if the pixels in its own rectangle changed (the lower window showed there).
+  const resolveCovered = async (layout, shown) => {
+    const flagged = layout.elements.filter((e) => e.covered);
+    const sameWindow = flagged.filter((e) => e.coverIds);
+    const windowLevel = flagged.filter((e) => !e.coverIds);
+    const img = PNG.sync.read(shown);
+    // Pixels of the element's own rectangle that differ between the screen as shown and the screen with something hidden.
+    const changedFraction = (e, other) => {
+      const x0 = Math.max(0, Math.floor(e.rect.x)), y0 = Math.max(0, Math.floor(e.rect.y));
+      const x1 = Math.min(img.width, Math.ceil(e.rect.x + e.rect.w)), y1 = Math.min(img.height, Math.ceil(e.rect.y + e.rect.h));
+      let changed = 0, total = 0;
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+        const i = (img.width * y + x) * 4;
+        total++;
+        if (Math.abs(img.data[i] - other.data[i]) + Math.abs(img.data[i + 1] - other.data[i + 1]) + Math.abs(img.data[i + 2] - other.data[i + 2]) > 24) changed++;
+      }
+      return total ? changed / total : 0;
+    };
+    const hiddenShot = async (windows, ids) => {
+      try {
+        await shell("am", "broadcast", "-a", "io.playarr.mobile.PARITY_COVER", "-p", pkg, "--ez", "on", windows ? "true" : "false", "--es", "ids", ids.length ? ids.join(",") : "none");
+        await sleep(800);
+        return PNG.sync.read(await grab());
+      } finally {
+        await shell("am", "broadcast", "-a", "io.playarr.mobile.PARITY_COVER", "-p", pkg, "--ez", "on", "false", "--es", "ids", "none");
+        await sleep(500);
+      }
+    };
+    const drop = new Set();
+    // Elements under a higher window: hide that window's cover (every lower window); an element whose own pixels do not change was not showing.
+    if (windowLevel.length) {
+      const bare = await hiddenShot(true, []);
+      for (const e of windowLevel) if (changedFraction(e, bare) === 0) drop.add(e);
+    }
+    // Elements under a later painted box of the same window: hide the covers' paint. Hiding must not remove an ancestor of a candidate in the same pass, so candidates are grouped.
+    const groups = [];
+    for (const e of sameWindow) {
+      const g = groups.find((g) => !e.coverIds.some((id) => g.members.some((m) => m.chainIds.includes(id))) && !g.hide.some((id) => e.chainIds.includes(id)));
+      if (g) { g.members.push(e); for (const id of e.coverIds) if (!g.hide.includes(id)) g.hide.push(id); }
+      else groups.push({ members: [e], hide: [...e.coverIds] });
+    }
+    for (const g of groups) {
+      const bare = await hiddenShot(false, g.hide);
+      for (const e of g.members) if (changedFraction(e, bare) >= 0.9) drop.add(e);
+    }
+    for (const e of layout.elements) { delete e.covered; delete e.coverIds; delete e.chainIds; }
+    // The screen must be back as it was, else the frame kept would not be the one described.
+    if (flagged.length && !(await grab()).equals(shown)) return false;
+    layout.elements = layout.elements.filter((e) => !drop.has(e));
+    layout.occluded = drop.size;
+    return true;
+  };
+  const grab = async () => env.PARITY_XDISPLAY
+    ? (await execBounded("import", ["-window", "root", "png:-"], { encoding: "buffer", maxBuffer: 64 << 20, env: { ...env, DISPLAY: env.PARITY_XDISPLAY }, label: "screen capture import" })).stdout
+    : (await execBounded(adbBin, ["exec-out", "screencap", "-p"], { encoding: "buffer", maxBuffer: 64 << 20, label: "adb exec-out screencap" })).stdout;
   const tree = async () => {
     try {
       await adbWithTimeout(commandTimeoutMs, "shell", "uiautomator", "dump", "/sdcard/parity-ui.xml");
@@ -254,7 +341,7 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
       const displaySize = requestedSurface ? await shell("wm", "size") : "";
       const displayWidth = requestedSurface ? Number(/Override size:\s*(\d+)x/.exec(displaySize)?.[1] ?? /Physical size:\s*(\d+)x/.exec(displaySize)?.[1]) : 0;
       const deadline = now() + readinessTimeoutMs;
-      let previous = "", previousMarker = "", stable = 0;
+      let previous = "", previousMarker = "", previousPosition = "", stable = 0, lastReason = "";
       while (now() < deadline) {
         const lines = await parityLines();
         if (phase === "capture") {
@@ -267,13 +354,18 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
           }) ?? "";
           const lastRouteLine = lines.findLast((line) => line.startsWith("route=")) ?? "";
           const currentRoute = /^route=(\S+)/.exec(lastRouteLine)?.[1]?.split("/")[0];
-          if (stableCaptureObservation(
-            { marker: previousMarker, focus: previous },
-            { ready: capture.ready, routeMatches: currentRoute === EXPECTED_ROUTE[target], marker: capture.marker, focus },
-          )) {
+          // The player's capture marker flips between ready and loading as the controls auto-hide, so it never repeats: the paused frame
+          // is the evidence instead. On the player route, the same focused control and the same paused position for three consecutive polls (the ready flag itself flips with the auto-hiding controls).
+          const playerPosition = target === "player-controls" ? lines.findLast((line) => line.startsWith("player positionMs="))?.slice(18) ?? "none" : null;
+          const steady = playerPosition !== null
+            ? Boolean(currentRoute === EXPECTED_ROUTE[target] && focus && playerPosition === String(env.PARITY_PAUSE_AT_MS ?? "2000") && playerPosition === previousPosition && focus === previous)
+            : stableCaptureObservation({ marker: previousMarker, focus: previous }, { ready: capture.ready, routeMatches: currentRoute === EXPECTED_ROUTE[target], marker: capture.marker, focus });
+          lastReason = !capture.ready ? capture.reason : !focus ? "no focused node" : currentRoute !== EXPECTED_ROUTE[target] ? `route ${currentRoute ?? "none"}` : playerPosition !== null ? `paused frame still moving (position ${previousPosition || "none"} then ${playerPosition}, focus ${focus === previous ? "held" : "changed"})` : focus !== previous ? "focus still changing" : "marker still changing";
+          if (steady) {
             stable += 1;
-            if (stable >= 2) return;
+            if (stable >= (playerPosition !== null ? 3 : 2)) return;
           } else stable = 0;
+          if (playerPosition !== null) previousPosition = playerPosition;
           previous = focus;
           previousMarker = capture.ready ? capture.marker : "";
           await sleep(Math.min(readinessPollMs, Math.max(0, deadline - now())));
@@ -300,7 +392,7 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
         previous = focus ?? "";
         await sleep(Math.min(readinessPollMs, Math.max(0, deadline - now())));
       }
-      throw new Error(`Android ${phase} readiness timed out without stable focused content`);
+      throw new Error(`Android ${phase} readiness timed out without stable focused content${lastReason ? ` (${lastReason})` : ""}`);
     },
     async setCaptureTarget(screen) {
       captureTarget = screen in EXPECTED_ROUTE ? screen : null;
@@ -336,7 +428,11 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
       theme = t;
       const xml = `<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="theme">${t === "light" ? "Light" : "Dark"}</string></map>`;
       await shell("am", "force-stop", pkg);
-      await shell(`run-as ${pkg} sh -c 'echo "${xml.replaceAll('"', '\\"')}" > shared_prefs/playarr_display.xml'`);
+      // run-as exits 255 while the just-stopped app's data dir is still being torn down on a loaded host (it ended a dpad run once): retry.
+      for (let attempt = 0; ; attempt++) {
+        try { await shell(`run-as ${pkg} sh -c 'echo "${xml.replaceAll('"', '\\"')}" > shared_prefs/playarr_display.xml'`); break; }
+        catch (e) { if (attempt >= 4) throw e; await sleep(1500); }
+      }
     },
     async home() { await launch("home"); await settled(); await relink("home", true); },
     async route(r) { const a = appRoute(r); await launch(a); await settled(); await relink(a, true); },
@@ -344,6 +440,17 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
       await guardDeviceAccount();
       await shell("input", "keyevent", ...(long ? ["--longpress"] : []), `KEYCODE_${KEYS[k]}`);
       await sleep(long ? 1500 : k === "select" || k === "back" ? 2500 : 600); // a page change takes a moment to settle focus
+      // A loaded host can still be mid-transition after the fixed wait, and the next key then lands on the old focus (the actions
+      // capture once opened the first card instead of the second). After select/back, wait until the focused node stops moving.
+      if (!long && (k === "select" || k === "back") && !clock.sleep) {
+        let last = null, same = 0;
+        for (let i = 0; i < 10 && same < 2; i++) {
+          const f = (((await tree()).match(/<node [^>]*>/g) ?? []).find((n) => attr(n, "focused") === "true" && bounds(n)[2] - bounds(n)[0] < 1900)) ?? "";
+          const sig = f ? `${attr(f, "bounds")}|${attr(f, "content-desc")}|${attr(f, "text")}` : "";
+          same = sig === last ? same + 1 : 0; last = sig;
+          if (same < 2) await sleep(400);
+        }
+      }
     },
     // The app's state in web terms, from the debug log lines (route, calendar view, Filters panel).
     async location() {
@@ -393,10 +500,35 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
       if (parityClock) await this.waitReady({ screen: captureSurface ?? captureScreen, phase: "capture" });
       const xml = await tree();
       if (/Try again|Sign in to Playarr|Scan the QR code/i.test(xml.replace(/<node [^>]*package="(?!io\.playarr)[^>]*>/g, ""))) throw new Error("signed out or error screen");
-      const png = env.PARITY_XDISPLAY
-        ? (await execBounded("import", ["-window", "root", "png:-"], { encoding: "buffer", maxBuffer: 64 << 20, env: { ...env, DISPLAY: env.PARITY_XDISPLAY }, label: "screen capture import" })).stdout
-        : (await execBounded(adbBin, ["exec-out", "screencap", "-p"], { encoding: "buffer", maxBuffer: 64 << 20, label: "adb exec-out screencap" })).stdout;
-      writeFileSync(file, png);
+      // One frame: a screenshot before and after the layout request must be byte-identical, so the layout describes exactly the pixels kept.
+      const theme = basename(dirname(file)), screen = basename(file, ".png");
+      const layoutFile = join(dirname(dirname(file)), "layout", theme, `${screen}.json`);
+      rmSync(layoutFile, { force: true });
+      const why = [];
+      // The paused player frame can take a while to composite on a loaded host (light player-controls stayed black for six tries): it gets more tries.
+      for (let attempt = 0; attempt < (screen === "player-controls" ? 30 : 6); attempt++) {
+        const before = await grab();
+        const json = env.PARITY_LAYOUT !== "0" ? await requestLayout(theme, screen) : "";
+        if (json === null) { why.push("no layout"); continue; }
+        const after = await grab();
+        if (!before.equals(after)) { why.push("frame moved"); await sleep(500); continue; }
+        // The player frame may not be composited yet (the video surface shows black): a capture of the paused frame is retried until the frame is there.
+        if (screen === "player-controls") {
+          const img = PNG.sync.read(before);
+          let sum = 0;
+          for (let i = 0; i < img.data.length; i += 4) sum += img.data[i] + img.data[i + 1] + img.data[i + 2];
+          if (sum / (img.data.length / 4) < 12) { why.push("black frame"); await sleep(1000); continue; }
+        }
+        const layout = json ? JSON.parse(json) : null;
+        if (layout && !(await resolveCovered(layout, before))) { why.push("covered check"); await sleep(500); continue; }
+        writeFileSync(file, before);
+        if (layout) {
+          mkdirSync(dirname(layoutFile), { recursive: true });
+          writeFileSync(layoutFile, JSON.stringify(checkLayout(layout, theme)));
+        }
+        return;
+      }
+      throw new Error(`no stable frame with a layout export for ${theme}/${screen} (${why.join(", ")})`);
     },
     // Plays media file `c.file` through the player route and watches the position the debug log reports.
     async play(c, expect) {

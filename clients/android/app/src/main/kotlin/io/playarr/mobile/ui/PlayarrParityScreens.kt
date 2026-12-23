@@ -1,5 +1,8 @@
 package io.playarr.mobile.ui
 
+import io.playarr.shared.designsystem.page.parityShape
+import io.playarr.shared.designsystem.page.parityBox
+import io.playarr.shared.designsystem.page.parityBackground
 import io.playarr.shared.designsystem.page.mediaCardLift
 import io.playarr.shared.designsystem.page.PlayarrPageBody
 import io.playarr.shared.designsystem.page.PlayarrPageLayout
@@ -25,7 +28,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.border
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -35,6 +38,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -91,8 +95,8 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import io.playarr.shared.designsystem.page.Surface
+import io.playarr.shared.designsystem.page.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -121,7 +125,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -442,7 +451,7 @@ internal fun ExperiencePlaylistsScreen(
     Box(Modifier.fillMaxSize()) {
         PlayarrPageLayout(
             pageId = PlayarrPageId.Playlists,
-            header = playarrPageHeader(title = playarrString(PlayarrString.PlaylistsTitle), onBack = { navController.openExperienceTopLevel("home") }, filters = PlayarrFilterAction(
+            header = playarrPageHeader(title = playarrString(PlayarrString.PlaylistsTitle), backLabel = playarrString(PlayarrString.CommonBackToHome), onBack = { navController.openExperienceTopLevel("home") }, filters = PlayarrFilterAction(
                 label = playarrString(PlayarrString.LibraryFilters),
                 onClick = { filtering = true },
                 active = filtering,
@@ -1913,20 +1922,13 @@ private fun TelevisionProfilesStage(
     val language = LocalPlayarrLanguage.current
     Box(Modifier.fillMaxSize()) {
         // Web keeps the Playarr mark at the top left of the profile picker, where the shell draws it.
-        PlayarrLogo(Modifier.align(Alignment.TopStart).padding(start = 59.dp, top = 60.dp))
-        // `.profile-clients-link`: the glass pill bottom right (web shows it on every TV client).
-        // Tablet web (1280 x 800 refs) shows no Clients link.
-        if (LocalStageScale.current == 1f) ProfilesGlassPill(onClick = onClients, modifier = Modifier.align(Alignment.BottomEnd).padding(end = 50.dp, bottom = 34.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(playarrString(PlayarrString.ProfilesClients), color = WebInkSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                Text("\u2192", color = WebInkSoft, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            }
-        }
+        ShellLogo(Modifier.align(Alignment.TopStart))
+        // Web's `.profile-clients-link` renders only when the client platform is "web": the Android TV web ref has no Clients pill.
         // `.profiles-heading`
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = if (LocalStageScale.current != 1f) 183.dp else 162.dp)
+                .padding(top = if (LocalStageScale.current != 1f) 179.25.dp else 162.dp)
                 .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1946,7 +1948,7 @@ private fun TelevisionProfilesStage(
                 fontWeight = FontWeight.Medium,
                 letterSpacing = (-5.806).sp,
                 lineHeight = 76.6.sp,
-                modifier = Modifier.padding(top = 7.2.dp).offset(y = (-16).dp),
+                modifier = Modifier.padding(top = 7.2.dp).offset(x = 3.5.dp, y = if (LocalStageScale.current != 1f) (-11.75).dp else (-17.25).dp).semantics { heading() },
             )
         }
 
@@ -1956,7 +1958,7 @@ private fun TelevisionProfilesStage(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .padding(top = if (LocalStageScale.current != 1f) 432.4.dp else 382.4.dp)
+                .padding(top = if (LocalStageScale.current != 1f) 427.5.dp else 382.4.dp)
                 .height(420.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
@@ -2076,19 +2078,21 @@ private fun TelevisionProfilesStage(
         @Composable fun UpdateColumn() = Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .padding(start = if (tabletUpdate) 38.dp else 40.dp, bottom = if (tabletUpdate) 24.5.dp else 36.dp),
+                .padding(start = if (tabletUpdate) 38.dp else 49.dp, bottom = if (tabletUpdate) 24.5.dp else 30.5.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (updateControl.available) {
                 ProfilesGlassPill(
                     onClick = updateControl.check,
                     enabled = !busy,
+                    modifier = Modifier.parityShape(999f),
                 ) {
                     Text(
                         label,
                         color = WebInkSoft,
-                        fontSize = if (tabletUpdate) 8.sp else 11.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = if (tabletUpdate) 8.sp else 10.752.sp,
+                        fontWeight = if (tabletUpdate) FontWeight.Bold else FontWeight(720),
+                        modifier = Modifier,
                     )
                 }
                 if (event is AndroidUpdateEvent.Error) {
@@ -2137,10 +2141,9 @@ private fun MobileProfilesStage(
         PhoneProfilesHeading(playarrString(PlayarrString.ProfilesTitle), playarrString(PlayarrString.ProfilesHeading))
         // `.profiles-row`: from inset + 150 px down, scrolls sideways and clips what grows past its top edge.
         Box(Modifier.fillMaxSize().padding(top = topInset + 150.dp).clipToBounds()) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(start = 28.dp, end = 28.dp, top = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(22.dp),
-                verticalAlignment = Alignment.Top,
+            WebCssRow(
+                28f, 28f, listOf(156f), 22f,
+                Modifier.horizontalScroll(rememberScrollState()).padding(top = 18.dp),
             ) {
                 profiles.forEach { profile ->
                     PhoneProfileChoice(
@@ -2196,9 +2199,9 @@ private fun BoxScope.ProfilesStageChrome(tablet: Boolean = false) {
     Row(
         modifier = Modifier
             .align(Alignment.TopEnd)
-            .padding(end = if (tablet) 28.5.dp else 42.dp, top = if (tablet) 37.dp else 50.dp)
+            .padding(end = if (tablet) 28.1.dp else 42.dp, top = if (tablet) 36.8.dp else 50.dp)
             .zIndex(3f),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (tablet) 10.3.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ProfilesChromeThemeDropdown(display)
@@ -2222,6 +2225,7 @@ internal fun ProfilesChromeThemeDropdown(display: PlayarrDisplayPreferences, web
             leading = { ProfilesThemeIcon(WebInkMuted) },
             onClick = { expanded = !expanded },
             webPhone = webPhone,
+            exportLabel = playarrString(PlayarrString.SettingsThemeNamed, "name" to label),
         )
         androidx.compose.material3.DropdownMenu(
             expanded = expanded,
@@ -2294,6 +2298,7 @@ private fun ProfilesChromeTrigger(
     leading: @Composable () -> Unit,
     onClick: () -> Unit,
     webPhone: Boolean = false,
+    exportLabel: String? = null,
 ) {
     Surface(
         onClick = onClick,
@@ -2304,25 +2309,27 @@ private fun ProfilesChromeTrigger(
             // A fixed width on TV: the label row fills the trigger, so a min width alone let the first select take the whole row.
             .then(if (webPhone) Modifier else Modifier.width(minWidth))
             .height(48.dp)
-            .scale(if (expanded) 1.02f else 1f),
+            .scale(if (expanded) 1.02f else 1f)
+            .semantics { contentDescription = exportLabel ?: label },
     ) {
         Row(
-            (if (webPhone) Modifier else Modifier.fillMaxWidth()).padding(horizontal = 18.dp),
+            // Web `.chrome-select`: 1 px border plus 18.4 px padding, the 16 px icon and the label 9.6 px apart.
+            (if (webPhone) Modifier else Modifier.fillMaxWidth()).padding(horizontal = if (webPhone) 19.dp else 19.4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (webPhone) 10.dp else 9.6.dp),
         ) {
             leading()
             Text(
                 label,
                 color = WebInk,
-                fontSize = if (webPhone) 11.52.sp else 11.5.sp,
-                lineHeight = if (webPhone) 17.28.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
-                fontWeight = if (webPhone) FontWeight(720) else FontWeight.Bold,
-                style = if (webPhone) WebTextStyle else androidx.compose.ui.text.TextStyle.Default,
+                fontSize = 11.52.sp,
+                lineHeight = 17.28.sp,
+                fontWeight = FontWeight(720),
+                style = WebTextStyle,
                 maxLines = 1,
                 modifier = Modifier.weight(1f, fill = !webPhone),
             )
-            Canvas(Modifier.size(12.dp).rotate(if (expanded) 180f else 0f)) {
+            Canvas(Modifier.size(12.dp).rotate(if (expanded) 180f else 0f).parityBox("image")) {
                 val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val s = size.width / 24f
                 val path = Path().apply {
@@ -2338,7 +2345,7 @@ private fun ProfilesChromeTrigger(
 
 @Composable
 private fun ProfilesThemeIcon(color: Color) {
-    Canvas(Modifier.size(16.dp)) {
+    Canvas(Modifier.size(16.dp).parityBox("image")) {
         val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
         val s = size.width / 24f
         drawCircle(color = color, radius = 4f * s, center = Offset(12f * s, 12f * s), style = stroke)
@@ -2359,7 +2366,7 @@ private fun ProfilesThemeIcon(color: Color) {
 
 @Composable
 private fun ProfilesGlobeIcon(color: Color) {
-    Canvas(Modifier.size(16.dp)) {
+    Canvas(Modifier.size(16.dp).parityBox("image")) {
         val stroke = Stroke(width = 1.8.dp.toPx(), cap = StrokeCap.Round)
         val s = size.width / 24f
         drawCircle(color, radius = 8.5f * s, center = Offset(12f * s, 12f * s), style = stroke)
@@ -2426,8 +2433,8 @@ private fun ProfileChoice(
     avatarFocus: androidx.compose.ui.focus.FocusRequester? = null,
 ) {
     // Web `.profile-choice` flex-basis clamp(160px, 13vw, 244px): 13vw is 249.6 at 1920, so 244.
-    val cardWidth = if (isTelevision) 244.dp else 148.dp
-    val avatarSize = if (isTelevision) (if (LocalStageScale.current != 1f) 249.dp else 244.dp) else 132.dp
+    val cardWidth = if (isTelevision) (if (LocalStageScale.current != 1f) 249.6.dp else 244.dp) else 148.dp
+    val avatarSize = if (isTelevision) (if (LocalStageScale.current != 1f) 249.6.dp else 244.dp) else 132.dp
     val avatarDescription = playarrString(
         if (profile.isCurrent) PlayarrString.ProfilesAvatarLabelCurrent else PlayarrString.ProfilesAvatarLabel,
         "name" to profile.displayName,
@@ -2456,7 +2463,7 @@ private fun ProfileChoice(
                 // Web: DOWN from the selected profile reaches its first action, the settings button.
                 .then(if (selected) Modifier.focusProperties { down = settingsFocus } else Modifier)
                 .size(avatarSize)
-                .semantics { contentDescription = avatarDescription }
+                .clearAndSetSemantics { } // the merged profile button above carries the name, role and click action
                 // On TV the outer shadow layer owns the scale; phone keeps the original avatar modifier chain.
                 .then(if (isTelevision) Modifier else Modifier.scale(if (selected) 1.035f else 1f))
                 .then(
@@ -2490,6 +2497,8 @@ private fun ProfileChoice(
                     userId = profile.id,
                     preference = avatar,
                     modifier = Modifier.fillMaxSize(),
+                    artworkInset = 1.dp,
+                    artworkModifier = Modifier.parityBox("image"),
                 )
                 if (profile.pinLocked) {
                     Icon(
@@ -2506,14 +2515,20 @@ private fun ProfileChoice(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(cardWidth)
+            .then(if (isTelevision) Modifier.offset(y = 1.9.dp) else Modifier)
             .then(lift)
+            // Web: the button is the avatar plus its two text lines (the actions below are separate controls).
+            
             .onFocusChanged { if (it.isFocused) onFocus() },
     ) {
+        // Web: the profile button is the avatar plus its name and status lines (the actions below are separate controls): one merged control with the avatar label.
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.semantics(mergeDescendants = true) { contentDescription = avatarDescription; role = androidx.compose.ui.semantics.Role.Button; if (isTelevision) focused = avatarFocused; if (enabled) onClick { onClick(); true } }) {
         if (isTelevision) {
             WebShadowedBox(
                 shadows = avatarShadows,
                 shape = CircleShape,
-                modifier = Modifier.size(avatarSize).graphicsLayer { scaleX = if (selected) 1.035f else 1f; scaleY = scaleX },
+                modifier = Modifier.size(avatarSize).graphicsLayer { scaleX = if (selected) 1.035f else 1f; scaleY = scaleX }
+                    .parityBox("container", radius = 999f),
                 focusGlow = avatarFocused,
             ) { avatarSurface() }
         } else {
@@ -2528,7 +2543,7 @@ private fun ProfileChoice(
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier
-                .padding(top = if (isTelevision) (if (LocalStageScale.current != 1f) 13.6.dp else 8.8.dp) else 12.dp)
+                .padding(top = if (isTelevision) (if (LocalStageScale.current != 1f) 13.6.dp else 9.64.dp) else 12.dp)
                 .fillMaxWidth(),
         )
         if (!serverLabel.isNullOrBlank()) {
@@ -2555,15 +2570,16 @@ private fun ProfileChoice(
             fontSize = if (isTelevision) 9.408.sp else 8.sp,
             fontWeight = if (isTelevision) FontWeight(690) else FontWeight.Bold,
             letterSpacing = if (isTelevision) 0.423.sp else 0.6.sp,
-            modifier = Modifier.padding(top = if (isTelevision) 8.8.dp else 4.dp),
+            modifier = Modifier.padding(top = if (isTelevision) (if (LocalStageScale.current != 1f) 9.8.dp else 4.33.dp) else 4.dp),
         )
+        }
         if (selected) {
           // Tablet web draws the action pills in css px (44 css tall).
           val tabletActions = LocalStageScale.current != 1f
           @Composable fun ActionRow() {
             // Web `.profile-actions`
             Row(
-                modifier = Modifier.padding(top = if (tabletActions) 20.dp else if (isTelevision) 11.2.dp else 18.dp),
+                modifier = Modifier.padding(top = if (tabletActions) 20.dp else if (isTelevision) 15.8.dp else 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(if (isTelevision) 8.8.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2575,28 +2591,30 @@ private fun ProfileChoice(
                     color = WebSurfaceStrong.copy(alpha = 0.64f),
                     border = BorderStroke(1.dp, WebInkMuted.copy(alpha = 0.35f)),
                     modifier = Modifier.size(44.dp).focusRequester(settingsFocus).focusProperties { down = FocusRequester.Cancel } // web: nothing below the actions
+                        .parityShape(999f)
                         .semantics { contentDescription = settingsLabel },
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        ProfilesSettingsIcon(ProfilesBrandRose)
+                        ProfilesSettingsIcon(ProfilesBrandRose, Modifier.parityBox("image"))
                     }
                 }
                 onSignOut?.let { action ->
                     // `.profile-sign-out-button`
+                    val signOutName = playarrString(PlayarrString.ProfilesSignOutFor, "name" to profile.displayName)
                     Surface(
                         onClick = action,
                         enabled = enabled,
                         shape = CircleShape,
                         color = WebSurfaceStrong.copy(alpha = 0.64f),
                         border = BorderStroke(1.dp, WebInkMuted.copy(alpha = 0.35f)),
-                        modifier = Modifier.heightIn(min = 44.dp),
+                        modifier = Modifier.heightIn(min = 44.dp).parityShape(999f).semantics { contentDescription = signOutName },
                     ) {
                         Row(
-                            Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            Modifier.padding(start = if (isTelevision) 17.dp else 16.dp, end = if (isTelevision) 17.dp else 16.dp, top = 10.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTelevision) 7.2.dp else 8.dp),
                         ) {
-                            ProfilesSignOutIcon(WebInkSoft)
+                            ProfilesSignOutIcon(WebInkSoft, Modifier.parityBox("image"))
                             Text(
                                 playarrString(PlayarrString.ProfilesSignOut),
                                 color = WebInkSoft,
@@ -2608,7 +2626,10 @@ private fun ProfileChoice(
                 }
             }
           }
-          if (tabletActions) UnstagedForWebCssPx { ActionRow() } else ActionRow()
+          // Web draws the action pills at their own 44 px: no minimum touch target, and not scaled with the lifted card.
+          androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentSize provides (if (isTelevision) androidx.compose.ui.unit.Dp.Unspecified else androidx.compose.material3.LocalMinimumInteractiveComponentSize.current)) {
+              if (tabletActions) UnstagedForWebCssPx { ActionRow() } else if (!isTelevision) ActionRow() else Box(Modifier.graphicsLayer { scaleX = 1f / 1.045f; scaleY = 1f / 1.045f; translationX = 0f }) { ActionRow() }
+          }
         }
     }
 }
@@ -2621,8 +2642,8 @@ private fun AddProfileChoice(
     onFocus: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val cardWidth = if (isTelevision) 244.dp else 148.dp
-    val avatarSize = if (isTelevision) 244.dp else 132.dp
+    val cardWidth = if (isTelevision) (if (LocalStageScale.current != 1f) 249.6.dp else 244.dp) else 148.dp
+    val avatarSize = if (isTelevision) (if (LocalStageScale.current != 1f) 249.6.dp else 244.dp) else 132.dp
     // Draw-only lift: an offset would change the bounds focus search measures.
     val lift = if (selected) Modifier.graphicsLayer { translationY = -8.dp.toPx(); scaleX = 1.045f; scaleY = 1.045f } else Modifier
     var addFocused by remember { mutableStateOf(false) }
@@ -2668,7 +2689,8 @@ private fun AddProfileChoice(
                         )
                     }
                 }
-                .clickable(enabled = enabled, onClick = onClick),
+                .clickable(enabled = enabled, onClick = onClick)
+                .clearAndSetSemantics { }, // the merged add-profile button carries the name, role and click action
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -2683,14 +2705,16 @@ private fun AddProfileChoice(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .width(cardWidth)
+            .then(if (isTelevision) Modifier.offset(y = 1.2.dp) else Modifier)
             .then(lift)
+            .semantics(mergeDescendants = true) { role = androidx.compose.ui.semantics.Role.Button; if (isTelevision) focused = addFocused; if (enabled) onClick { onClick(); true } }
             .onFocusChanged { addFocused = it.hasFocus; if (it.hasFocus) onFocus() },
     ) {
         if (isTelevision) {
             WebShadowedBox(
                 shadows = if (addFocused) listOf(WebShadow(22.dp, 52.dp, Color(0xFF1F0E14).copy(alpha = 0.28f))) else emptyList(),
                 shape = CircleShape,
-                modifier = Modifier.size(avatarSize),
+                modifier = Modifier.size(avatarSize).parityBox("container", radius = 999f),
                 focusGlow = addFocused,
             ) { addAvatar() }
         } else {
@@ -2710,15 +2734,15 @@ private fun AddProfileChoice(
             fontWeight = if (isTelevision) FontWeight(690) else FontWeight.Bold,
             letterSpacing = if (isTelevision) 0.423.sp else 0.6.sp,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = if (isTelevision) 8.8.dp else 4.dp),
+            modifier = Modifier.padding(top = if (isTelevision) 4.5.dp else 4.dp).fillMaxWidth(),
         )
     }
 }
 
 /** Web `SettingsIcon` stroke gear. */
 @Composable
-internal fun ProfilesSettingsIcon(color: Color) {
-    Canvas(Modifier.size(18.dp)) {
+internal fun ProfilesSettingsIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(18.dp)) {
         val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val s = size.width / 24f
         drawCircle(color, radius = 3f * s, center = Offset(12f * s, 12f * s), style = stroke)
@@ -2771,8 +2795,8 @@ internal fun ProfilesSettingsIcon(color: Color) {
 
 /** Web `SignOutIcon` door + arrow. */
 @Composable
-internal fun ProfilesSignOutIcon(color: Color) {
-    Canvas(Modifier.size(18.dp)) {
+internal fun ProfilesSignOutIcon(color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier.size(18.dp)) {
         val stroke = Stroke(width = 1.7.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
         val s = size.width / 24f
         // Door frame: M10 5H5v14h5
@@ -3245,7 +3269,7 @@ internal fun ExperienceParitySettingsScreen(
         androidx.compose.runtime.CompositionLocalProvider(io.playarr.shared.designsystem.page.LocalPlayarrBackFocus provides (if (LocalStageScale.current != 1f) tabletBackFocus else null)) {
         PlayarrPageLayout(
             pageId = PlayarrPageId.Settings,
-            header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), onBack = onBack, backActive = true),
+            header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), onBack = onBack, backActive = true, backLabel = playarrString(PlayarrString.ProfilesSettings), backAsButton = true),
             body = PlayarrPageBody.Bleed,
         ) {
             TvSettingsBody(
@@ -3268,11 +3292,11 @@ internal fun ExperienceParitySettingsScreen(
     }
     PlayarrPageLayout(
         pageId = PlayarrPageId.Settings,
-        header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), onBack = { if (!wideScreen && picked != null) picked = null else onBack() }, subtitle = if (showIndex) null else playarrString(section.label).uppercase(LocalPlayarrLanguage.current.locale), largeTitle = showIndex),
+        header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), backLabel = playarrString(PlayarrString.ProfilesSettings), backAsButton = true, onBack = { if (!wideScreen && picked != null) picked = null else onBack() }, subtitle = if (showIndex) null else playarrString(section.label).uppercase(LocalPlayarrLanguage.current.locale), largeTitle = showIndex),
         body = if (!showIndex) PlayarrPageBody.Panel else PlayarrPageBody.Bleed,
     ) {
     if (showIndex) {
-        PhoneSettingsIndex(onOpen = { picked = it })
+        PhoneSettingsIndex(isAdmin = viewModel.isAdmin.collectAsState().value, onOpen = { picked = it })
         return@PlayarrPageLayout
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -3864,7 +3888,7 @@ private fun SettingsServerSection(
             Column(Modifier.width(900.dp).background(line).padding(1.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 servers.forEach { server ->
                     Row(
-                        Modifier.fillMaxWidth().background(TvSettingsPalette.listBackground).padding(horizontal = 18.4.dp, vertical = 16.dp),
+                        Modifier.fillMaxWidth().parityBackground("container", TvSettingsPalette.listBackground).padding(horizontal = 18.4.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.2.dp)) {
@@ -4271,19 +4295,20 @@ private fun TvSettingsBody(
             ),
         ),
     ) {
-        // Web (#1299): the section is the page header subtitle, wrapped under the title behind a 1 px rule as wide as the title,
-        // in the page ink (not pink). shortcut: the rule is the English "Preferences" title's width, measure the title when localised titles differ.
-        Box(Modifier.offset(x = 226.6.dp, y = 112.dp).width(163.4.dp).height(1.dp).background(TvSettingsPalette.inputBorder))
+        // Web (#1299): the section is the page header subtitle, wrapped under the title in the page ink (not pink). The 1 px rule web draws under the title is as wide
+        // as the title; its width would have to be measured from the localised title, so it is not drawn until that measurement exists (no English-title width is assumed).
+        val ku = if (tablet) 1f / stage else 1f
         Text(
             playarrString(section.label).uppercase(locale),
             color = io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.ink,
-            fontSize = 11.136.sp, fontWeight = FontWeight(680), letterSpacing = 0.501.sp, lineHeight = 16.704.sp, style = cssLine(),
-            modifier = Modifier.offset(x = 226.6.dp, y = 117.7.dp),
+            fontSize = if (tablet) (9.92f * ku).sp else 11.136.sp, fontWeight = FontWeight(680), letterSpacing = if (tablet) (0.045f * 9.92f * ku).sp else 0.501.sp, lineHeight = if (tablet) (14f * ku).sp else 16.704.sp, style = cssLine(),
+            modifier = Modifier.offset(x = if (tablet) (178.31f * ku).dp else 226.6.dp, y = if (tablet) (98.58f * ku).dp else 117.7.dp),
         )
         val isAdmin by viewModel.isAdmin.collectAsState()
         LazyColumn(
             // Padding, not offset: the list must end at the screen edge so rows past it (11 sections) scroll into view.
-            Modifier.padding(start = playarrPageMetrics(true).start + (if (tablet) 23.dp else 0.dp), top = listTop).width(if (tablet) 432.dp else 480.dp).fillMaxHeight(),
+            // Tablet web: the 304 css px list starts at x 118.95 (css px, drawn at 1 / stage scale).
+            Modifier.padding(start = if (tablet) (118.95f / stage).dp else playarrPageMetrics(true).start, top = listTop).width(if (tablet) (304f / stage).dp else 470.dp).fillMaxHeight(),
         ) {
             // Web lists the admin-only sections (request latency) only for administrators and keeps every section's number.
             val rows = entries.mapIndexed { number, row -> number to row.first }
@@ -4291,30 +4316,34 @@ private fun TvSettingsBody(
             itemsIndexed(rows) { index, (number, candidate) ->
                 var focused by remember { mutableStateOf(false) }
                 val selected = candidate == section
+                val rowName = settingsSectionNumber(number) + " " + playarrString(candidate.label)
                 Box(
                     Modifier
                         .fillMaxWidth()
                         .height(rowHeight)
                         .then(if (index == 0) Modifier.focusRequester(firstRow) else Modifier)
                         // Web: the focused or selected section row takes the grey fill; the focus indicator is the fill, no outline.
-                        .background(if (selected || focused) TvSettingsPalette.selectedRow else TvSettingsPalette.listBackground)
+                        .parityBackground("container", if (selected || focused) TvSettingsPalette.selectedRow else TvSettingsPalette.listBackground)
+                        
                         .onFocusChanged { focused = it.isFocused; if (it.isFocused) onPick(candidate) }
+                        .semantics { contentDescription = rowName }
                         .clickable { onPick(candidate) },
                 ) {
+                    val u = if (tablet) 1f / stage else 1f
                     Text(
                         settingsSectionNumber(number),
-                        color = WebInkMuted, fontSize = 9.92.sp, fontWeight = FontWeight(760), lineHeight = 11.sp, style = cssLine(),
-                        modifier = Modifier.offset(x = if (tablet) 15.5.dp else 32.dp, y = 27.dp),
+                        color = if (tablet) WebInk else WebInk, fontSize = if (tablet) (9.92f * u).sp else 9.92.sp, fontWeight = FontWeight(760), lineHeight = if (tablet) (14f * u).sp else 11.sp, style = cssLine(),
+                        modifier = Modifier.offset(x = if (tablet) (25.6f * u).dp else 32.dp, y = if (tablet) (21.52f * u).dp else 27.dp),
                     )
                     Text(
                         playarrString(candidate.label),
-                        color = WebInk, fontSize = if (tablet) 30.5.sp else 29.6.sp, fontWeight = FontWeight(480), lineHeight = 33.sp, letterSpacing = (-0.9).sp, style = cssLine(),
-                        modifier = Modifier.align(Alignment.CenterStart).padding(start = if (tablet) 94.3.dp else 92.dp).offset(y = (-1).dp),
+                        color = WebInk, fontSize = if (tablet) (20.48f * u).sp else 29.6.sp, fontWeight = FontWeight(480), lineHeight = if (tablet) (28f * u).sp else 33.sp, letterSpacing = if (tablet) (-0.0355f * 20.48f * u).sp else (-1.05f).sp, style = cssLine(),
+                        modifier = Modifier.align(Alignment.CenterStart).padding(start = if (tablet) (78.07f * u).dp else 92.dp).offset(y = if (tablet) (-0.36f * u).dp else (-1).dp),
                     )
                     Text(
                         "\u2192",
-                        color = if (selected) WebInk else WebInkMuted, fontSize = 20.8.sp, lineHeight = 23.sp, style = cssLine(),
-                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = (if (selected) 27.dp else 32.dp) + (if (tablet) 6.dp else 0.dp)).offset(y = (-2).dp),
+                        color = if (selected) WebInk else WebInkMuted, fontSize = if (tablet) (20.8f * u).sp else 20.8.sp, lineHeight = if (tablet) (28f * u).sp else 23.sp, style = cssLine(),
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = if (tablet) ((if (selected) 20.6f else 25.6f) * u).dp else (if (selected) 27.dp else 32.dp)).offset(y = if (tablet) (-0.6f * u).dp else (-2).dp),
                     )
                 }
             }
@@ -4332,8 +4361,10 @@ private fun TvSettingsBody(
             ),
         ) {
         androidx.compose.material3.ProvideTextStyle(outerTextStyle) {
+        // Web TV: the settings panel is its own box from x 672 to the screen edge; the section column sits 102 px inside it.
+        Box(if (tablet) Modifier else Modifier.offset(x = 672.dp).width(1248.dp).fillMaxHeight()) {
         Column(
-            Modifier.offset(x = if (tablet) 817.dp else 774.dp, y = if (tablet) 248.dp else 212.dp).width(995.dp),
+            if (tablet) Modifier.offset(x = 817.dp, y = 248.dp).width(995.dp) else Modifier.padding(start = 102.dp, top = 210.dp).width(1042.3.dp),
         ) {
             when (val current = state) {
                 ParityLoad.Loading -> CircularProgressIndicator(color = WebAccent)
@@ -4354,6 +4385,7 @@ private fun TvSettingsBody(
                     )
                 }
             }
+        }
         }
         }
         }
@@ -4407,7 +4439,7 @@ private fun TvFieldLabel(text: String) {
 internal fun TvPrimaryPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, height: Int = 50) {
     val fill = if (webIsDark) Color(0xFFDFDCDD) else Color(0xFF675961)
     val ink = if (webIsDark) Color(0xFF151315) else Color.White
-    androidx.compose.material3.Surface(
+    io.playarr.shared.designsystem.page.Surface(
         onClick = onClick, enabled = enabled, shape = CircleShape,
         color = if (enabled) fill else fill.copy(alpha = 0.4f), contentColor = ink,
         modifier = modifier.height(height.dp),
@@ -4438,7 +4470,7 @@ internal fun TvNativeCheckbox(checked: Boolean, onToggle: () -> Unit, modifier: 
 /** Web `.btn-secondary` at the 58 px size: a surface pill with a line border and 14.72 px text. */
 @Composable
 internal fun TvSecondaryPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, height: Int = 58) {
-    androidx.compose.material3.Surface(
+    io.playarr.shared.designsystem.page.Surface(
         onClick = onClick, enabled = enabled, shape = CircleShape, color = TvSettingsPalette.listBackground,
         contentColor = if (enabled) WebInkSoft else WebInkMuted.copy(alpha = 0.6f),
         border = androidx.compose.foundation.BorderStroke(1.dp, if (enabled) WebPillBorder else TvSettingsPalette.cellBorder), modifier = modifier.height(height.dp),
@@ -4469,7 +4501,7 @@ internal fun <T> TvSelectField(choices: List<Pair<T, String>>, selected: T, onSe
 
 @Composable
 private fun TvOutlinedPill(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, height: Int = 38) {
-    androidx.compose.material3.Surface(
+    io.playarr.shared.designsystem.page.Surface(
         onClick = onClick, shape = CircleShape, color = WebSurface, contentColor = WebInkSoft,
         border = androidx.compose.foundation.BorderStroke(1.dp, WebPillBorder), modifier = modifier.height(height.dp),
     ) { Box(Modifier.padding(horizontal = 14.4.dp), contentAlignment = Alignment.Center) { Text(label, fontSize = 11.52.sp, fontWeight = FontWeight(720), maxLines = 1) } }
@@ -4480,7 +4512,7 @@ private fun TvOutlinedPill(label: String, onClick: () -> Unit, modifier: Modifie
 private fun <T> TvSelect(choices: List<Pair<T, String>>, selected: T, onSelected: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        androidx.compose.material3.Surface(
+        io.playarr.shared.designsystem.page.Surface(
             onClick = { open = true }, color = TvSettingsPalette.segment, contentColor = WebInkSoft,
             border = androidx.compose.foundation.BorderStroke(1.dp, TvSettingsPalette.segmentBorder),
             modifier = Modifier.width(168.dp).height(48.dp),
@@ -4516,7 +4548,7 @@ private fun TvChoiceCell(
 ) {
     var focused by remember { mutableStateOf(false) }
     val accent = WebKicker
-    androidx.compose.material3.Surface(
+    io.playarr.shared.designsystem.page.Surface(
         onClick = onClick,
         shape = shape,
         color = if (selected) TvSettingsPalette.cellSelectedFill else TvSettingsPalette.listBackground,
@@ -4544,11 +4576,12 @@ private fun TvChoiceCell(
 
 /** Web TV segmented control: square cells in one bordered strip, the selected cell inverted. */
 @Composable
-private fun <T> TvSegmented(choices: List<Pair<T, String>>, selected: T, onSelected: (T) -> Unit) {
+private fun <T> TvSegmented(choices: List<Pair<T, String>>, selected: T, lowercaseExport: Boolean = true, onSelected: (T) -> Unit) {
     // Web `.tv-segmented` (the shared filter choice grid): equal 56 dp segments across the panel, 8 dp apart.
+    // The settings strip takes the web `strong` label (900) and scales the active cell 1.025x.
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         choices.forEach { (value, label) ->
-            PlayarrChoice(label, value == selected, Modifier.weight(1f)) { onSelected(value) }
+            PlayarrChoice(label, value == selected, Modifier.weight(1f), activeScale = 1.025f, weight = 900, lowercaseExport = lowercaseExport) { onSelected(value) }
         }
     }
 }
@@ -4565,8 +4598,8 @@ private fun TvAppearancePanel(display: PlayarrDisplayPreferences) {
 
 @Composable
 private fun TvAppearanceBody(display: PlayarrDisplayPreferences) {
-    Text(playarrString(PlayarrString.SettingsColourTheme), color = WebInk, fontSize = 26.4.sp, fontWeight = FontWeight(560), lineHeight = 34.sp, letterSpacing = (-0.5).sp)
-    Spacer(Modifier.height(20.dp))
+    Text(playarrString(PlayarrString.SettingsColourTheme), color = WebInk, fontSize = 26.4.sp, fontWeight = FontWeight(560), lineHeight = 39.6.sp, letterSpacing = (-0.924).sp, modifier = Modifier.semantics { heading() })
+    Spacer(Modifier.height(16.2.dp))
     TvSegmented(
         choices = listOf(
             PlayarrThemePreference.System to playarrString(PlayarrString.SettingsThemeSystem),
@@ -4575,27 +4608,32 @@ private fun TvAppearanceBody(display: PlayarrDisplayPreferences) {
         ),
         selected = display.theme,
     ) { display.setTheme(it) }
-    Spacer(Modifier.height(30.dp))
+    Spacer(Modifier.height(29.5.dp))
+    // Web: each following section is a box that starts with its 1 px rule.
+    Column(Modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(TvSettingsPalette.divider))
-    Spacer(Modifier.height(32.dp))
-    Text(playarrString(PlayarrString.SettingsHomeViewTitle), color = WebInk, fontSize = 26.4.sp, fontWeight = FontWeight(560), lineHeight = 34.sp, letterSpacing = (-0.5).sp)
-    Spacer(Modifier.height(9.dp))
-    Text(playarrString(PlayarrString.SettingsHomeViewDescription), color = WebInkMuted, fontSize = 13.sp, lineHeight = 20.sp)
-    Spacer(Modifier.height(17.dp))
+    Spacer(Modifier.height(30.3.dp))
+    Text(playarrString(PlayarrString.SettingsHomeViewTitle), color = WebInk, fontSize = 26.4.sp, fontWeight = FontWeight(560), lineHeight = 39.6.sp, letterSpacing = (-0.924).sp, modifier = Modifier.semantics { heading() })
+    Spacer(Modifier.height(5.6.dp))
+    Text(playarrString(PlayarrString.SettingsHomeViewDescription), color = WebInkMuted, fontSize = 13.12.sp, lineHeight = 20.34.sp)
+    Spacer(Modifier.height(15.5.dp))
     TvSegmented(
         choices = listOf(
             PlayarrHomeViewPreference.Thumbnail to playarrString(PlayarrString.SettingsHomeViewThumbnail),
             PlayarrHomeViewPreference.Cover to playarrString(PlayarrString.SettingsHomeViewCover),
         ),
         selected = display.homeView,
+        lowercaseExport = false,
     ) { display.setHomeView(it) }
-    Spacer(Modifier.height(30.dp))
+    }
+    Spacer(Modifier.height(28.5.dp))
+    Column(Modifier.fillMaxWidth()) {
     Box(Modifier.fillMaxWidth().height(1.dp).background(TvSettingsPalette.divider))
-    Spacer(Modifier.height(32.dp))
-    Text(playarrString(PlayarrString.LibraryArtworkSize), color = WebInk, fontSize = 26.4.sp, fontWeight = FontWeight(560), lineHeight = 34.sp, letterSpacing = (-0.5).sp)
-    Spacer(Modifier.height(9.dp))
-    Text(playarrString(PlayarrString.SettingsArtworkSizeDescription), color = WebInkMuted, fontSize = 13.sp, lineHeight = 20.sp)
-    Spacer(Modifier.height(17.dp))
+    Spacer(Modifier.height(30.3.dp))
+    Text(playarrString(PlayarrString.LibraryArtworkSize), color = WebInk, fontSize = 26.4.sp, fontWeight = FontWeight(560), lineHeight = 39.6.sp, letterSpacing = (-0.924).sp, modifier = Modifier.semantics { heading() })
+    Spacer(Modifier.height(5.6.dp))
+    Text(playarrString(PlayarrString.SettingsArtworkSizeDescription), color = WebInkMuted, fontSize = 13.12.sp, lineHeight = 20.34.sp)
+    Spacer(Modifier.height(15.5.dp))
     TvSegmented(
         choices = listOf(
             LibraryArtworkSize.Small to playarrString(PlayarrString.LibrarySizeSmall).replaceFirstChar { it.titlecase() },
@@ -4604,6 +4642,7 @@ private fun TvAppearanceBody(display: PlayarrDisplayPreferences) {
         ),
         selected = display.artworkSize,
     ) { display.setArtworkSize(it) }
+    }
 }
 
 @Composable
@@ -4629,7 +4668,7 @@ private fun SettingsCard(
 @Composable
 private fun SettingChoices(label: String, choices: List<String>, selected: String? = null, onSelected: (String) -> Unit) {
     if (LocalSettingsPlainPanel.current) {
-        TvSegmented(choices.map { it to it }, selected ?: "", onSelected)
+        TvSegmented(choices.map { it to it }, selected ?: "", onSelected = onSelected)
         return
     }
     Text(label, color = WebInkSoft, fontSize = 12.sp)
@@ -4656,7 +4695,7 @@ private fun <T> SettingChoiceOptions(
                     }
                 }
             }
-        } else TvSegmented(choices, selected, onSelected)
+        } else TvSegmented(choices, selected, onSelected = onSelected)
         return
     }
     if (label.isNotBlank()) Text(label, color = WebInkSoft, fontSize = 12.sp)
@@ -4728,46 +4767,73 @@ private fun Throwable.playarrServerConnectionMessage(): PlayarrMessage = when (t
 internal fun phoneSettingsRowHeightPx(index: Int, density: Float): Float =
     (Math.round((index + 1) * 88f * density) - Math.round(index * 88f * density)).toFloat()
 
+private const val PHONE_SETTINGS_TITLE_CSS = 18.4f
+private const val PHONE_SETTINGS_SMALL_CSS = 15.776f
+private const val PHONE_SETTINGS_COPY_CSS = PHONE_SETTINGS_TITLE_CSS + 4f + PHONE_SETTINGS_SMALL_CSS
+
 /** Web mobile `.settings-options-list`: numbered rows 88 px tall, the first one drawn selected. */
 @Composable
-private fun PhoneSettingsIndex(onOpen: (SettingsSection) -> Unit) {
+private fun PhoneSettingsIndex(isAdmin: Boolean, onOpen: (SettingsSection) -> Unit) {
     Box(Modifier.fillMaxSize().background(WebSurface)) {
         androidx.compose.foundation.lazy.LazyColumn(
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 83.4.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(start = rememberWebSpan(0f, 16f), end = rememberWebSpan(374f, 390f), top = rememberWebSpan(0f, 84f), bottom = 116.dp),
         ) {
-            itemsIndexed(phoneSettingsIndex, key = { _, row -> row.first.name }) { index, (candidate, description) ->
+            itemsIndexed(phoneSettingsIndex.filter { isAdmin || it.first != SettingsSection.RequestLatency }, key = { _, row -> row.first.name }) { index, (candidate, description) ->
                 val active = index == 0
-                Row(
+                // Web numbers the sections by their place in the full list (an admin-only row leaves a gap: 07, 09).
+                val number = settingsSectionNumber(phoneSettingsIndex.indexOfFirst { it.first == candidate })
+                val rowLabel = number + " " + playarrString(candidate.label) + " " + playarrString(description)
+                // The link is the whole 88 px row: the padding sits on an inner Row, so the exported link box is the row's border box.
+                Box(
                     Modifier.fillMaxWidth().height(with(androidx.compose.ui.platform.LocalDensity.current) { phoneSettingsRowHeightPx(index, density).toDp() })
                         .then(if (active) Modifier.background(WebSurfaceSoft) else Modifier)
-                        .clickable { onOpen(candidate) }
-                        .padding(horizontal = 12.dp, vertical = 16.dp),
+                        .clickable { onOpen(candidate) },
+                ) {
+                // Every x edge is a css position summed from the row's 16 px page inset and snapped once: 12 padding, 44 number, the copy track, a 12 gap, the 20.8 arrow, 12 padding.
+                WebCssRow(
+                    startCss = 12f, endCss = 12f, widthsCss = listOf(44f, 257.2f, 12f, 20.8f), gapCss = 0f, originCss = 16f,
+                    modifier = Modifier.fillMaxSize().padding(top = rememberWebSpan(84f + 88f * index, 84f + 88f * index + 16f), bottom = rememberWebSpan(84f + 88f * index + 72f, 84f + 88f * index + 88f)),
                 ) {
                     Text(
-                        (index + 1).toString().padStart(2, '0'), color = WebInkMuted, fontSize = 8.96.sp, lineHeight = 13.44.sp,
-                        fontWeight = FontWeight(760), style = WebTextStyle, modifier = Modifier.width(44.dp),
+                        number, color = WebInk, fontSize = 8.96.sp, lineHeight = 13.44.sp,
+                        fontWeight = FontWeight(760), style = WebTextStyle,
                     )
-                    Column(Modifier.weight(1f).fillMaxHeight().padding(bottom = 1.4.dp), verticalArrangement = Arrangement.Center) {
-                        Text(
-                            playarrString(candidate.label), color = WebInk, fontSize = 16.sp, lineHeight = 18.4.sp,
-                            fontWeight = FontWeight(480), letterSpacing = (-0.56).sp, style = WebTextStyle, maxLines = 1,
-                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(2.1.dp))
-                        Text(
-                            playarrString(description), color = WebInkMuted, fontSize = 10.88.sp, lineHeight = 15.776.sp,
-                            style = WebTextStyle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                            modifier = Modifier.offset(y = (-1).dp),
-                        )
+                    // `.settings-option-copy { display: grid; gap: 4px }` centred in the 56 px content box (88 - 2 * 16 padding): strong line 1.15 * 16,
+                    // small line 1.45 * 0.68rem. The block is placed at its summed css position, each edge snapped once.
+                    val rowTopCss = 84f + 88f * index
+                    val copyTopCss = rowTopCss + 16f + (56f - PHONE_SETTINGS_COPY_CSS) / 2f
+                    Box(Modifier.fillMaxHeight()) {
+                        WebCssLayout(
+                            originCss = copyTopCss,
+                            topsCss = listOf(0f, PHONE_SETTINGS_TITLE_CSS + 4f),
+                            heightsCss = listOf(PHONE_SETTINGS_TITLE_CSS, PHONE_SETTINGS_SMALL_CSS),
+                            gapCss = 0f,
+                            modifier = Modifier.padding(top = rememberWebSpan(rowTopCss + 16f, copyTopCss)),
+                        ) {
+                            Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) {
+                            Text(
+                                playarrString(candidate.label), color = WebInk, fontSize = 16.sp, lineHeight = 18.4.sp,
+                                fontWeight = FontWeight(480), letterSpacing = (-0.56).sp, style = WebTextStyle, maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                            }
+                            Box(Modifier.wrapContentHeight(Alignment.Top, unbounded = true)) {
+                            Text(
+                                playarrString(description), color = WebInk, fontSize = 10.88.sp, lineHeight = 15.776.sp,
+                                style = WebTextStyle, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                            }
+                        }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Box(Modifier.width(20.8.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    Spacer(Modifier)
+                    Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
                         Text(
                             "→", color = if (active) WebInk else WebInkMuted, fontSize = 20.8.sp, lineHeight = 31.2.sp, style = WebTextStyle,
                             modifier = Modifier.offset(x = if (active) 5.dp else 0.dp),
                         )
                     }
+                }
                 }
             }
         }

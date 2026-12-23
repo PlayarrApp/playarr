@@ -1,5 +1,5 @@
 // Suite driver (docs/parity/SUITE.md) for the Samsung Tizen emulator and the LG webOS simulator.
-//   DEVICE=tizen|webos  [TIZEN_DISPLAY=:25] [WEBOS_DISPLAY=:26] [WEBOS_CDP=9226] [PARITY_NETLOG=<dir>]
+//   DEVICE=tizen|webos|tizen65  [TIZEN_DISPLAY=:25] [WEBOS_DISPLAY=:26] [WEBOS_CDP=9226] [PARITY_NETLOG=<dir>]
 //   PARITY_PIN_CLOCK=2026-10-07T12:00:00Z  [webos only] pins Date, zone and locale from the inspector without stable mode
 // webOS: Chrome DevTools Protocol (keys and eval). Tizen: X key events to the emulator window plus the debug build's
 // netlog.js eval channel (a debug build with scripts/parity/tizen-webos/netlog.js; the host side is logserver.py <dir>/log.txt). Both then drive the same page functions.
@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { installRegionPin, installVisualDate } from "./web.mjs";
+import { layoutExpression } from "../layout-dump.mjs";
 import { assertDeviceTestIdentity, fetchCurrentIdentity, loadAllowedDeviceTestUsernames, loadTrustedDeviceTestServerUrl } from "../device-test-guard.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -26,7 +27,7 @@ const TIZEN_MIRROR = TIZEN_REAL ? process.env.TIZEN_MIRROR?.replace(/\/$/, "") :
 const mirrorToken = () => process.env.PLAYARR_VIDAA_MIRROR_TOKEN ?? "";
 const mirrorLocal = () => (process.env.TIZEN_MIRROR_LOCAL ?? TIZEN_MIRROR ?? "").replace(/\/$/, "");
 // The TV keeps the debug page in its cache between runs: a fresh query makes every run load the build the receiver serves now.
-const mirrorEntry = (route = "/") => `${TIZEN_MIRROR}/?mirrorPng=1&mirrorPointer=1&mirrorWidth=1920&r=${Date.now()}&mirrorToken=${encodeURIComponent(mirrorToken())}#${route}`;
+const mirrorEntry = (route = "/") => `${TIZEN_MIRROR}/?mirrorPng=1&mirrorWidth=1920&r=${Date.now()}&mirrorToken=${encodeURIComponent(mirrorToken())}#${route}`;
 const KEYCODE = { up: 38, down: 40, left: 37, right: 39, select: 13, back: 27 };
 const KEYNAME = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", select: "Enter", back: "Escape" };
 const XKEY = { up: "Up", down: "Down", left: "Left", right: "Right", select: "Return", back: "Escape" };
@@ -69,18 +70,34 @@ export function insideAncestorClips(element, win = globalThis) {
 
 // The static seed's calendar posters are plain <img> URLs on the host's loopback artwork port, which the TV cannot reach: serve them through the page's own origin (the receiver forwards /art/*).
 function installLoopbackArt() {
-  const fix = (v) => String(v).replace(/^https?:\/\/(127\.0\.0\.1|localhost):\d+(\/art\/)/, `${location.origin}$2`);
+  // A TV page on file:// has no origin that forwards /art; the emulator reaches the host's loopback artwork server at 10.0.2.2 (QEMU user networking).
+  const fix = (v) => String(v).replace(/^https?:\/\/(127\.0\.0\.1|localhost):(\d+)(\/art\/)/, (m, h, port, rest) => (location.protocol === "file:" ? `http://10.0.2.2:${port}${rest}` : `${location.origin}${rest}`));
   const d = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src");
   Object.defineProperty(HTMLImageElement.prototype, "src", { ...d, set(v) { d.set.call(this, fix(v)); } });
   const sa = Element.prototype.setAttribute;
   Element.prototype.setAttribute = function (n, v) { return sa.call(this, n, this instanceof HTMLImageElement && n === "src" ? fix(v) : v); };
 }
+// Keeps the playback listener the app registers on AVPlay, so a capture can deliver the position tick of a paused seek (AVPlay sends none while paused).
+function tapAvplayListener() {
+  try {
+    const a = window.webapis && window.webapis.avplay;
+    if (!a || a.__tapped) return;
+    const set = a.setListener.bind(a);
+    a.setListener = function (listener) { window.__avListener = listener; return set(listener); };
+    a.__tapped = true;
+  } catch (e) { /* no AVPlay on this page */ }
+}
+
 export async function createDriver() {
   // TIZEN_REAL=1 runs the Samsung TV through the webOS CDP path, so DEVICE=webos is forced for it.
-  const device = TIZEN_REAL ? "webos" : process.env.DEVICE;
-  if (!["tizen", "webos"].includes(device)) throw new Error("DEVICE=tizen|webos required");
-  const display = device === "tizen" ? process.env.TIZEN_DISPLAY ?? ":25" : process.env.WEBOS_DISPLAY ?? ":26";
-  const cdpPort = process.env.WEBOS_CDP ?? "9226";
+  // DEVICE=tizen65 is the Tizen 6.5 engine stand-in: the built Tizen web package in a pinned Chromium 85 (the Tizen 6.5 engine) with the Tizen 6.5
+  // user agent, on its own Xvfb display (TIZEN65_DISPLAY, default :65) and inspector port (TIZEN65_CDP, default 9285). It is driven exactly like the
+  // webOS simulator (inspector keys and page evaluation, root grab), with no webOS system keyboard and no Luna hooks.
+  const tizen65 = !TIZEN_REAL && process.env.DEVICE === "tizen65";
+  const device = TIZEN_REAL || tizen65 ? "webos" : process.env.DEVICE;
+  if (!["tizen", "webos"].includes(device)) throw new Error("DEVICE=tizen|webos|tizen65 required");
+  const display = tizen65 ? process.env.TIZEN65_DISPLAY ?? ":65" : device === "tizen" ? process.env.TIZEN_DISPLAY ?? ":25" : process.env.WEBOS_DISPLAY ?? ":26";
+  const cdpPort = tizen65 ? process.env.TIZEN65_CDP ?? "9285" : process.env.WEBOS_CDP ?? "9226";
   let playerStarted = false;
   let tizenPinScript = null; // base64 of the page script that pins Date, zone and locale: stored for netlog.js to run before the app renders
   // PARITY_PIN_CLOCK=<ISO instant> pins the clock without the isolated-account stable mode (the real TV stays on the shared Device Test account), so Calendar renders the web refs' date.
@@ -107,7 +124,7 @@ export async function createDriver() {
   }
   async function cdpConnect() {
     const list = await (await fetch(`http://${CDP_HOST}:${cdpPort}/json/list`)).json();
-    const t = list.find((x) => new RegExp(process.env.WEBOS_MATCH ?? "webos-stage").test(x.url));
+    const t = list.find((x) => new RegExp(process.env.WEBOS_MATCH ?? (tizen65 ? "^https?://" : "webos-stage")).test(x.url));
     if (!t) throw new Error("webOS app page not found (launcher showing?)");
     const socket = new WebSocket(t.webSocketDebuggerUrl);
     const requests = new Map();
@@ -121,6 +138,7 @@ export async function createDriver() {
     // Records the Media Session action handlers (the now-playing buttons) on every new document, as the web driver does.
     await cdp("Page.enable");
     await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `(${pageHook})()` });
+    if (tizen65) await cdp("Page.addScriptToEvaluateOnNewDocument", { source: readFileSync(new URL("../tizen-webos/avplay-shim.js", import.meta.url), "utf8") });
     if (TIZEN_MIRROR) await cdp("Page.addScriptToEvaluateOnNewDocument", { source: `window.__mirrorPause = true;(${installLoopbackArt})();` });
     if (pin) {
       // The same pin the web driver gives the browser: zone, locale and a fixed Date (wall time still advances), for this document and every new one.
@@ -133,7 +151,7 @@ export async function createDriver() {
     }
   }
   async function keyboardVisible() {
-    if (TIZEN_REAL) return false; // the Samsung TV shows no system keyboard target on the inspector
+    if (TIZEN_REAL || tizen65) return false; // the Samsung TV shows no system keyboard target on the inspector
     const list = await (await fetch(`http://${CDP_HOST}:${cdpPort}/json/list`)).json();
     const target = list.find((item) => /#\/keyboard\//.test(item.url));
     if (!target) throw new Error("webOS system keyboard visibility is unavailable");
@@ -169,6 +187,70 @@ export async function createDriver() {
       socket.close();
     }
   }
+  // Player chrome for the refs (web driver playerControls): the clip paused on its 2 s frame, controls revealed, focus dropped.
+  // Chromium 94 presents the frame before an exact 2.000 s seek target (burned-in 1.933), so the pin aims 2.03 s, which presents the 2.000 s frame (2.02 s still shows frame 29, measured).
+  async function pinPlayerFrame() {
+    const pin = (t) => ev(`(async () => {
+      const v = document.querySelector("video");
+      v.pause();
+      if (Math.abs(v.currentTime - ${t}) > 0.0005) await new Promise((res) => { v.addEventListener("seeked", res, { once: true }); v.currentTime = ${t}; setTimeout(res, 8000); });
+      v.pause();
+      if (v.requestVideoFrameCallback) await new Promise((res) => { v.requestVideoFrameCallback(() => res()); setTimeout(res, 3000); });
+      return v.paused && Math.abs(v.currentTime - ${t}) < 0.001;
+    })()`);
+    const avplay = device === "tizen" || tizen65; // the Tizen 6.5 stand-in plays through the AVPlay shim (tizen-webos/avplay-shim.js)
+    if (avplay) {
+      // Tizen plays through AVPlay, a native plane. Method of docs/parity/DEVICES.md: hold the clip paused at exactly 2000 ms (seek while
+      // paused, no play-then-pause), read the position back from the player, and refuse the capture unless it is paused on that frame.
+      const av = `(() => { const a = window.webapis && window.webapis.avplay; return a ? a.getState() : "none"; })()`;
+      if (!(await until(`(${av}) === "PLAYING" || (${av}) === "PAUSED"`, 60000))) throw new Error("AVPlay did not start");
+      if (tizen65) {
+        // Pause through the app's own play/pause control, not through the AVPlay object: a bare avplay.pause() leaves the app's state (and the button name) at "Pause", where the web shows "Play" for the paused clip.
+        const label = () => ev(`document.querySelector("[data-player-default-focus]")?.getAttribute("aria-label") ?? ""`);
+        if (!(await until(`!!document.querySelector("[data-player-default-focus]")`, 15000))) throw new Error("player play/pause control not found");
+        if (/pause/i.test(await label())) {
+          await ev(`(document.querySelector("[data-player-default-focus]").click(), true)`);
+          if (!(await until(`/play/i.test(document.querySelector("[data-player-default-focus]")?.getAttribute("aria-label") ?? "")`, 10000))) throw new Error("the app did not show the paused state");
+        }
+      }
+      let held = false;
+      for (let i = 0; i < 8 && !held; i += 1) {
+        const state = await ev(`new Promise((resolve) => { const a = window.webapis.avplay; try { a.pause(); a.seekTo(2000, () => resolve("ok"), () => resolve("seek failed")); } catch (e) { resolve(String(e)); } setTimeout(() => resolve("timeout"), 15000); })`);
+        await sleep(1500);
+        const t = Number(await ev(`(() => { try { return window.webapis.avplay.getCurrentTime(); } catch (e) { return -1; } })()`));
+        // AVPlay lands a seek to 2000 ms on the next decoded frame and reports it (2023 ms on the 30 fps static clip): hold to within one frame, deterministically.
+        held = state === "ok" && t >= 2000 && t < 2034 && (await ev(av)) === "PAUSED";
+      }
+      if (!held) throw new Error("player did not hold paused on the 2000 ms frame");
+      // AVPlay sends position ticks only while playing, so the page's seek bar still shows the pre-seek tick: hand the page the position just read back
+      // through the listener the app registered (the measured value, not a constant).
+      await ev(`(() => { try { const a = window.webapis.avplay; if (window.__avListener && window.__avListener.oncurrentplaytime) window.__avListener.oncurrentplaytime(a.getCurrentTime()); } catch (e) {} return true; })()`);
+    } else if (!(await until(`(() => { const v = document.querySelector("video"); return !!v && v.readyState >= 2; })()`, 60000))) throw new Error("player video has no frames");
+    if (device === "tizen") {
+      // No CDP here and the emulator's own video is visible to the grab: reveal the controls with a key (they hide on a timer).
+      for (let i = 0; i < 6 && !(await ev(`(() => { const c = document.querySelector(".player-controls"); return !!c && !c.classList.contains("is-hidden"); })()`)); i += 1) { xkey("up", false); await sleep(1000); }
+    } else await cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 960, y: 540 });
+    if (!(await until(`!!document.querySelector(".player-controls") && !document.querySelector(".player-controls").classList.contains("is-hidden")`, 10000))) throw new Error("player controls did not show");
+    if (device === "tizen") {
+      // The emulator draws the AVPlay video as its own layer above the browser, so a grab of a playing clip shows the video without the controls
+      // (a real TV composites the plane under the browser). The page is not touched: the screenshot is what the emulator shows, and the layout
+      // export is the DOM as laid out. The pixel score of this screen is therefore an emulator limit (docs/parity/DEVICES.md).
+      await sleep(1000);
+    }
+    // A late play() or a timer can resume playback: hold the frame until it stays paused for two checks 0.7 s apart.
+    let held = avplay ? 2 : 0;
+    for (let i = 0; i < 12 && held < 2; i += 1) { held = (await pin(2.03)) ? held + 1 : 0; await sleep(700); }
+    if (held < 2) throw new Error("player did not hold a paused frame at 2 s");
+    if (!avplay) {
+      // The seek bar fill follows the last position tick the app received, which can lag the paused position by a few frames. Hand the app the position the
+      // video really holds (a timeupdate, as the Tizen path does with the AVPlay position) and refuse the capture until the fill shows that position.
+      const synced = `(() => { const v = document.querySelector("video"), f = document.querySelector(".player-seek-progress"); return !!v && !!f && Math.abs(parseFloat(f.style.width) - 100 * v.currentTime / v.duration) < 0.15; })()`;
+      for (let i = 0; i < 10 && !(await ev(synced)); i += 1) { await ev(`(document.querySelector("video").dispatchEvent(new Event("timeupdate")), true)`); await sleep(400); }
+      if (!(await ev(synced))) throw new Error("the seek bar fill does not show the paused position");
+    }
+    await sleep(600); // the player moves focus to play/pause on a timer: let it, then drop it
+    await ev(`(document.activeElement instanceof HTMLElement && document.activeElement.blur(), true)`);
+  }
   async function clickDisplayAt(x, y) {
     const tree = execFileSync("xwininfo", ["-display", display, "-root", "-tree"], { encoding: "utf8" });
     const window = tree.split("\n").find((line) => line.includes('"webOS TV') && /\d+x\d+[+-]\d+[+-]-?\d+/.test(line));
@@ -188,8 +270,10 @@ export async function createDriver() {
   async function ev(expr) {
     if (device === "tizen") {
       const id = `d${Date.now()}${evalSeq++}`;
-      writeFileSync(`${NETLOG}/cmd.txt`, `eval:${id}:${expr.replace(/\n/g, " ")}`);
-      for (let i = 0; i < 40; i += 1) {
+      // Newlines stay: a line comment in the expression (fetchCurrentIdentity has some) would swallow the rest of a collapsed line.
+      writeFileSync(`${NETLOG}/cmd.txt`, `eval:${id}:${expr}`);
+      // A loaded host (many emulators) can stall the TV page for tens of seconds: wait up to PARITY_EVAL_WAIT_MS (default 120 s).
+      for (let i = 0; i < Number(process.env.PARITY_EVAL_WAIT_MS ?? 120000) / 500; i += 1) {
         await sleep(500);
         const hit = readFileSync(`${NETLOG}/log.txt`, "utf8").split("\n").reverse().find((l) => l.includes(`"id":"${id}"`));
         if (hit) { const o = JSON.parse(hit.slice(hit.indexOf("{"))); if (o.error) throw new Error(o.error); return o.value; }
@@ -214,8 +298,23 @@ export async function createDriver() {
     return assertDeviceTestIdentity({ identity, allowedUsernames, expectedServerUrl: trustedServerUrl });
   }
   // Reload at a hash route and wait until the app is up again (a reload drops the debug channel for a few seconds).
+  // The app swaps its refresh token when the 15 minute access token runs out. A page reload that cuts that exchange short loses the new token, and
+  // the retry with the retired one is a token reuse: the server ends the session. Before any reload, let a refresh that is due finish first.
+  async function settleTokenRefresh() {
+    const state = `(() => { try { const t = JSON.parse(localStorage.getItem("playarr:session") || "null")?.accessToken; const p = JSON.parse(atob(t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))); return { token: t.slice(-24), left: p.exp - Date.now() / 1000 }; } catch (e) { return null; } })()`;
+    const first = await ev(state);
+    if (!first || first.left > 150) return;
+    // Due soon: wait for the app's own refresh to land (the access token changes), then give any retry traffic a moment.
+    for (let i = 0; i < 120; i += 1) {
+      await sleep(1000);
+      const now = await ev(state);
+      if (now && now.token !== first.token) { await sleep(3000); return; }
+    }
+    throw new Error("the app did not refresh its access token before the reload");
+  }
   async function load(route) {
     await guard();
+    await settleTokenRefresh();
     if (device === "tizen") {
       // The host is shared and often loaded: allow a slow reload before re-sending (a command polled during a reload is lost).
       for (let a = 0; a < 4; a += 1) {
@@ -346,19 +445,58 @@ export async function createDriver() {
       if (device === "tizen") {
         // No CDP here: the pin is a script kept in the app's localStorage, which the debug build's netlog.js runs at page start, before the app's first render.
         if (timeZone !== "UTC") throw new Error(`tizen stable capture unsupported for ${timeZone}: the page pin renders UTC only`);
-        const source = `(${installVisualDate})(${JSON.stringify(fixedNow)});(${installRegionPin})(${JSON.stringify(timeZone)}, ${JSON.stringify(locale)});(${installLoopbackArt})();window.__parityPinned = true;`;
+        const source = `(${installVisualDate})(${JSON.stringify(fixedNow)});(${installRegionPin})(${JSON.stringify(timeZone)}, ${JSON.stringify(locale)});(${installLoopbackArt})();(${tapAvplayListener})();window.__parityPinned = true;`;
         tizenPinScript = Buffer.from(source).toString("base64");
         return;
       }
       pin = { fixedNow, timeZone, locale };
       if (ws && ws.readyState === 1) { closeCdp(); await cdpConnect(); }
     },
-    async captureBuildIdentity() { throw new Error(`${device} stable build identity unsupported: deployed package digest is not exposed by this driver`); },
-    async waitReady() { throw new Error(`${device} stable deterministic capture unsupported: readiness is not exposed through the native app contract`); },
+    // The layout schema document (docs/parity/LAYOUT.md): the same DOM dump as the web refs, run in the app page through the inspector or netlog channel.
+    async layoutDump({ screen, theme }) {
+      await guard();
+      // The emulator composites the AVPlay plane above the browser (DEVICES.md): the app syncs the object's rect to the player shell, so what lies inside it is not visible.
+      const doc = await ev(layoutExpression(screen, device === "tizen" && !TIZEN_REAL ? { opaquePlanes: ['object[type="application/avplayer"]'] } : {}));
+      if (!doc?.elements) throw new Error("layout dump returned no elements");
+      return { screen, theme, viewport: doc.viewport, clockPinned: !!(pin || tizenPinScript), elements: doc.elements, occluded: doc.occluded };
+    },
+    // The deployed package carries parity-build.json (written by the deploy scripts: repository HEAD, build time, SHA-256 of the entry bundle). The loaded
+    // bundle is hashed again here, so the identity is only returned when the running page really is that build.
+    async captureBuildIdentity() {
+      await guard();
+      const found = await ev(`new Promise((resolve) => {
+        const get = (url) => new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open("GET", url + (url.includes("?") ? "&" : "?") + "n=" + Date.now()); x.onload = () => ok(x.responseText); x.onerror = () => no(new Error("read " + url)); x.send(); });
+        const hex = (buf) => Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+        (async () => {
+          const info = JSON.parse(await get("./parity-build.json"));
+          const entry = Array.from(document.scripts).map((e) => e.src).find((u) => /\\/assets\\//.test(u) && /\\.js(\\?|$)/.test(u));
+          if (!entry) return resolve({ error: "no entry bundle" });
+          const digest = hex(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(await get(entry))));
+          resolve({ info, digest });
+        })().catch((e) => resolve({ error: String(e && e.message || e) }));
+      })`);
+      await guard();
+      if (!found || found.error) throw new Error(`${device} build identity unavailable: ${found?.error ?? "no answer"}`);
+      const { info, digest } = found;
+      if (!/^[0-9a-f]{40}$/.test(info.sha) || !Number.isFinite(Date.parse(info.builtAt))) throw new Error(`${device} parity-build.json is malformed`);
+      if (info.bundleSha256 !== digest) throw new Error(`${device} loaded bundle ${digest.slice(0, 12)} is not the deployed build ${String(info.bundleSha256).slice(0, 12)}`);
+      return `${info.sha}@${info.builtAt}`;
+    },
+    // Fonts decoded, no loading placeholders, every visible image settled, two frames painted: the same bar the web driver holds before a capture.
+    async waitReady() {
+      await guard();
+      if (!(await until(`document.fonts.status === "loaded" && !document.querySelector(".skeleton, [class*=skeleton-], .tv-mini-spinner")`, 60000))) throw new Error("fonts or loading placeholders did not settle");
+      await settleVisibleImages();
+      await ev(`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`);
+      await guard();
+    },
+    strictReadiness: true,
     // The simulator runs the web client in Chromium 94: Media Session is readable like on web; Tizen has no CDP hook for the handlers.
-    supports: device === "webos" ? { nowPlaying: true, downloads: true, notifications: true, "grouped-downloads": true } : {},
+    supports: device === "webos" && !tizen65 ? { nowPlaying: true, downloads: true, notifications: true, "grouped-downloads": true } : {},
     async start() {
       if (device === "webos") {
+        // Chromium shows a link's address in a status bubble over the page while the pointer rests on it: park the pointer outside the 1920x1080 page, on the larger Xvfb screen.
+        if (tizen65) execFileSync("python3", [XCLICK, display, "park", "1990", "1190"], { stdio: "ignore" });
         await cdpConnect();
         if (TIZEN_MIRROR) {
           await cdp("Page.navigate", { url: mirrorEntry("/") });
@@ -370,6 +508,7 @@ export async function createDriver() {
       } else {
         await guard();
         execFileSync("xset", ["-display", display, "r", "off"], { stdio: "ignore" });
+        execFileSync("python3", [XCLICK, display, "focus"], { stdio: "ignore" }); // no window manager on the headless display: give the emulator window the input focus
         await applyTizenPin();
       }
       // X autorepeat would turn a held key into repeated presses and cancel the long-press timer.
@@ -419,7 +558,7 @@ export async function createDriver() {
       // The simulator opens the player slower than web: a key sent while the title is still loading toggles or opens the wrong thing.
       if (device === "webos") {
         const onPlayer = await ev(`/^#\\/player\\//.test(location.hash)`).catch(() => false);
-        if (onPlayer && !playerStarted) { await until(`(() => { const v = document.querySelector("video"); return !!v && !v.paused && v.currentTime > 1; })()`, 30000); playerStarted = true; }
+        if (onPlayer && !playerStarted) { await until(tizen65 ? `(() => { try { const a = window.webapis.avplay; return a.getState() === "PLAYING" && a.getCurrentTime() > 1000; } catch (e) { return false; } })()` : `(() => { const v = document.querySelector("video"); return !!v && !v.paused && v.currentTime > 1; })()`, 30000); playerStarted = true; }
         if (!onPlayer) playerStarted = false;
         await guard();
       }
@@ -455,8 +594,24 @@ export async function createDriver() {
       await sleep(device === "webos" ? 1000 : 350);
       await guard();
     },
+    // Known state for the player checks on the Tizen 6.5 lane (tizen65 only): the AVPlay shim (tizen-webos/avplay-shim.js, decodes nothing) is PLAYING past 0.5 s,
+    // the controls are up and focus is on play/pause. The shim D-pad proves the focus and controls logic only, not decoding or the native plane (up to 30 s, else throws).
+    async playerReady() {
+      if (!tizen65) throw new Error("stable capture unsupported: playerReady is the Tizen 6.5 AVPlay shim lane only");
+      await guard();
+      const ready = `(() => { try { const a = window.webapis.avplay, c = document.querySelector(".player-controls");
+        if (a.getState() === "PAUSED" && a.getCurrentTime() < 59000) a.play();
+        return a.getState() === "PLAYING" && a.getCurrentTime() > 500 && !!c && !c.classList.contains("is-hidden") && !!document.activeElement?.closest("[data-player-default-focus]"); } catch (e) { return false; } })()`;
+      if (!(await until(ready, 30000))) throw new Error("player not ready: AVPlay shim playing, controls up, focus on play/pause");
+      // The controls hide 5 s after playback starts (the pinned capture frame was paused, so the timer began at the play() above): a mouse move restarts it,
+      // so the check keys run inside a fresh window, as the web driver's start does.
+      await ev(`(() => { const s = document.querySelector(".player-shell") || document.body; s.dispatchEvent(new MouseEvent("mousemove", { bubbles: true })); return true; })()`);
+      await sleep(300);
+      if (!(await until(ready, 5000))) throw new Error("player not ready after refreshing the controls timer");
+      await guard();
+    },
     // Used by the shared runner before the first key of a player check (alongside the webOS wait in key()).
-    async playhead() { await guard(); const value = await ev(`(() => { const v = document.querySelector("video"); return v ? v.currentTime : null; })()`); await guard(); return value; },
+    async playhead() { await guard(); const value = await ev(`(() => { try { const a = window.webapis.avplay; if (a.getState() !== "NONE") return a.getCurrentTime() / 1000; } catch (e) {} const v = document.querySelector("video"); return v ? v.currentTime : null; })()`); await guard(); return value; },
     async panelOpen() { await guard(); const value = !!(await ev(`[...document.querySelectorAll(".player-quality-menu")].some((m) => m.getBoundingClientRect().width > 0)`)); await guard(); return value; },
     async location() { await guard(); const value = (await ev("location.hash.replace(/^#/, '')")) ?? null; await guard(); return value; },
     async focused() {
@@ -480,12 +635,6 @@ export async function createDriver() {
         await ev(`(/^#\\/(movies|series)\\/[^/]+\\/?$/.test(location.hash) && ([document.scrollingElement, ...document.querySelectorAll("*")].forEach((e) => { if (e && e.scrollTop > 0) e.scrollTop = 0; }), true))`);
         await settleVisibleImages();
         await guard();
-        // Tizen plays through AVPlay, so the <video> element stays at 0: the AVPlay state and position count too. The inspector screenshot has no video plane, so the translucent controls sit on white. Stand in for the paused static clip frame (2 s, BT.709 like Chromium) so the control fills blend as they do over real video.
-        if (await ev(`(() => { const v = document.querySelector("video"); const a = window.webapis && window.webapis.avplay; const av = !!a && a.getState() === "PAUSED" && Math.abs(a.getCurrentTime() - 2000) < 500; return /^#\\/player\\//.test(location.hash) && !!v && ((v.paused && Math.abs(v.currentTime - 2) < 0.5) || av); })()`)) {
-          const frame = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../fixtures/static-clip-2s.png")).toString("base64");
-          await ev(`(() => { const v = document.querySelector("video"); if (document.getElementById("parity-video-frame")) return true; const i = document.createElement("img"); i.id = "parity-video-frame"; i.src = "data:image/png;base64,${frame}"; i.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none"; v.parentNode.insertBefore(i, v); return true; })()`);
-          await sleep(800);
-        }
         // Detail refs are taken at page top (web driver does the same): focus scrolled the page down on the TV.
         if (await ev(`/^#\\/(movies|series)\\/[^/]+\\/?$/.test(location.hash)`)) await ev(`(() => { for (const e of [document.scrollingElement, ...document.querySelectorAll("*")]) if (e && e.scrollTop > 0) e.scrollTop = 0; return true; })()`);
         if (TIZEN_MIRROR) {
@@ -531,15 +680,53 @@ export async function createDriver() {
           throw new Error("closing Search filters did not restore focus to Filters");
         }
         if (await keyboardVisible()) throw new Error("webOS system keyboard reopened after returning focus to Filters");
+        execFileSync("python3", [XCLICK, display, "park"], { stdio: "ignore" }); // the real click left the pointer over Filters: its hover look is not in the web ref
       }
       if (device === "webos" && (await keyboardVisible())) throw new Error("webOS system keyboard is visible; refusing an obscured capture");
       if (await ev(BAD)) throw new Error("signed out or error page");
+      // Tizen: the Samsung keyboard opens for the focused field and halves the page. A real Back press closes the keyboard and leaves the field focused,
+      // which is the state the web shows.
+      if (device === "tizen" && Number(await ev("innerHeight")) < 1070 && (await ev(`location.hash === "#/search"`))) {
+        xkey("back");
+        for (let i = 0; i < 20 && Number(await ev("innerHeight")) < 1070; i += 1) await sleep(500);
+        if (Number(await ev("innerHeight")) < 1070) throw new Error("the Samsung keyboard did not close before capture");
+        await sleep(1500);
+      }
+      if (await ev(`/^#\\/player\\//.test(location.hash)`)) await pinPlayerFrame();
+      // Detail refs are taken at page top (the web driver does the same): the focus-scroll to the first episode card must not show in the capture.
+      if (await ev(`/^#\\/(movies|series)\\/[^/]+\\/?$/.test(location.hash)`)) await ev(`(() => { for (const e of [document.scrollingElement, ...document.querySelectorAll("*")]) if (e && e.scrollTop > 0) e.scrollTop = 0; return true; })()`);
       await settleVisibleImages();
       await guard();
+      if (tizen65 && (await ev(`!!document.querySelector('.app-nav-link')`))) {
+        // The nav rail adds Downloads once the downloads capability and storage probe resolve (App.tsx render filter): a grab before that shows a rail one item short (screens without a rail, profiles and the player, skip it).
+        if (!(await until(`!!document.querySelector('.app-nav-link[href$="/downloads"]')`, 20000))) throw new Error("the nav rail never showed Downloads");
+        await sleep(300);
+      }
+      if (tizen65) {
+        // A focused Search field blinks its text caret: the grab lands on either phase (twin f3/f4 differed in one 1x24 px column there), and the web refs show none. Hide the caret for the grab.
+        await ev(`(() => { if (!document.getElementById("parity-no-caret")) { const s = document.createElement("style"); s.id = "parity-no-caret"; s.textContent = "input, textarea { caret-color: transparent !important; }"; document.head.appendChild(s); } return true; })()`);
+        // Finite CSS transitions still running at the grab leave a colour one level off at rounded corners (twin f3/f4: four pixels of the active nav item, 1/255): wait until they have finished.
+        if (!(await until(`document.getAnimations().every((a) => a.playState !== "running" || !Number.isFinite(a.effect.getComputedTiming().endTime))`, 10000))) throw new Error("finite animations still running before the grab");
+        await sleep(100);
+        // This Xvfb is larger than the page (a window the size of the screen loses a pixel row and column), and the XWD grab fails on it: ImageMagick grabs the root, the page is its top-left 1920x1080.
+        // The software compositor keeps refining soft shadows for a moment after the page settles (repeat grabs of one still page differ by a few pixels of 1/255 and then converge), so grab until two consecutive frames decode to the same pixels.
+        const grab = (to) => execFileSync("magick", ["import", "-display", display, "-window", "root", "-crop", "1920x1080+0+0", "+repage", `png:${to}`]);
+        const same = (x, y) => { try { execFileSync("cmp", ["-s", x, y]); return true; } catch { return false; } };
+        const probe = `${file}.probe.png`;
+        grab(file);
+        let stable = false;
+        for (let i = 0; i < 12 && !stable; i += 1) { await sleep(400); grab(probe); stable = same(file, probe); if (!stable) writeFileSync(file, readFileSync(probe)); }
+        rmSync(probe, { force: true });
+        if (!stable) throw new Error("the screen never settled to two identical grabs");
+        await guard();
+        return;
+      }
       const xwd = `${file}.xwd`;
       writeFileSync(xwd, execFileSync("xwd", ["-display", display, "-root", "-silent"], { maxBuffer: 64 << 20 }));
       await guard();
-      execFileSync("magick", [`xwd:${xwd}`, `png:${file}`]);
+      // The Tizen emulator draws its own title bar and 1 px borders (no window manager on the headless display): cut the 1920x1080 app area out of the root grab.
+      const crop = device === "tizen" ? ["-crop", `1920x1080+${process.env.TIZEN_CONTENT_OFFSET ?? "6,35"}`.replace(",", "+"), "+repage"] : [];
+      execFileSync("magick", [`xwd:${xwd}`, ...crop, `png:${file}`]);
       rmSync(xwd);
     },
     // ---- Downloads cases (webOS only): the same steps as the web driver, as page code over CDP (Playwright cannot attach to Chromium 94).

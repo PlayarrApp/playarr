@@ -13,7 +13,7 @@ Web is the source of truth: fix the native client, not the web reference. If the
 Every screen is captured and diffed in both themes, `light` and `dark`. A native client must match both,
 whether it follows the system appearance or its own theme setting.
 
-Acceptance per screen and theme: at most 1% of pixels mismatched (pixelmatch threshold 0.1, anti-aliasing ignored), or a
+Acceptance per screen and theme: at most 1% of pixels mismatched (exact comparison: a pixel matches only when all four RGBA bytes are identical, no threshold, anti-aliasing counted), or a
 written, owner-reviewable justification for an unavoidable platform difference (system status bar, OS font
 rasterisation).
 
@@ -36,12 +36,13 @@ rasterisation).
   account (environment or `~/.secrets`), clears sessionStorage on every document, waits for fonts and images, takes two identical
   shots, and verifies size, theme, title and loading placeholders before copying anything:
   `PARITY_CHROME=/usr/bin/chromium node capture-refs.mjs --parity-root <dir of client folders> [--groups tv,iphone] [--screens home]`.
+  Refs are captured with each client's platform user agent (`web-refs.json` `userAgents`). The webOS and Tizen web refs (dir `tizen-webos`) come from a bundle built with the packaged platform define (`build-platform-web.mjs --platform tv-webos --out <dir>`), served by `static-server.sh` with `PARITY_WEB_DIST=<dir>` (private instance) and captured with `--groups tv+tv-webos`; the web there routes by URL hash, hides volume and fullscreen, and shows no Clients or update link.
   Run it inside a memory scope. `player-controls` is captured live with the video hidden for the non-phone groups (`liveScreens`);
   the `tv-nodl` group (Roku) hides Downloads. `--dry` prints the plan and checks that the deployed web build holds origin/main's web
   client; `web/build.json` records that build's `sha` (and `repoSha`). `recapture-round2.mjs` runs the deck reset and then this for
   all groups. The legend (`update.mjs`, outside the repo) scores `player-controls` inside the `compareRegions` only, so a device
   video frame cannot count against the black web ref.
-- `scripts/parity/diff.mjs`: pixelmatch diff, per-screen mismatch table and an HTML report. Ignored regions:
+- `scripts/parity/diff.mjs`: exact RGBA byte diff, per-screen mismatch table and an HTML report. Ignored regions:
   `--mask-rect x,y,w,h[,screen-id]` (CSS px of the layout, repeatable) and the `maskRects` the reference manifest
   records for text that differs per fixture instance (the `settings-server` address, from `maskSelectors` in
   `screens.json`); both images are blanked there before comparing. `--no-manifest-masks` turns the manifest ones off.
@@ -53,7 +54,7 @@ rasterisation).
 ## Setup
 
 ```sh
-cd scripts/parity && npm ci          # pixelmatch, pngjs, playwright-core
+cd scripts/parity && npm ci          # pngjs, playwright-core
 npx playwright-core install chromium # once, or set PARITY_CHROMIUM to a Chromium binary
 ```
 

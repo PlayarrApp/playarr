@@ -129,23 +129,6 @@ def detail(s):
   return value;
 }"""
     s = s.replace(len_before, len_after, 1)
-    # The Previewer reports the page Scroll's Area once, at 0 x 0, and never again, so the page rectangle never becomes measurable
-    # there: use the Scroll's declared position and size (the same constants its position/width/height use).
-    page_before = """    const rect = detailFocusRectForArea(area);
-    if (rect === null) {
-      this.measuredSeriesAreaRects.set(pageId, null);
-      return;
-    }
-    this.measuredSeriesAreaRects.set(pageId, rect);
-    this.tryInitialEpisodeFocus(null, null, workId, generation);"""
-    page_after = """    const measured = detailFocusRectForArea(area);
-    const rect: EpisodeFocusRect = measured !== null ? measured : {
-      left: tv(RIGHT_COLUMN_X), top: tv(SERIES_COLUMN_TOP), width: tv(RIGHT_COLUMN_WIDTH), height: tv(SERIES_COLUMN_HEIGHT),
-    };
-    this.measuredSeriesAreaRects.set(pageId, rect);
-    this.tryInitialEpisodeFocus(null, null, workId, generation);"""
-    assert s.count(page_before) <= 1
-    s = s.replace(page_before, page_after, 1)
     api_await = "    const detailResult = await getWorkDetail(workId);"
     assert s.count(api_await) == 1
     s = s.replace(api_await, """    const detailResult = await getWorkDetail(workId);
@@ -792,20 +775,6 @@ def instrument_episode_art(s):
             reportDetailRowImageStage(seriesArtworkContext, 'fetch-error');"""
     return replace_episode_branch(s, fallback, fallback_instrumented, 'series-artwork fallback')
 
-def player(s):
-    # The Previewer draws a grey "Preview not available for this component." placeholder for a SURFACE XComponent; the app's own
-    # background (PLAYER_BG, behind the video on a device) is what a player capture should show.
-    old = """        XComponent({
-          id: 'playarr-player-surface',
-          type: XComponentType.SURFACE,
-          controller: this.controller.surfaceController,
-        })
-          .width('100%')
-          .height('100%')
-"""
-    assert s.count(old) == 1
-    return s.replace(old, "        Column().width('100%').height('100%')\n", 1)
-
 def card_dbg(s):
     old = "        if (this.artwork !== undefined) {\n          Image(this.artwork)"
     assert old in s
@@ -821,4 +790,3 @@ if __name__ == '__main__':
     edit('design/components/NavRail.ets', nav)
     edit('pages/Index.ets', index)
     edit('pages/Detail.ets', detail)
-    edit('pages/Player.ets', player)

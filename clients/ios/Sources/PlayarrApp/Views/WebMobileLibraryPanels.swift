@@ -2,6 +2,28 @@ import PlayarrKit
 import SwiftUI
 import UIKit
 
+private struct WMPanelCloseButton: View {
+    let size: CGFloat
+    let focused: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            WMText("×", size, 720, lh: 44)
+                .frame(width: 44, height: 44)
+                .parityShape("button", name: "Close", color: WM.artFill, in: Circle(), radius: 22)
+                .overlay {
+                    if focused {
+                        Circle().stroke(WM.ink, lineWidth: 3).padding(-3.5)
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+        .parityButtonStyle(.plain)
+        .accessibilityLabel("Close")
+    }
+}
+
 /// Web phone panels of the library: "Filters" (`LIBRARY CONTROLS`) and "Title actions". Both are full-page panels that
 /// leave the floating nav visible, with the 44 pt close button at the top right (measured on the live web at 393 pt).
 private struct WMPanelFrame<Content: View>: View {
@@ -17,12 +39,9 @@ private struct WMPanelFrame<Content: View>: View {
     @ViewBuilder
     private var panelBackground: some View {
         if isPad {
-            Rectangle()
-                .fill(.ultraThinMaterial)
-                .overlay(WM.chip.opacity(0.94))
-                .ignoresSafeArea()
+            WM.chip.ignoresSafeArea() // web tablet drawer: one opaque surface, so the export reads the colour it draws
         } else {
-            WM.page.ignoresSafeArea() // web phone panels are opaque: the library behind does not show through
+            WMPageFill() // web phone panels are opaque: the library behind does not show through
         }
     }
 
@@ -30,45 +49,47 @@ private struct WMPanelFrame<Content: View>: View {
         ZStack(alignment: .topLeading) {
             panelBackground
             if isPad {
-                HStack(alignment: .center, spacing: 12) {
+                HStack(alignment: .top, spacing: 16) {
                     VStack(alignment: .leading, spacing: 5) {
-                        WMText(kicker.uppercased(), 7.2, 700, color: WM.muted, lh: 11, ls: 1)
-                        WMText(title, 27.32, 520, lh: 33, ls: -0.8)
+                        WMText(kicker.uppercased(), 7.04, 720, color: WM.muted, lh: 11, ls: 0.4928)
+                        WMText(title, 27.32, 590, lh: 40.98, ls: -1.5026, role: "heading")
                             .lineLimit(1)
-                            .minimumScaleFactor(0.72)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    WMHeaderCircleButton(width: 43, height: 43, glyph: "✕", action: onClose)
-                        // Web Drawer.tsx focuses the close button on open: the circle carries the 3 pt focus ring 2 pt outside it.
-                        .overlay(alignment: .trailing) { if closeFocused { Circle().stroke(WM.ink, lineWidth: 3).frame(width: 50, height: 50).offset(x: 3.5, y: 0).allowsHitTesting(false) } }
+                    WMPanelCloseButton(size: 19.12, focused: closeFocused, action: onClose)
                 }
-                .padding(.horizontal, 34)
-                .padding(.top, 51 + WM.safeTop)
+                .padding(.horizontal, 34.15)
+                .padding(.top, 51.2 + WM.safeTop)
             } else {
-                WMText(kicker.uppercased(), 8.6, 700, color: WM.muted, lh: 13, ls: 1.1).offset(x: 21, y: 17 + WM.safeTop)
-                WMText(title, 24, 520, lh: 34, ls: -1).offset(x: 21, y: 33 + WM.safeTop)
-                HStack { Spacer(); WMHeaderCircleButton(width: 43, height: 43, glyph: "✕", action: onClose) }
-                    // Web Drawer.tsx focuses the close button on open: the circle carries the 3 pt focus ring 2 pt outside it.
-                    .overlay(alignment: .trailing) { if closeFocused { Circle().stroke(WM.ink, lineWidth: 3).frame(width: 50, height: 50).offset(x: 3.5, y: 0).allowsHitTesting(false) } }
-                    .padding(.trailing, 21).offset(y: 22 + WM.safeTop)
+                // Web `.tv-filter-drawer > header p` 7.04 px / 720 / 0.07em and `h2` 22.4 px / 590 / -0.055em.
+                WMText(kicker.uppercased(), 7.04, 720, color: WM.muted, lh: 13, ls: 0.4928).offset(x: 20, y: 17.7 + WM.safeTop)
+                WMText(title, 22.4, 590, lh: 34, ls: -1.232, role: "heading").offset(x: 20, y: 33 + WM.safeTop)
+                // A touch web page shows no focus ring on the close button (refs recaptured with focus blurred).
+                HStack { Spacer(); WMPanelCloseButton(size: 16, focused: false, action: onClose) }
+                    .padding(.trailing, 20).offset(y: 20 + WM.safeTop)
             }
             // The whole panel scrolls (web: the drawer body scrolls to its last row, clear of the floating nav).
             ScrollView(.vertical) {
                 content()
-                    .padding(.horizontal, isPad ? 34 : 21)
-                    .padding(.top, (isPad ? 140 : 95) + WM.safeTop)
+                    .padding(.horizontal, isPad ? 34.15 : 20)
+                    .padding(.top, (isPad ? 138.58 : 95.2) + WM.safeTop)
                     .padding(.bottom, isPad ? 96 : 130)
             }
             .scrollIndicators(.hidden)
             .webEdgeFade(.vertical, size: 38)
+            .parityClipped()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea(edges: .vertical)
         .webGutter()
+        // What the panel really paints: opaque page colour on the phone, opaque chip on iPad.
+        .parityFill(isPad ? WM.chip : WM.page)
     }
 }
+
+private let wmIsPad = UIDevice.current.userInterfaceIdiom == .pad
 
 private struct WMChoice: View {
     @Environment(\.colorScheme) private var scheme
@@ -82,16 +103,16 @@ private struct WMChoice: View {
         Button(action: action) {
             VStack(spacing: 5) {
                 if let symbol { Image(systemName: symbol).font(.system(size: 13, weight: .semibold)) }
-                Text(label).font(WM.font(11.5, selected ? 700 : 600))
+                Text(label).wm(wmIsPad ? 11.5 : 11.52, wmIsPad ? (selected ? 700 : 600) : 680, color: selected ? WM.page : WM.inkSoft, text: label)
             }
             .foregroundStyle(selected ? WM.page : WM.inkSoft)
             .frame(maxWidth: .infinity).frame(height: height)
             // Web `.tv-filter-choice-grid button`: surface-soft at 64% with a 1 px border of line at 76%; the active one is solid ink.
-            .background(selected ? WM.ink : WM.artFill.opacity(0.64), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .parityShape("button", color: selected ? WM.ink : WM.artFill.opacity(0.64), in: RoundedRectangle(cornerRadius: 14, style: .continuous), radius: 14)
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(WM.line.opacity(scheme == .light ? 0.106 : 0.084), lineWidth: 1))
-            .scaleEffect(selected ? 1.025 : 1)
+            .parityScale(selected ? 1.025 : 1)
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
     }
 }
 
@@ -126,17 +147,17 @@ private struct WMLanguageSelector: View {
         VStack(spacing: 8) {
             Button { isExpanded.toggle() } label: {
                 HStack {
-                    Text(selectedNames).font(WM.font(10.5, 600)).foregroundStyle(WM.inkSoft).lineLimit(1)
+                    Text(selectedNames).wm(wmIsPad ? 10.5 : 9.3, wmIsPad ? 600 : 680, color: WM.inkSoft, text: selectedNames).foregroundStyle(WM.inkSoft).lineLimit(1)
                     Spacer(minLength: 8)
                     Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 7, weight: .bold)).foregroundStyle(WM.muted)
                 }
                 .padding(.horizontal, 19)
                 .frame(height: 58)
-                .background(WM.artFill.opacity(0.64), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .parityShape("button", color: WM.artFill.opacity(0.64), in: RoundedRectangle(cornerRadius: 16, style: .continuous), radius: 16)
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(WM.line.opacity(scheme == .light ? 0.106 : 0.084), lineWidth: 1))
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .accessibilityLabel("\(label), \(selectedNames)")
             .accessibilityIdentifier(identifier)
             .accessibilityHint(isExpanded ? "Hides language choices" : "Shows language choices")
@@ -145,31 +166,31 @@ private struct WMLanguageSelector: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if error != nil && options.isEmpty {
                         Text("Languages could not be loaded")
-                            .font(WM.font(11, 500)).foregroundStyle(WM.muted).padding(12)
+                            .wm(11, 500, color: WM.muted, text: "Languages could not be loaded").foregroundStyle(WM.muted).padding(12)
                             .accessibilityLabel("\(label): languages could not be loaded")
                     } else if isLoading && facets == nil {
                         ProgressView().frame(maxWidth: .infinity).padding(14)
                             .accessibilityLabel("Loading \(label.lowercased())")
                     } else if options.isEmpty && error == nil {
                         Text("No languages available")
-                            .font(WM.font(11, 500)).foregroundStyle(WM.muted).padding(12)
+                            .wm(11, 500, color: WM.muted, text: "No languages available").foregroundStyle(WM.muted).padding(12)
                     } else if !options.isEmpty {
                         ForEach(options) { facet in
                             Button { onToggle(facet.code) } label: {
                                 HStack(spacing: 10) {
                                     Image(systemName: selectedCodes.contains(facet.code) ? "checkmark.square.fill" : "square")
                                         .foregroundStyle(selectedCodes.contains(facet.code) ? WM.pink : WM.muted)
-                                    Text(facet.displayName).foregroundStyle(WM.ink)
+                                    Text(facet.displayName).wm(11, 500, color: WM.ink, text: facet.displayName).foregroundStyle(WM.ink)
                                     Spacer()
                                     if let count = facet.count {
-                                        Text(count.formatted()).foregroundStyle(WM.muted)
+                                        Text(count.formatted()).wm(11, 500, color: WM.muted, text: count.formatted()).foregroundStyle(WM.muted)
                                     }
                                 }
                                 .font(WM.font(11, 500))
                                 .padding(.horizontal, 13).frame(minHeight: 42)
                                 .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .parityButtonStyle(.plain)
                             .accessibilityIdentifier("\(identifier)-option-\(facet.code)")
                             .accessibilityAddTraits(selectedCodes.contains(facet.code) ? .isSelected : [])
                         }
@@ -189,7 +210,7 @@ struct WMLibraryFiltersPanel: View {
     @State private var expandedLanguage: String?
 
     private func section(_ name: String) -> some View {
-        WMText(name.uppercased(), 8.6, 700, color: WM.muted, lh: 13, ls: 1.1)
+        wmIsPad ? WMText(name.uppercased(), 8.6, 700, color: WM.muted, lh: 13, ls: 1.1) : WMText(name.uppercased(), 7.04, 720, color: WM.muted, lh: 13, ls: 0.49)
     }
 
     var body: some View {
@@ -197,21 +218,21 @@ struct WMLibraryFiltersPanel: View {
             VStack(alignment: .leading, spacing: 0) {
                 section("View")
                 HStack(spacing: 8) {
-                    WMChoice(label: "List", symbol: "list.bullet", selected: viewModel.viewMode == .list, height: 47) { viewModel.viewMode = .list }
-                    WMChoice(label: "Screen", symbol: "rectangle.grid.3x1", selected: viewModel.viewMode == .screen, height: 47) { viewModel.viewMode = .screen }
-                    WMChoice(label: "Cover", symbol: "square.grid.3x1.below.line.grid.1x2", selected: viewModel.viewMode == .cover, height: 47) { viewModel.viewMode = .cover }
-                }.padding(.top, 9)
-                section("Sort by").padding(.top, 26)
+                    WMChoice(label: "List", symbol: "list.bullet", selected: viewModel.viewMode == .list, height: wmIsPad ? 47 : 48) { viewModel.viewMode = .list }
+                    WMChoice(label: "Screen", symbol: "rectangle.grid.3x1", selected: viewModel.viewMode == .screen, height: wmIsPad ? 47 : 48) { viewModel.viewMode = .screen }
+                    WMChoice(label: "Cover", symbol: "square.grid.3x1.below.line.grid.1x2", selected: viewModel.viewMode == .cover, height: wmIsPad ? 47 : 48) { viewModel.viewMode = .cover }
+                }.padding(.top, wmIsPad ? 9 : 12.4)
+                section("Sort by").padding(.top, wmIsPad ? 26 : 21.5)
                 HStack(spacing: 8) {
                     WMChoice(label: "Title", selected: viewModel.sort == "title", height: 48) { viewModel.sort = "title" }
                     WMChoice(label: "Date Added", selected: viewModel.sort == "date_added", height: 48) { viewModel.sort = "date_added" }
-                }.padding(.top, 9)
-                section("Order").padding(.top, 26)
+                }.padding(.top, wmIsPad ? 9 : 11.5)
+                section("Order").padding(.top, wmIsPad ? 26 : 22)
                 HStack(spacing: 8) {
                     WMChoice(label: viewModel.sort == "title" ? "A-Z" : "Oldest", selected: viewModel.order == "asc", height: 48) { viewModel.order = "asc" }
                     WMChoice(label: viewModel.sort == "title" ? "Z-A" : "Newest", selected: viewModel.order == "desc", height: 48) { viewModel.order = "desc" }
-                }.padding(.top, 9)
-                section("Audio language").padding(.top, 26)
+                }.padding(.top, wmIsPad ? 9 : 11.8)
+                section("Audio language").padding(.top, wmIsPad ? 26 : 20.7)
                 WMLanguageSelector(
                     label: "Audio language", identifier: "library-filter-audio-language",
                     selectedCodes: viewModel.selectedAudioLanguages,
@@ -220,8 +241,8 @@ struct WMLibraryFiltersPanel: View {
                     error: viewModel.languageFacetError,
                     isExpanded: Binding(get: { expandedLanguage == "audio" }, set: { expandedLanguage = $0 ? "audio" : nil }),
                     onToggle: { code in Task { await viewModel.toggleAudioLanguage(code) } }
-                ).padding(.top, 9)
-                section("Subtitle language").padding(.top, 22)
+                ).padding(.top, wmIsPad ? 9 : 13.3)
+                section("Subtitle language").padding(.top, wmIsPad ? 22 : 22.2)
                 WMLanguageSelector(
                     label: "Subtitle language", identifier: "library-filter-subtitle-language",
                     selectedCodes: viewModel.selectedSubtitleLanguages,
@@ -230,12 +251,12 @@ struct WMLibraryFiltersPanel: View {
                     error: viewModel.languageFacetError,
                     isExpanded: Binding(get: { expandedLanguage == "subtitle" }, set: { expandedLanguage = $0 ? "subtitle" : nil }),
                     onToggle: { code in Task { await viewModel.toggleSubtitleLanguage(code) } }
-                ).padding(.top, 9)
+                ).padding(.top, wmIsPad ? 9 : 11.8)
                 if !viewModel.selectedAudioLanguages.isEmpty || !viewModel.selectedSubtitleLanguages.isEmpty {
                     Button("Clear language filters") {
                         Task { await viewModel.clearLanguageFilters() }
                     }
-                    .font(WM.font(11, 600))
+                    .wm(11, 600, color: WM.ink)
                     .foregroundStyle(WM.ink)
                     .frame(maxWidth: .infinity, minHeight: 44)
                     .background(WM.artFill.opacity(0.64), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -244,6 +265,7 @@ struct WMLibraryFiltersPanel: View {
                     .accessibilityIdentifier("library-filter-languages-clear")
                 }
             }
+            .offset(y: wmIsPad ? 0 : -2.4) // phone: first label centre at 99 pt like the web
         }
         .task { await viewModel.loadLanguageFacets() }
     }
@@ -261,22 +283,22 @@ struct WMTitleActionsPanel: View {
     private func row(_ glyph: String, _ label: String, focused: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 0) {
-                Text(glyph).font(WM.font(15, 700)).foregroundStyle(WM.pink).frame(width: isPad ? 42 : 30)
-                Text(label).font(WM.font(15, 600)).foregroundStyle(WM.ink).padding(.leading, isPad ? 0 : 14)
+                // Web `.media-context-actions button`: a 42 px icon column (1.22rem glyph, left-aligned) then the label.
+                WMText(glyph, 19.52, 400, color: WM.pink, lh: 29.28)
+                    .frame(width: 42, alignment: .leading)
+                    .accessibilityHidden(true)
+                WMText(label, isPad ? 15 : 16, 700, lh: isPad ? 22.5 : 24)
                 Spacer()
             }
-            .padding(.horizontal, isPad ? 18 : 17)
-            .frame(minHeight: isPad ? 68 : 67, maxHeight: isPad ? nil : 67)
-            .background(
-                WM.artFill,
-                in: RoundedRectangle(cornerRadius: isPad ? 14 : 16, style: .continuous)
-            )
-            .overlay(RoundedRectangle(cornerRadius: isPad ? 14 : 16, style: .continuous).stroke(WM.line.opacity(0.1), lineWidth: 1))
+            .padding(.horizontal, 18)
+            .frame(height: 68)
+            .parityShape("button", name: label, color: WM.artFill, in: RoundedRectangle(cornerRadius: 14, style: .circular), radius: 14)
             .overlay {
-                if focused { RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(WM.ink, lineWidth: 3).padding(-3.5).allowsHitTesting(false) }
+                if focused { RoundedRectangle(cornerRadius: 17.5, style: .circular).stroke(WM.ink, lineWidth: 3).padding(-3.5).allowsHitTesting(false) }
             }
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func mark(watched: Bool) {
@@ -290,10 +312,10 @@ struct WMTitleActionsPanel: View {
 
     var body: some View {
         WMPanelFrame(kicker: "Title actions", title: work.title, onClose: onClose, closeFocused: false) {
-            VStack(spacing: isPad ? 14 : 15) {
-                row("▶\u{FE0E}", "Play", focused: true, action: onPlay)
+            VStack(spacing: 14) {
+                row("▶\u{FE0E}", "Play", focused: isPad, action: onPlay)
                 row("⇩", "Download", action: onDownload)
-                row("+", "Add to Playlist", action: onPlay)
+                row("＋", "Add to Playlist", action: onPlay)
                 row("✓", "Mark as Watched") { mark(watched: true) }
                 row("○", "Mark as Unwatched") { mark(watched: false) }
             }

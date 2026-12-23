@@ -31,18 +31,29 @@ internal sealed class Shell : View
     private readonly Stack<string> _history = new();
     private readonly Dictionary<string, object> _saved = new();
     private readonly View _chrome = new() { Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight) };
+    private readonly View _actions = new() { Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight) };
+    private List<View> _pageViews = new();
     private TextLabel? _clockTime, _clockDate;
+    private float _clockLeft = 481f;
+
+    /// <summary>Web .app-clock: the time, then the date 11.1 px after the time's own width.</summary>
+    private void PlaceClock()
+    {
+        if (_clockTime is null || _clockDate is null) return;
+        _clockTime.PositionX = _clockLeft;
+        _clockDate.PositionX = _clockLeft + Ui.TextWidth(_clockTime.Text, 17.28f, 760, -0.5184f) + 11.1f;
+    }
     public void SetCaptureClock(DateTime? now)
     {
         // The parity suite pins UTC (screens.json determinism.timezone) and hands over UTC wall time; show release times (ToLocalTime) in the same zone.
         if (now is not null) { Environment.SetEnvironmentVariable("TZ", "UTC"); TimeZoneInfo.ClearCachedData(); }
-        _env.ClockNow = () => now ?? DateTime.Now;
+        _env.ClockNow = () => now ?? DateTime.Now; _env.ClockPinned = now is not null;
         UpdateClock();
     }
     private void UpdateClock()
     {
         var now = _env.ClockNow();
-        if (_clockTime is not null) _clockTime.Text = now.ToString("HH:mm");
+        if (_clockTime is not null) { _clockTime.Text = now.ToString("HH:mm"); PlaceClock(); }
         if (_clockDate is not null) _clockDate.Text = now.ToString("ddd d MMMM", System.Globalization.CultureInfo.GetCultureInfo("en-GB")).ToUpperInvariant();
     }
     private TextLabel? _profileLabel;
@@ -66,70 +77,79 @@ internal sealed class Shell : View
     /// <summary>{ rail, index }: "nav" and the item number from the top on the nav rail, else the page's own position (Home).</summary>
     public (string Rail, int Index)? FocusPosition => _navFocus >= 0 ? ("nav", _navFocus) : _page?.FocusPosition is { } p ? (p.Rail.ToString(), p.Index) : null;
     public string? FocusedLabel => _navFocus >= 0 ? _nav[_navFocus].Item.Label.ToLowerInvariant() : _page?.FocusedLabel;
+    public bool? PlayerControlsVisible => (_page as PlayerScreen)?.ControlsVisible;
+    public bool? PlayerPanelOpen => (_page as PlayerScreen)?.PanelOpen;
 
     public Shell(AppEnv env, Action exit)
     {
         _env = env; _theme = env.Theme; _exit = exit;
         env.Navigate = route => Navigate(route);
-        env.SetClockX = x => { var cx = Math.Max(x, 476.1f); if (_clockTime is not null) _clockTime.PositionX = cx; if (_clockDate is not null) _clockDate.PositionX = cx + 52.7f; };
+        env.SetClockX = x => { _clockLeft = Math.Max(x, 481f); PlaceClock(); };
         env.NavigateBack = () => { if (_history.Count > 0) Navigate(_history.Pop(), push: false); else Navigate("/", push: false); };
         Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight);
         BackgroundColor = Ui.C(_theme.Bg);
         BuildRail();
         _chrome.Add(new ImageView(Ui.ResPath("logo.png")) { PositionX = 60.6f, PositionY = 60.2f, Size = new Size(42, 42) });
-        _clockTime = Ui.Text("", 476.1f, 68.2f, 17.28f, 800, _theme.Ink, 60, 25.92f, spacing: -0.52f);
-        _clockDate = Ui.Text("", 528.8f, 75f, 11.136f, 700, _theme.Ink, 160, 12.25f, upper: true, spacing: 0.445f);
+        // web .app-clock: a grid of --page-control-height (50 px) at --page-header-top (5.2 viewport units = 56.16 px), align-items: center, so both items centre on the same line;
+        // a block's text sits at the floored half-leading in its CSS line (CssLineBox.Top)
+        const float ClockMid = 5.2f * 10.8f + 50f / 2f;
+        _clockTime = Ui.Text("", 481f, ClockMid - 25.92f / 2f, 17.28f, 760, _theme.Ink, 60, 25.92f, spacing: -0.5184f);
+        _clockDate = Ui.Text("", 535.4f, ClockMid - 12.25f / 2f + CssLineBox.Top(12.25f, 11.136f), 11.136f, 640, _theme.Ink, 160, 12.25f, upper: true, spacing: 0.44544f, block: true);
+        Sem.Tag(_clockTime, "text", null); Sem.Tag(_clockDate, "text", null);
         _chrome.Add(_clockTime); _chrome.Add(_clockDate);
         UpdateClock();
         var tick = new global::Tizen.NUI.Timer(15000);
         tick.Tick += (_, _) => { UpdateClock(); return true; };
         tick.Start();
         Add(_chrome);
+        Add(_actions); env.ShellLayer = _actions;
     }
 
     private void BuildRail()
     {
-        var perGroup = new int[3];
+        var perGroup = new int[3]; View group = null!; var groupY = 0f;
         foreach (var item in NavModel.Items)
         {
             var g = Groups[item.Group];
             var idx = perGroup[item.Group]++;
-            if (idx == 0) AddGroup(g.Y, g.H);
+            if (idx == 0) { group = AddGroup(g.Y, g.H); groupY = g.Y; }
             var top = g.Y + 6.2f + idx * Pitch;
             var nv = new NavView { Item = item, CentreY = top + 33.6f };
-            nv.Item64.Size = new Size(64, 64); nv.Item64.PositionX = Cx - 32; nv.Item64.PositionY = nv.CentreY - 32;
+            nv.Item64.Size = new Size(64, 64); nv.Item64.CornerRadius = 16; nv.Item64.PositionX = Cx - 32 - RailX; nv.Item64.PositionY = nv.CentreY - 32 - groupY;
             nv.Tile = Ui.Box(0, 0, 64, 64, null, 16);
             nv.Icon = Ui.Icon(item.Icon, 22, 15.1f, 20, _theme.InkMuted);
-            nv.Label = Ui.Text(item.Label, -6.75f, 39.9f, 8.832f, 700, _theme.InkMuted, RailW, 8.832f, HorizontalAlignment.Center);
+            nv.Label = Ui.Text(item.Label, -6.75f, 39.9f, 8.832f, 680, _theme.InkMuted, RailW, 8.832f, HorizontalAlignment.Center, spacing: 0.30912f);
             nv.Item64.Add(nv.Tile); nv.Item64.Add(nv.Icon); nv.Item64.Add(nv.Label);
-            _chrome.Add(nv.Item64);
+            var navIndex = _nav.Count; // this item's index once added just below
+            Sem.Tag(nv.Item64, "link", item.Label);
+            group.Add(nv.Item64);
             _nav.Add(nv);
         }
-        AddGroup(952.4f, 79.4f); // profile chip
+        var chip = AddGroup(952.4f, 79.4f); // profile chip
         var pv = new NavView { Item = new NavItem("profile", "Profile", "/profiles", "", 3), CentreY = 992.1f };
-        pv.Item64.Size = new Size(64, 64); pv.Item64.PositionX = Cx - 32; pv.Item64.PositionY = pv.CentreY - 32;
+        pv.Item64.Size = new Size(64, 64); pv.Item64.CornerRadius = 16; pv.Item64.PositionX = Cx - 32 - RailX; pv.Item64.PositionY = pv.CentreY - 32 - 952.4f;
         pv.Tile = Ui.Box(0, 0, 64, 64, null, 16);
-        _avatarIcon = new ImageView(Ui.ResPath("avatars/" + AvatarPresets.Default("")) + ".png") { PositionX = 22, PositionY = 15.1f, Size = new Size(20, 20), CornerRadius = 10 };
+        _avatarIcon = new ImageView(Ui.ResPath("avatars/" + AvatarPresets.Default("")) + ".png") { PositionX = 0, PositionY = 0, Size = new Size(20, 20) };
+        var avatarFrame = Ui.Box(22, 15.1f, 20, 20, _theme.Surface, 10); avatarFrame.ClippingMode = ClippingModeType.ClipChildren; avatarFrame.Add(_avatarIcon); // web: a rounded span holding the picture
         pv.Icon = null!;
-        pv.Label = Ui.Text(_env.Profile, -6.75f, 39.9f, 8.832f, 700, _theme.InkMuted, RailW, 8.832f, HorizontalAlignment.Center);
-        pv.Item64.Add(pv.Tile); pv.Item64.Add(_avatarIcon); pv.Item64.Add(pv.Label);
-        _chrome.Add(pv.Item64);
+        pv.Label = Ui.Text(_env.Profile, -6.75f, 39.9f, 8.832f, 680, _theme.InkMuted, RailW, 8.832f, HorizontalAlignment.Center, spacing: 0.30912f);
+        pv.Item64.Add(pv.Tile); pv.Item64.Add(avatarFrame); pv.Item64.Add(pv.Label);
+        Sem.Tag(pv.Item64, "link", $"Signed in as {_env.Profile}. Open profiles.");
+        chip.Add(pv.Item64);
         _nav.Add(pv);
         _profileLabel = pv.Label;
-        _chrome.Add(Ui.Text("v 0.1.0", RailX, 1037.5f, 8, 700, _theme.Ink, RailW, 8, HorizontalAlignment.Center));
+        _chrome.Add(Sem.Tag(Ui.Text("v0.1.0", RailX - 1.5f, 1036.45f, 8, 700, _theme.Ink, RailW, 8, HorizontalAlignment.Center, spacing: 0.32f, family: Ui.Mono, block: true), "text"));
     }
 
-    private void AddGroup(float y, float h)
+    private View AddGroup(float y, float h)
     {
-        // light: the fill is opaque (strong surface 56 % over the page surface) because the box shadow would show through a translucent fill; web clips it outside the border box
-        var fill = _theme.Name == "dark" ? new Rgba(_theme.SurfaceStrong.R, _theme.SurfaceStrong.G, _theme.SurfaceStrong.B, 0.56f)
-            : new Rgba(_theme.SurfaceStrong.R * 0.56f + _theme.Surface.R * 0.44f, _theme.SurfaceStrong.G * 0.56f + _theme.Surface.G * 0.44f, _theme.SurfaceStrong.B * 0.56f + _theme.Surface.B * 0.44f);
+        var fill = _theme.SurfaceStrong.Mixed(0.56f); // translucent as on the web: over the page layer it is painted on, over the window colour in the layout (the rail is a sibling of the page)
+        _chrome.Add(Ui.BoxShadowRing(RailX, y, RailW, h, 22, 42, 0, 14, new Rgba(56 / 255f, 38 / 255f, 33 / 255f, 0.1f))); // web: box-shadow 0 14px 42px rgba(56, 38, 33, 0.1), painted outside the border box only
         var box = Ui.Box(RailX, y, RailW, h, fill, 22);
         box.BorderlineWidth = 1;
         box.BorderlineColor = Ui.LineA(_theme, _theme.Line.A * 0.48f); // web: the line colour at 48 % of its own alpha
-        // light only: on the dark rail the web shadow (warm brown at 10 %) is not visible, and ours read as a pink halo
-        if (_theme.Name != "dark") box.BoxShadow = new Shadow(42, new Color(56 / 255f, 38 / 255f, 33 / 255f, 0.1f), new Vector2(0, 14), new Vector2(0, 0));
         _chrome.Add(box);
+        return box;
     }
 
     private void StyleNav(int i)
@@ -140,14 +160,14 @@ internal sealed class Shell : View
         nv.Item64.Scale = new Vector3(scale, scale, 1);
         // web: the tile is the page ink at 9 % (16 % focused); in dark the ink is the pale 244,240,241
         var tileInk = _theme.Name == "dark" ? new Color(0.957f, 0.941f, 0.945f, 1) : Ui.C(_theme.Ink);
-        nv.Tile.BackgroundColor = focused ? new Color(tileInk.R, tileInk.G, tileInk.B, 0.16f) : active ? new Color(tileInk.R, tileInk.G, tileInk.B, 0.09f) : new Color(0, 0, 0, 0);
-        nv.Tile.BoxShadow = focused ? new Shadow(30, new Color(0.957f, 0.941f, 0.945f, 0.07f), new Vector2(0, 12), new Vector2(0, 0)) : null;
+        nv.Item64.BackgroundColor = focused ? new Color(tileInk.R, tileInk.G, tileInk.B, 0.16f) : active ? new Color(tileInk.R, tileInk.G, tileInk.B, 0.09f) : new Color(0, 0, 0, 0);
+        nv.Item64.BoxShadow = focused ? new Shadow(30, new Color(0.957f, 0.941f, 0.945f, 0.07f), new Vector2(0, 12), new Vector2(0, 0)) : null;
         var tint = focused || active ? Ui.C(_theme.Ink) : Ui.C(_theme.InkMuted);
         if (nv.Icon is not null) nv.Icon.Color = tint;
         nv.Label.TextColor = tint;
     }
 
-    public void SetProfileName(string name) { if (_profileLabel is not null) _profileLabel.Text = name; }
+    public void SetProfileName(string name) { if (_profileLabel is not null) { _profileLabel.Text = name; if (_nav.Count > 0) Sem.Tag(_nav[^1].Item64, "link", $"Signed in as {(_env.ProfileFull.Length > 0 ? _env.ProfileFull : name)}. Open profiles."); } }
 
     // ---- routing ----
 
@@ -168,10 +188,13 @@ internal sealed class Shell : View
         var previousSearch = _page as SearchScreen;
         previousSearch?.OnRemoved();
         _env.SetClockX(0);
+        var oldViews = _pageViews; _pageViews = new(); _env.PageShellViews = _pageViews;
         var page = Pages.Create(_env, route);
-        if (page is null) { previousSearch?.OnAdded(); return; }
+        if (page is null) { _pageViews = oldViews; _env.PageShellViews = oldViews; previousSearch?.OnAdded(); return; }
+        foreach (var v in oldViews) { if (ReferenceEquals(v.GetParent(), _actions)) _actions.Remove(v); v.Dispose(); }
         if (push && _page is not null) { _history.Push(_page.Route); if (_page.SaveState() is { } st) _saved[_page.Route] = st; }
         if (_page is PlaylistsScreen previousPlaylists) previousPlaylists.OnRemoved();
+        if (_page is PlayerScreen previousPlayer) previousPlayer.Stop(); // a route change (not Back) must stop the player and its timers before the views go: they otherwise run on disposed views and the native player crashes
         if (_page is not null)
         {
             Remove(_page.Root); _page.Root.Dispose();
@@ -181,18 +204,12 @@ internal sealed class Shell : View
         Add(page.Root);
         if (page is SearchScreen searchPage) searchPage.OnAdded();
         if (page is PlaylistsScreen playlistsPage) playlistsPage.OnAdded();
-        if (_theme.Name == "light" && !page.HideChrome && !page.Fullscreen)
-        {
-            // web light: the page colour fades from #fbfaf9 to #efeeef between x 640 and 1120 (measured); text and cards sit above it
-            var fade = Ui.Gradient(640, 0, 1280, 1080, true, (0, _theme.Surface), (0.375f, new Rgba(0.937f, 0.937f, 0.937f)), (1, new Rgba(0.937f, 0.937f, 0.937f)));
-            page.Root.Add(fade); fade.LowerToBottom();
-        }
         page.Root.LowerToBottom();
         // full-screen pages (the player) draw over a transparent window: no rail, no background
         BackgroundColor = page.Fullscreen ? new Color(0, 0, 0, 0) : Ui.C(_theme.Bg);
         _chrome.Show(!page.HideChrome);
         var prev = _active;
-        var owner = route.StartsWith("/profiles") || route.StartsWith("/settings") ? "/profiles" : NavModel.Owner(route);
+        var owner = route.StartsWith("/profiles") ? "/profiles" : route.StartsWith("/settings") ? "" : NavModel.Owner(route); // web: Settings highlights no rail item
         _active = _nav.FindIndex(n => n.Item.Route == owner);
         if (prev >= 0) StyleNav(prev);
         if (_active >= 0) StyleNav(_active);

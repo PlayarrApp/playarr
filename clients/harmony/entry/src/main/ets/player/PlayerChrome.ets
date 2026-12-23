@@ -144,7 +144,7 @@
  *   for brief literals with no home in `core/Tokens.ts`.
  */
 
-import { nunito } from '../design/Typography';
+import { nunito, nunitoAt, webLineHeight } from '../design/Typography';
 import { isTvMetrics, tv, activeGeometry } from '../design/Metrics';
 import { TvGeometry, TouchGeometry, BRAND_PINK, Spacing } from '../core/Tokens';
 import type { RgbaColor } from '../core/Tokens';
@@ -157,9 +157,12 @@ import { FOCUS_LIFT, effectiveFocusPercent, DEFAULT_ACTIVE_RAIL_FACTOR } from '.
 const CHROME_GRADIENT_TOP: RgbaColor = { r: 34, g: 25, b: 31, a: 0.98 };
 const CHROME_GRADIENT_BOTTOM: RgbaColor = { r: 12, g: 9, b: 12, a: 0.99 };
 const CHROME_TEXT_PRIMARY: RgbaColor = { r: 255, g: 255, b: 255, a: 1 };
+const CHROME_GLASS: RgbaColor = { r: 12, g: 9, b: 12, a: 1 };
 const CHROME_TEXT_SECONDARY: RgbaColor = { r: 255, g: 255, b: 255, a: 0.7 };
-const CHROME_TRACK_ALPHA: number = 0.28;
-const CHROME_BUFFERED_ALPHA: number = 0.46;
+/** web: the slash between the elapsed and total time is the muted text token, the two times are white */
+const CHROME_TEXT_MUTED: RgbaColor = { r: 165, g: 150, b: 158, a: 1 };
+const CHROME_TRACK_ALPHA: number = 0.2; // web `.player-seek-track`: rgba(255,255,255,.2)
+const CHROME_BUFFERED_ALPHA: number = 0.34; // web `.player-seek-buffered`: rgba(255,255,255,.34)
 
 // Brief 5.4's "button" typographic role (16 / 720 -> `FontWeight.Bold` per
 // that section's own weight-rounding guidance) -- reused for every text
@@ -188,7 +191,7 @@ const PHONE_PLAY_SIZE: number = 44;
 // Web phone control row: seven 45.8 vp slots, the first icon centred 41.7 vp in; the second row holds the quality facts and three icons.
 const PHONE_SLOT: number = 45.8;
 const PHONE_ROW_HEIGHT: number = 46;
-const PHONE_TIME_FONT_SIZE: number = 10.2;
+const PHONE_TIME_FONT_SIZE: number = 9.92; // web: 0.62rem
 const TV_CLOSE_SIZE: number = 48;
 const TV_CLOSE_RIGHT: number = 58;
 const TV_CLOSE_TOP: number = 38;
@@ -198,8 +201,8 @@ const TV_TRACK_HEIGHT: number = 6;
 const TV_PLAY_SIZE: number = 64;
 const TV_SEEK_SIZE: number = 64;
 const TV_ROW_GAP: number = 13.6;
-const TV_BAR_GAP: number = 20;
-const TV_TIME_FONT_SIZE: number = 12;
+const TV_BAR_GAP: number = 0; // web: the 44 px seek row sits directly over the controls
+const TV_TIME_FONT_SIZE: number = 10.88; // web: 0.68rem
 const TV_QUALITY_WIDTH: number = 120;
 const TV_VOLUME_WIDTH: number = 64;
 const BACK_BUTTON_WIDTH_TV: number = 96;
@@ -291,27 +294,9 @@ struct PlayPauseGlyph {
   @Prop glyphSize: number = 24;
 
   build() {
-
-    Stack({ alignContent: Alignment.Center }) {
-      if (this.isPlaying) {
-        Row({ space: (this.glyphSize * PAUSE_BAR_GAP_RATIO) }) {
-          Column().width((this.glyphSize * PAUSE_BAR_WIDTH_RATIO)).height((this.glyphSize * PAUSE_BAR_HEIGHT_RATIO)).backgroundColor(toResourceColor(CHROME_TEXT_PRIMARY))
-          Column().width((this.glyphSize * PAUSE_BAR_WIDTH_RATIO)).height((this.glyphSize * PAUSE_BAR_HEIGHT_RATIO)).backgroundColor(toResourceColor(CHROME_TEXT_PRIMARY))
-        }
-      } else {
-        Polygon()
-          .width(this.glyphSize)
-          .height(this.glyphSize)
-          .points([
-            [this.glyphSize * PLAY_TRIANGLE_INSET_X_RATIO, this.glyphSize * PLAY_TRIANGLE_TOP_Y_RATIO],
-            [this.glyphSize * PLAY_TRIANGLE_INSET_X_RATIO, this.glyphSize * PLAY_TRIANGLE_BOTTOM_Y_RATIO],
-            [this.glyphSize * PLAY_TRIANGLE_TIP_X_RATIO, this.glyphSize * PLAY_TRIANGLE_CENTER_Y_RATIO],
-          ])
-          .fill(toResourceColor(CHROME_TEXT_PRIMARY))
-      }
-    }
-    .width(this.glyphSize)
-    .height(this.glyphSize)
+    Image(this.isPlaying ? $r('app.media.player_pause') : $r('app.media.player_play'))
+      .width(this.glyphSize)
+      .height(this.glyphSize)
   }
 }
 
@@ -324,6 +309,8 @@ struct PlayPauseGlyph {
 @Component
 struct ChromeButton {
   label: string = '';
+  /** The control's accessible name (it is a button), empty for none. */
+  nodeName: string = '';
   buttonWidth: number = 44;
   buttonHeight: number = 44;
   fontSize: number = BUTTON_LABEL_FONT_SIZE;
@@ -342,6 +329,8 @@ struct ChromeButton {
   /** Phone: web's lighter circle fill and ring, and an icon in place of a text label. */
   fillAlpha: number = CIRCLE_FILL_ALPHA;
   ringAlpha: number = CIRCLE_RING_ALPHA;
+  /** TV top buttons: web's glass fill, near-black at this alpha (0 = use the white fill above). */
+  glassAlpha: number = 0;
   icon: Resource | undefined = undefined;
   iconSize: number = 20;
 
@@ -370,20 +359,21 @@ struct ChromeButton {
       } else if (this.icon !== undefined) {
         Image(this.icon).width(this.iconSize).height(this.iconSize)
       } else {
-        Text(this.label).fontFamily(nunito(700))
-          .fontSize(this.fontSize)
+        Text(this.label).fontFamily(nunitoAt(700, this.fontSize))
+          .fontSize(this.fontSize).lineHeight(webLineHeight(this.fontSize)).halfLeading(true)
           .fontWeight(FontWeight.Bold)
           .fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
           .maxLines(1)
       }
     }
+    .accessibilityText(this.nodeName).accessibilityRole(this.nodeName.length > 0 ? AccessibilityRoleType.BUTTON : AccessibilityRoleType.ROLE_NONE)
     .width(this.buttonWidth)
     .height(this.buttonHeight)
-    .borderRadius(this.circle ? this.buttonHeight / 2 : 0)
-    .backgroundColor(this.circle ? toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, this.fillAlpha) : Color.Transparent)
+    .borderRadius(this.circle ? Math.min(this.buttonWidth, this.buttonHeight) / 2 : 0)
+    .backgroundColor(this.glassAlpha > 0 ? toResourceColorWithAlpha(CHROME_GLASS, this.glassAlpha) : (this.circle ? toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, this.fillAlpha) : Color.Transparent))
     .border(this.circle ? { width: this.ringWidth, color: toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, this.ringAlpha) } : { width: 0 })
     .scale({ x: (1 + (FOCUS_LIFT.button.scale - 1) * effectiveFocusPercent(this.focusPercent, DEFAULT_ACTIVE_RAIL_FACTOR)), y: (1 + (FOCUS_LIFT.button.scale - 1) * effectiveFocusPercent(this.focusPercent, DEFAULT_ACTIVE_RAIL_FACTOR)) })
-    .opacity(this.active ? 1 : 0.35)
+    .opacity(this.active ? 1 : 0.28)
     .focusable(this.active)
     .onFocus(() => {
       this.setFocused(true);
@@ -450,6 +440,7 @@ export struct PlayerChrome {
   onToggleMute: () => void = () => {};
   onVisibilityChanged: (visible: boolean) => void = () => {};
 
+  @State private volumePercent: number = 100;
   @State private chromeOpacity: number = 1;
   @State private visible: boolean = true;
   @State private focusedCount: number = 0;
@@ -541,7 +532,7 @@ export struct PlayerChrome {
       return 0;
     }
     const fraction = this.positionMs / this.durationMs;
-    return Math.round(Math.max(0, Math.min(1, fraction)) * 100);
+    return Math.round(Math.max(0, Math.min(1, fraction)) * 10000) / 100; // web's fill is exact, not whole percents
   }
 
   private bufferedPercent(): number {
@@ -563,35 +554,106 @@ export struct PlayerChrome {
       Row()
         .width('100%')
         .height(height)
-        .borderRadius(height / 2)
+        .borderRadius(isTvMetrics() ? height / 2 : 0) // web phone: a square-ended track
         .backgroundColor(toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, CHROME_TRACK_ALPHA))
 
       Row()
         .width(`${this.bufferedPercent()}%`)
         .height(height)
-        .borderRadius(height / 2)
+        .borderRadius(isTvMetrics() ? height / 2 : 0)
         .backgroundColor(toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, CHROME_BUFFERED_ALPHA))
 
       Row()
         .width(`${this.progressPercent()}%`)
         .height(height)
-        .borderRadius(height / 2)
+        .borderRadius(0) // web's played fill is a square-ended bar
         .backgroundColor(toResourceColor(BRAND_PINK))
     }
     .width('100%')
   }
 
+  /** One bare TV control icon in web's 64 px round slot. */
+  @Builder
+  private tvIcon(icon: Resource, onTap: () => void, active: boolean, name: string = ''): void {
+    ChromeButton({
+      label: '',
+      icon: icon,
+      iconSize: tv(20),
+      nodeName: isTvMetrics() ? name : '',
+      circle: true,
+      fillAlpha: 0,
+      ringAlpha: 0,
+      active: active,
+      buttonWidth: tv(TV_SEEK_SIZE),
+      buttonHeight: tv(TV_SEEK_SIZE),
+      onActivate: onTap,
+      notifyFocusChanged: ((focused: boolean): void => {
+        this.setChildFocused(focused);
+      }),
+    })
+  }
+
+  /** Previous / next as web draws them: a bar and a triangle in the 64 px slot, dimmed while there is nothing to skip to. */
+  @Builder
+  private tvSkip(previous: boolean, active: boolean, onTap: () => void): void {
+    Stack() {
+      Image(previous ? $r('app.media.player_previous') : $r('app.media.player_next')).width(tv(20)).height(tv(20))
+    }
+    .width(tv(TV_SEEK_SIZE))
+    .height(tv(TV_SEEK_SIZE))
+    .accessibilityText((previous ? 'Previous episode' : 'Next episode')).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+    .borderRadius(tv(TV_SEEK_SIZE / 2))
+    .opacity(active ? 1 : 0.28)
+    .focusable(active)
+    .onClick(() => {
+      if (active) {
+        onTap();
+      }
+    })
+  }
+
   /** Web TV player: close at the top right; at the bottom a thin progress track over one row of transport controls and the time. */
   @Builder
   private tvBar(): void {
+    Stack({ alignContent: Alignment.TopStart }) {
+      // web .player-scrim: the bottom 48% fades to black (0.92) under the controls
+      Column()
+        .width('100%')
+        .height('48%')
+        .position({ x: 0, y: '52%' })
+        .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0.0], ['#EB000000', 1.0]] })
+        .hitTestBehavior(HitTestMode.None)
     Column() {
-      Row() {
+      Row({ space: tv(12) }) {
+        // web: the Minimise pill (glass, hairline) beside the round close button
+        Row({ space: tv(10) }) {
+          Image($r('app.media.player_minimize')).width(tv(20)).height(tv(20))
+          Text('Minimise').fontFamily(nunitoAt(700, tv(11.2))).fontSize(tv(11.2)).letterSpacing((isTvMetrics() ? 0.146 : 0)).lineHeight(webLineHeight(tv(11.2))).halfLeading(true).fontWeight(FontWeight.Bold).fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).maxLines(1)
+        }
+        .width(tv(124))
+        .height(tv(TV_CLOSE_SIZE))
+        .accessibilityText('Minimise player').accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .borderRadius(tv(TV_CLOSE_SIZE / 2))
+        .backgroundColor(toResourceColorWithAlpha(CHROME_GLASS, 0.78))
+        .border({ width: 1, color: toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, 0.2) })
+        .shadow({ radius: tv(24), color: toResourceColorWithAlpha(CHROME_GLASS, 0.35), offsetY: tv(8) })
+        .focusable(true)
+        .onClick(() => {
+          this.onBack();
+        })
         ChromeButton({
-          label: '\u00D7',
+          label: '',
+          icon: $r('app.media.player_close'),
+          iconSize: tv(20),
           circle: true,
+          glassAlpha: 0.55,
+          ringAlpha: 0.2,
           buttonWidth: tv(TV_CLOSE_SIZE),
           buttonHeight: tv(TV_CLOSE_SIZE),
           fontSize: tv(22),
+          nodeName: 'Close player',
           onActivate: this.onBack,
           notifyFocusChanged: ((focused: boolean): void => {
             this.setChildFocused(focused);
@@ -606,30 +668,24 @@ export struct PlayerChrome {
 
       Column({ space: tv(TV_BAR_GAP) }) {
         if (!this.isLive()) {
-          this.progressTrack(tv(TV_TRACK_HEIGHT))
+          Column() {
+            this.progressTrack(tv(TV_TRACK_HEIGHT))
+          }
+          .width('100%')
+          .height(tv(44))
+          .justifyContent(FlexAlign.Center)
+          .accessibilityText('Seek').accessibilityRole(AccessibilityRoleType.SLIDER)
         }
         Row({ space: tv(TV_ROW_GAP) }) {
-          ChromeButton({
-            label: '\u23EE',
-            circle: true,
-            fillAlpha: 0,
-            ringAlpha: 0,
-            active: this.canPrevious,
-            buttonWidth: tv(TV_SEEK_SIZE),
-            buttonHeight: tv(TV_SEEK_SIZE),
-            fontSize: tv(16),
-            onActivate: this.onPrevious,
-            notifyFocusChanged: ((focused: boolean): void => {
-              this.setChildFocused(focused);
-            }),
-          })
+          this.tvSkip(true, this.canPrevious, this.onPrevious)
           ChromeButton({
             showGlyph: true,
             circle: true,
             fillAlpha: 0.14,
             ringAlpha: 0,
             isPlaying: this.isPlaying,
-            glyphSize: tv(TV_PLAY_SIZE / 2.4),
+            glyphSize: tv(20), // web: the 20 px icon
+            nodeName: (this.isPlaying ? 'Pause' : 'Play'),
             buttonWidth: tv(TV_PLAY_SIZE),
             buttonHeight: tv(TV_PLAY_SIZE),
             onActivate: this.onTogglePlayPause,
@@ -637,84 +693,61 @@ export struct PlayerChrome {
               this.setChildFocused(focused);
             }),
           })
-          ChromeButton({
-            label: '\u23ED',
-            circle: true,
-            fillAlpha: 0,
-            ringAlpha: 0,
-            active: this.canNext,
-            buttonWidth: tv(TV_SEEK_SIZE),
-            buttonHeight: tv(TV_SEEK_SIZE),
-            fontSize: tv(16),
-            onActivate: this.onNext,
-            notifyFocusChanged: ((focused: boolean): void => {
-              this.setChildFocused(focused);
-            }),
-          })
+          this.tvSkip(false, this.canNext, this.onNext)
           if (this.isLive()) {
-            Text('LIVE').fontFamily(nunito(700)).fontSize(tv(TV_TIME_FONT_SIZE)).fontWeight(FontWeight.Bold).fontColor(toResourceColor(BRAND_PINK))
+            Text('LIVE').fontFamily(nunitoAt(700, tv(TV_TIME_FONT_SIZE))).fontSize(tv(TV_TIME_FONT_SIZE)).lineHeight(webLineHeight(tv(TV_TIME_FONT_SIZE))).halfLeading(true).fontWeight(FontWeight.Bold).fontColor(toResourceColor(BRAND_PINK))
           } else {
-            Text(formatClockMs(this.positionMs) + ' / ' + formatClockMs(this.durationMs)).fontFamily(nunito(400))
-              .fontSize(tv(TV_TIME_FONT_SIZE))
-              .fontColor(toResourceColor(CHROME_TEXT_SECONDARY))
+            // web: three spans, the times white and the slash muted, 5.6 apart
+            Row({ space: tv(5.6) }) {
+              Text(formatClockMs(this.positionMs)).fontFamily(nunitoAt(400, tv(TV_TIME_FONT_SIZE))).fontFeature('"tnum" 1')
+                .fontSize(tv(TV_TIME_FONT_SIZE)).lineHeight(webLineHeight(tv(TV_TIME_FONT_SIZE))).halfLeading(true)
+                .fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
+              Text('/').fontFamily(nunitoAt(400, tv(TV_TIME_FONT_SIZE)))
+                .fontSize(tv(TV_TIME_FONT_SIZE)).lineHeight(webLineHeight(tv(TV_TIME_FONT_SIZE))).halfLeading(true)
+                .fontColor(toResourceColor(CHROME_TEXT_MUTED))
+              Text(formatClockMs(this.durationMs)).fontFamily(nunitoAt(400, tv(TV_TIME_FONT_SIZE))).fontFeature('"tnum" 1')
+                .fontSize(tv(TV_TIME_FONT_SIZE)).lineHeight(webLineHeight(tv(TV_TIME_FONT_SIZE))).halfLeading(true)
+                .fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
+            }
+          }
+          // web: the mute button and the volume slider sit together, 10 apart, after the time
+          Row({ space: tv(10) }) {
+            this.tvIcon($r('app.media.player_volume'), this.onToggleMute, true, 'Mute')
+            Slider({ value: this.volumePercent, min: 0, max: 100, style: SliderStyle.OutSet })
+              .width(tv(130))
+              .height(tv(44))
+              .trackColor(toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, 0.3))
+              .selectedColor(toResourceColor(BRAND_PINK)) // web: the range and its thumb take the player accent
+              .blockColor(toResourceColor(BRAND_PINK))
+              .accessibilityText('Volume').accessibilityRole(AccessibilityRoleType.SLIDER)
+              .onChange((value: number): void => {
+                this.volumePercent = value;
+              })
           }
           Blank()
-          ChromeButton({
-            label: this.muted ? 'Muted' : 'Vol',
-            circle: true,
-            fillAlpha: 0,
-            ringAlpha: 0,
-            buttonWidth: tv(TV_VOLUME_WIDTH),
-            buttonHeight: tv(TV_SEEK_SIZE),
-            fontSize: tv(13),
-            onActivate: this.onToggleMute,
-            notifyFocusChanged: ((focused: boolean): void => {
-              this.setChildFocused(focused);
-            }),
-          })
+          // web: the audio-track button is disabled (opacity .28) with no alternative track, named "Audio: Unavailable"
+          this.tvIcon($r('app.media.player_audio'), (): void => {}, false, 'Audio: Unavailable')
+          this.tvIcon($r('app.media.player_subtitles'), (): void => { if (this.hasTracks) { this.onOpenTracks(); } }, true, 'Subtitles: Off')
+          this.tvIcon($r('app.media.player_queue'), (): void => {}, true, 'Playlist: 1 item')
           if (this.qualityLabel.length > 0) {
-            ChromeButton({
-              label: this.qualityLabel,
-              circle: true,
-            fillAlpha: 0,
-            ringAlpha: 0,
-              buttonWidth: tv(TV_QUALITY_WIDTH),
-              buttonHeight: tv(TV_SEEK_SIZE),
-              fontSize: tv(13),
-              onActivate: this.onOpenQuality,
-              notifyFocusChanged: ((focused: boolean): void => {
-                this.setChildFocused(focused);
-              }),
+            // web: the HD badge and the negotiated quality's name, between the queue and info buttons
+            Row({ space: tv(12) }) {
+              Text('HD').fontFamily(nunitoAt(700, tv(7.68))).fontSize(tv(7.68)).lineHeight(webLineHeight(tv(7.68))).halfLeading(true).fontWeight(FontWeight.Bold).fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
+              Text(this.qualityLabel).fontFamily(nunitoAt(700, tv(10.56))).fontSize(tv(10.56)).letterSpacing((isTvMetrics() ? -0.103 : 0)).lineHeight(webLineHeight(tv(10.56))).halfLeading(true).fontWeight(FontWeight.Bold).fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).maxLines(1)
+            }
+            .width(tv(160.45))
+            .height(tv(56))
+            .borderRadius(tv(28))
+            .accessibilityText('Quality: ' + this.qualityLabel).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+            .padding({ left: tv(10) })
+            .justifyContent(FlexAlign.Center)
+            .onClick(() => {
+              this.onOpenQuality();
             })
           }
-          if (this.hasTracks) {
-            ChromeButton({
-              label: 'CC',
-              circle: true,
-            fillAlpha: 0,
-            ringAlpha: 0,
-              buttonWidth: tv(TV_SEEK_SIZE),
-              buttonHeight: tv(TV_SEEK_SIZE),
-              fontSize: tv(13),
-              onActivate: this.onOpenTracks,
-              notifyFocusChanged: ((focused: boolean): void => {
-                this.setChildFocused(focused);
-              }),
-            })
-          }
-          ChromeButton({
-            label: 'i',
-            circle: true,
-            fillAlpha: 0,
-            ringAlpha: 0,
-            buttonWidth: tv(TV_SEEK_SIZE),
-            buttonHeight: tv(TV_SEEK_SIZE),
-            fontSize: tv(16),
-            onActivate: this.onOpenInfo,
-            notifyFocusChanged: ((focused: boolean): void => {
-              this.setChildFocused(focused);
-            }),
-          })
+          this.tvIcon($r('app.media.player_info'), this.onOpenInfo, true, 'Info and playback health')
+          this.tvIcon($r('app.media.player_cast'), (): void => {}, true, 'Play on another device')
+          this.tvIcon($r('app.media.player_fullscreen'), (): void => {}, true, 'Enter fullscreen')
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -724,56 +757,48 @@ export struct PlayerChrome {
     }
     .width('100%')
     .height('100%')
-    // web .player-scrim: the bottom 48% fades to black (0.92) under the controls
-    .linearGradient({ direction: GradientDirection.Bottom, colors: [['#00000000', 0.0], ['#00000000', 0.52], ['#EB000000', 1.0]] })
+    }
+    .width('100%')
+    .height('100%')
     .opacity(this.chromeOpacity)
     .hitTestBehavior(this.visible ? HitTestMode.Default : HitTestMode.Transparent)
   }
 
-  /** One phone control in a fixed slot: a bare icon (no circle) or, with `circle`, web's 44 vp round button. */
+  /** One phone control: web's 44 vp button at an absolute position, a bare icon (no ring) unless `circle`; `faded` is web's disabled 0.28. */
   @Builder
-  private phoneIcon(icon: Resource, iconSize: number, onTap: () => void, circle: boolean, boxSize: number, active: boolean): void {
-    Row() {
-      ChromeButton({
-        label: '',
-        icon: icon,
-        iconSize: iconSize,
-        circle: circle,
-        fillAlpha: circle ? 0.04 : 0,
-        ringAlpha: 0.3,
-        active: active,
-        buttonWidth: boxSize,
-        buttonHeight: boxSize,
-        onActivate: onTap,
-        notifyFocusChanged: ((focused: boolean): void => {
-          this.setChildFocused(focused);
-        }),
-      })
-    }
-    .width(PHONE_SLOT)
-    .height(PHONE_ROW_HEIGHT)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
+  private phoneButton(name: string, icon: Resource | undefined, iconSize: number, onTap: () => void, circle: boolean, x: number, y: number, faded: boolean = false): void {
+    ChromeButton({
+      label: '',
+      icon: icon,
+      iconSize: iconSize,
+      circle: true,
+      fillAlpha: circle ? 0.04 : 0,
+      ringAlpha: circle ? 0.3 : 0,
+      active: !faded,
+      nodeName: name,
+      buttonWidth: 44,
+      buttonHeight: 44,
+      onActivate: onTap,
+      notifyFocusChanged: ((focused: boolean): void => {
+        this.setChildFocused(focused);
+      }),
+    })
+      .position({ x: x, y: y })
   }
 
-  /** Previous / next as web draws them: a bare icon (a bar and a triangle), no circle; dimmed while there is nothing to skip to. */
+  /** Previous / next as web draws them: a bar and a triangle inside a 44 vp button, dimmed while there is nothing to skip to. */
   @Builder
-  private phoneSkip(previous: boolean, active: boolean, onTap: () => void): void {
-    Row({ space: 1 }) {
-      if (!previous) {
-        Polygon({ width: 10, height: 12 }).points([[0, 0], [0, 12], [10, 6]]).fill(toResourceColor(CHROME_TEXT_PRIMARY)).width(10).height(12)
-      }
-      Row().width(2.5).height(12).backgroundColor(toResourceColor(CHROME_TEXT_PRIMARY))
-      if (previous) {
-        Polygon({ width: 10, height: 12 }).points([[10, 0], [10, 12], [0, 6]]).fill(toResourceColor(CHROME_TEXT_PRIMARY)).width(10).height(12)
-      }
+  private phoneSkip(previous: boolean, active: boolean, onTap: () => void, x: number, y: number): void {
+    Stack() {
+      Image(previous ? $r('app.media.player_previous') : $r('app.media.player_next')).width(20).height(20)
     }
-    .width(PHONE_SLOT)
-    .height(PHONE_ROW_HEIGHT)
-    .justifyContent(FlexAlign.Center)
-    .alignItems(VerticalAlign.Center)
-    .opacity(active ? 1 : 0.35)
+    .width(44)
+    .height(44)
+    .accessibilityText((previous ? 'Previous episode' : 'Next episode')).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+    .borderRadius(22)
+    .opacity(active ? 1 : 0.28)
     .focusable(active)
+    .position({ x: x, y: y })
     .onClick(() => {
       if (active) {
         onTap();
@@ -781,94 +806,86 @@ export struct PlayerChrome {
     })
   }
 
-  /** Web phone player (360 vp reference): round minimise and close at the top right; at the bottom a thin progress track, the time
-   * centred under it, one row of previous / play / next / two volume / subtitles / queue icons and a second row of the quality
-   * facts, info, devices and full screen icons. */
+  /** Web phone player (360 vp reference), every control at web's own box: round minimise and close at the top right; at the bottom the 44 vp
+   * seek slider over a 6 vp track, the time centred under it, a row of 44 vp buttons (previous, play, next, mute, volume, subtitles, queue)
+   * and a second row of quality, info, devices and full screen. */
   @Builder
   private touchBar(): void {
-    Column() {
-      Row({ space: 6.2 }) {
-        this.phoneIcon($r('app.media.player_minimize'), 19, this.onBack, true, PHONE_TOP_BUTTON, true)
-        this.phoneIcon($r('app.media.player_close'), 25.6, this.onBack, true, PHONE_TOP_BUTTON, true)
-      }
-      .width('100%')
-      .justifyContent(FlexAlign.End)
-      .padding({ right: 15.3, top: PHONE_TOP - 1 })
-
-      Blank()
-
-      Column() {
-        if (!this.isLive()) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.phoneButton('Minimise player', $r('app.media.player_minimize'), 20, this.onBack, true, 248, 14)
+      this.phoneButton('Close player', $r('app.media.player_close'), 22, this.onBack, true, 300, 14)
+      if (!this.isLive()) {
+        Column() {
           this.progressTrack(PHONE_TRACK_HEIGHT)
-          Text(formatClockMs(this.positionMs) + '  /  ' + formatClockMs(this.durationMs)).fontFamily(nunito(400))
-            .fontSize(PHONE_TIME_FONT_SIZE)
-            .fontColor(toResourceColor(CHROME_TEXT_SECONDARY))
-            .padding({ top: 14.3, bottom: 7 })
-        } else {
-          Text('LIVE').fontFamily(nunito(700)).fontSize(PHONE_TIME_FONT_SIZE).fontWeight(FontWeight.Bold).fontColor(toResourceColor(BRAND_PINK))
-            .padding({ top: 14.3, bottom: 7 })
         }
-        Row() {
-          this.phoneSkip(true, this.canPrevious, this.onPrevious)
-          Row() {
-            ChromeButton({
-              showGlyph: true,
-              circle: true,
-              fillAlpha: 0.14,
-              ringAlpha: 0,
-              ringWidth: 0,
-              isPlaying: this.isPlaying,
-              glyphSize: PHONE_PLAY_SIZE / 2.6,
-              buttonWidth: PHONE_PLAY_SIZE,
-              buttonHeight: PHONE_PLAY_SIZE,
-              onActivate: this.onTogglePlayPause,
-              notifyFocusChanged: ((focused: boolean): void => {
-                this.setChildFocused(focused);
-              }),
-            })
-          }
-          .width(PHONE_SLOT)
-          .height(PHONE_ROW_HEIGHT)
-          .justifyContent(FlexAlign.Center)
-          .alignItems(VerticalAlign.Center)
-          this.phoneSkip(false, this.canNext, this.onNext)
-          this.phoneIcon($r('app.media.player_volume'), 18.5, this.onToggleMute, false, 40, true)
-          this.phoneIcon($r('app.media.player_volume'), 18.5, this.onToggleMute, false, 40, true)
-          this.phoneIcon($r('app.media.player_subtitles'), 18.8, this.onOpenTracks, false, 40, true)
-          this.phoneIcon($r('app.media.player_queue'), 19, (): void => {}, false, 40, true)
+        .width(336)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .accessibilityText('Seek').accessibilityRole(AccessibilityRoleType.SLIDER)
+        .position({ x: 12, y: 615.13 })
+        Row({ space: 5.6 }) {
+          Text(formatClockMs(this.positionMs)).fontFamily(nunitoAt(400, PHONE_TIME_FONT_SIZE)).fontFeature('"tnum" 1')
+            .fontSize(PHONE_TIME_FONT_SIZE).lineHeight(webLineHeight(PHONE_TIME_FONT_SIZE)).halfLeading(true)
+            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
+          Text('/').fontFamily(nunitoAt(400, PHONE_TIME_FONT_SIZE))
+            .fontSize(PHONE_TIME_FONT_SIZE).lineHeight(webLineHeight(PHONE_TIME_FONT_SIZE)).halfLeading(true)
+            .fontColor(toResourceColor(CHROME_TEXT_MUTED))
+          Text(formatClockMs(this.durationMs)).fontFamily(nunitoAt(400, PHONE_TIME_FONT_SIZE)).fontFeature('"tnum" 1')
+            .fontSize(PHONE_TIME_FONT_SIZE).lineHeight(webLineHeight(PHONE_TIME_FONT_SIZE)).halfLeading(true)
+            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
         }
-        .width('100%')
-        .padding({ left: 6.8 })
-        .justifyContent(FlexAlign.Start)
-        .alignItems(VerticalAlign.Center)
-        Row() {
-          Row() {
-            Text('HD').fontFamily(nunito(700)).fontSize(PHONE_TIME_FONT_SIZE).fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
-          }
-          .width(40)
-          .justifyContent(FlexAlign.Center)
-          if (this.qualityLabel.length > 0) {
-            Text(this.qualityLabel).fontFamily(nunito(700))
-              .fontSize(PHONE_TIME_FONT_SIZE)
-              .fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
-              .width(28)
-              .maxLines(3)
-              .textAlign(TextAlign.Center)
-          } else {
-            Row().width(28)
-          }
-          this.phoneIcon($r('app.media.player_info'), 19, this.onOpenInfo, false, 40, true)
-          this.phoneIcon($r('app.media.player_cast'), 19.4, (): void => {}, false, 40, true)
-          this.phoneIcon($r('app.media.player_fullscreen'), 20.3, (): void => {}, false, 40, true)
-        }
-        .width('100%')
-        .padding({ left: 54 })
-        .justifyContent(FlexAlign.Start)
-        .alignItems(VerticalAlign.Center)
-        .height(PHONE_ROW_HEIGHT)
+        .width(336)
+        .height(16.88)
+        .justifyContent(FlexAlign.Center)
+        .position({ x: 12, y: 653.13 })
       }
-      .width('100%')
-      .padding({ left: PHONE_SIDE, right: PHONE_SIDE, bottom: 14.7 })
+      this.phoneSkip(true, this.canPrevious, this.onPrevious, 20, 674)
+      ChromeButton({
+        showGlyph: true,
+        circle: true,
+        fillAlpha: 0.14,
+        ringAlpha: 0,
+        ringWidth: 0,
+        isPlaying: this.isPlaying,
+        glyphSize: 20, // web: the 20 px icon
+        nodeName: (this.isPlaying ? 'Pause' : 'Play'),
+        buttonWidth: PHONE_PLAY_SIZE,
+        buttonHeight: PHONE_PLAY_SIZE,
+        onActivate: this.onTogglePlayPause,
+        notifyFocusChanged: ((focused: boolean): void => {
+          this.setChildFocused(focused);
+        }),
+      })
+        .position({ x: 66, y: 674 })
+      this.phoneSkip(false, this.canNext, this.onNext, 112, 674)
+      this.phoneButton('Mute', $r('app.media.player_volume'), 20, this.onToggleMute, false, 158, 674)
+      this.phoneButton('Audio: Unavailable', $r('app.media.player_audio'), 20, (): void => {}, false, 204, 674, true) // web: the audio button is disabled (opacity .28) with no alternative track
+      this.phoneButton('Subtitles: Off', $r('app.media.player_subtitles'), 20, this.onOpenTracks, false, 250, 674)
+      this.phoneButton('Playlist: 1 item', $r('app.media.player_queue'), 20, (): void => {}, false, 296, 674)
+      // web phone: the button is 44 wide with no padding; its content (a 22 wide HD glyph, 8.8 gap, the label at its widest word) is wider
+      // and overflows centred, the label wrapping to one word a line
+      Stack({ alignContent: Alignment.Center }) {
+        Row({ space: 8.8 }) {
+          Text('HD').fontFamily(nunitoAt(700, 7.68)).fontSize(7.68).lineHeight(webLineHeight(7.68)).halfLeading(true).fontWeight(FontWeight.Bold)
+            .letterSpacing(0.307) // web: .player-quality-glyph letter-spacing 0.04em
+            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(22).textAlign(TextAlign.Center)
+          Text(this.qualityLabel).fontFamily(nunitoAt(700, 10.56)).fontSize(10.56).lineHeight(webLineHeight(10.56)).halfLeading(true).fontWeight(FontWeight.Bold)
+            .letterSpacing(0.1056) // web: .player-quality-button letter-spacing 0.01em
+            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(40.31).maxLines(3).textAlign(TextAlign.Center)
+        }
+        .width(71.11)
+      }
+      .width(44)
+      .height(44)
+      .accessibilityText('Quality: ' + this.qualityLabel).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+      .borderRadius(22)
+      .position({ x: 89, y: 722 })
+      .onClick(() => {
+        this.onOpenQuality();
+      })
+      this.phoneButton('Info and playback health', $r('app.media.player_info'), 20, this.onOpenInfo, false, 135, 722)
+      this.phoneButton('Play on another device', $r('app.media.player_cast'), 20, (): void => {}, false, 181, 722)
+      this.phoneButton('Enter fullscreen', $r('app.media.player_fullscreen'), 20, (): void => {}, false, 227, 722)
     }
     .width('100%')
     .height('100%')

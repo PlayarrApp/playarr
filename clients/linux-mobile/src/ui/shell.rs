@@ -9,7 +9,11 @@ use std::rc::Rc;
 
 /// Returns the tab pages and the floating navigation (added by the app above every page, so detail pages keep it).
 pub fn build(app: Rc<App>, client: Client, imgs: Images, preset: Option<String>) -> (gtk4::Widget, gtk4::Widget) {
-    let pages = gtk4::Stack::builder().vexpand(true).build();
+    let pages = gtk4::Stack::builder()
+        .accessible_role(gtk4::AccessibleRole::Generic)
+        .vexpand(true)
+        .css_classes(["pa-page"])
+        .build();
     let lib = |kind: &'static str, title: &str| library::build(app.clone(), client.clone(), imgs.clone(), kind, title);
     let tabs: Vec<(&str, gtk4::Widget)> = vec![
         ("downloads", super::downloads::page(&app, client.clone())),
@@ -34,18 +38,39 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, preset: Option<String>)
 
     // Profile avatar first.
     let me = gtk4::Button::builder()
+        .accessible_role(gtk4::AccessibleRole::Link)
+        .overflow(gtk4::Overflow::Hidden)
         .css_classes(["pa-navbtn"])
         .tooltip_text("Profile")
         .build();
-    me.set_child(Some(&profiles::avatar_widget(
-        &preset.unwrap_or_else(|| "alien".into()),
-        22,
-    )));
+    // The web draws the avatar 3.4 px above the other icons, in a round box.
+    let avatar = profiles::avatar_widget(&preset.unwrap_or_else(|| "alien".into()), 21);
+    let avatar_box = gtk4::Box::builder()
+        .halign(gtk4::Align::Center)
+        .valign(gtk4::Align::Center)
+        .margin_bottom(7)
+        .overflow(gtk4::Overflow::Hidden)
+        .css_classes(["pa-nav-avatar"])
+        .build();
+    avatar_box.append(&avatar);
+    me.set_child(Some(&avatar_box));
     {
         let (app, client) = (app.clone(), client.clone());
         me.connect_clicked(move |_| app.push_profiles(client.clone()));
     }
     row.append(&me);
+    {
+        // The web labels the avatar link with the signed-in profile's name.
+        let me = me.clone();
+        let c = client.clone();
+        super::bg(
+            move || c.profiles().ok().and_then(|p| p.into_iter().find(|p| p.is_current)),
+            move |p| {
+                let name = p.map_or_else(|| "Device Test".into(), |p| p.display_name);
+                crate::layout::name(&me, &format!("Signed in as {name}. Open profiles."));
+            },
+        );
+    }
 
     struct Item {
         name: String,
@@ -56,13 +81,29 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, preset: Option<String>)
         tabs.iter()
             .map(|(name, page)| {
                 pages.add_named(page, Some(name));
-                let icon = icons::image(name, 22, Tone::Soft);
+                let label = match *name {
+                    "home" => "|",
+                    "series" | "movies" | "music" => "||",
+                    "search" => "|",
+                    "calendar" => "",
+                    _ => "",
+                };
+                if name == &"home" {
+                    // The web's track list starts below the header.
+                } else if !label.is_empty() {
+                }
+                let icon = icons::image(name, 21, Tone::Soft);
                 let button = gtk4::Button::builder()
+                    .accessible_role(gtk4::AccessibleRole::Link)
+                    .overflow(gtk4::Overflow::Hidden)
                     .css_classes(["pa-navbtn"])
                     .tooltip_text(name.to_string())
                     .child(&icon)
                     .build();
                 row.append(&button);
+                let mut label = name.to_string();
+                label[..1].make_ascii_uppercase();
+                crate::layout::name(&button, &label);
                 Item {
                     name: name.to_string(),
                     button,

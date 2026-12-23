@@ -9,12 +9,13 @@
  * panel's actions and the Calendar link tile.
  */
 
+import { FitLine } from '../design/components/FitLine';
 import { LengthMetrics } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 import { fetchWorkArtwork } from '../data/ArtworkRepository';
 import { t } from '../core/Language';
-import { nunito } from '../design/Typography';
-import { activeColors, toResourceColor, toResourceColorWithAlpha } from '../design/Theme';
+import { nunito, arrowFont, nunitoAt, webLineHeight, webLineSpacing } from '../design/Typography';
+import { activeColors, toResourceColor, toResourceColorWithAlpha, resolvedThemeMode } from '../design/Theme';
 import { ActionTile } from '../design/components/ActionTile';
 import { Drawer } from '../design/components/Drawer';
 import { CalendarLinkPanel } from '../design/components/CalendarLinkPanel';
@@ -79,6 +80,57 @@ import { ROUTES } from '../navigation/Routes';
 import type { DetailRouteParams, PlayerRouteParams } from '../navigation/Routes';
 import { getNavStack, pushRoute } from '../navigation/NavStack';
 
+// Web `.calendar-day > h3`: the page colour under `--agenda-panel-frost`, a gradient fixed to the viewport (the panel is the right 65%,
+// x 672 to 1920) while the band spans x 783 to 1816. The band's stops are the panel's, re-based onto the band's own width.
+const AGENDA_PANEL_LEFT: number = 672;
+const AGENDA_PANEL_WIDTH: number = 1248;
+const AGENDA_LIST_LEFT: number = 783;
+
+function agendaHeadingFrost(): Array<[string, number]> {
+  const dark: boolean = resolvedThemeMode() === 'dark';
+  const rgb: string = dark ? '40, 35, 40' : '240, 238, 239';
+  const panel: number[][] = dark ? [[0, 0], [0.12, 0.72], [0.34, 0.9], [0.62, 0.97], [1, 1]] : [[0, 0], [0.12, 0.68], [0.34, 0.88], [0.62, 0.96], [1, 1]];
+  const alphaAt = (s: number): number => {
+    for (let i = 1; i < panel.length; i++) {
+      if (s <= panel[i][0]) {
+        const k: number = (s - panel[i - 1][0]) / (panel[i][0] - panel[i - 1][0]);
+        return panel[i - 1][1] + (panel[i][1] - panel[i - 1][1]) * k;
+      }
+    }
+    return 1;
+  };
+  const out: Array<[string, number]> = [];
+  const edge = (frac: number): void => {
+    out.push([`rgba(${rgb}, ${alphaAt((AGENDA_LIST_LEFT + frac * LIST_WIDTH - AGENDA_PANEL_LEFT) / AGENDA_PANEL_WIDTH).toFixed(4)})`, frac]);
+  };
+  edge(0);
+  for (const stop of panel) {
+    const frac: number = (AGENDA_PANEL_LEFT + stop[0] * AGENDA_PANEL_WIDTH - AGENDA_LIST_LEFT) / LIST_WIDTH;
+    if (frac > 0.0005 && frac < 0.9995) {
+      out.push([`rgba(${rgb}, ${stop[1]})`, frac]);
+    }
+  }
+  edge(1);
+  return out;
+}
+
+class AgendaHeadingModifier implements AttributeModifier<RowAttribute> {
+  private readonly tvBand: boolean;
+
+  constructor(tvBand: boolean) {
+    this.tvBand = tvBand;
+  }
+
+  applyNormalAttribute(instance: RowAttribute): void {
+    if (!this.tvBand) {
+      instance.backgroundColor(Color.Transparent);
+      return;
+    }
+    instance.backgroundColor(toResourceColor(resolvedThemeMode() === 'dark' ? activeColors().bg : activeColors().surface));
+    instance.linearGradient({ angle: 90, colors: agendaHeadingFrost() });
+  }
+}
+
 // Web `.calendar-days-agenda`: from x=783 (53 into the x=730 column), first day heading at y=162, 1033 wide.
 const LIST_INSET_LEFT: number = 53;
 const LIST_TOP: number = 162;
@@ -107,7 +159,7 @@ const ENTRY_TITLE_SIZE: number = 19.2;
 const ENTRY_META_SIZE: number = 12.8;
 /** Web phone agenda card, measured on the 360 vp reference: smaller type and a 92 vp card than the TV's. */
 const PHONE_ENTRY_TITLE_SIZE: number = 16;
-const PHONE_ENTRY_META_SIZE: number = 13;
+const PHONE_ENTRY_META_SIZE: number = 12.8; // web dump: 12.8
 const PHONE_ENTRY_HEIGHT: number = 93; // web: 255 px in the static ref
 /** A card without a subtitle line (a movie) is 15 vp shorter on web. */
 const PHONE_ENTRY_HEIGHT_NO_SUBTITLE: number = 77;
@@ -130,11 +182,10 @@ const PHONE_LINE_META: number = 21;
 const PHONE_AGENDA_BLEED: number = 0; // the static-server web ref keeps the cards inside the page padding
 const PHONE_AGENDA_CARD_MIN_WIDTH: number = 328; // web (static refs): the card ends 16 vp from the right edge
 const PHONE_CONTROL_FONT: number = 11.2;
-// Web phone header controls: 0.6rem apart, the right edge on the 16.7 vp gutter, Today 72.7 wide with its ring 5.3 outside.
-const PHONE_CONTROL_GAP: number = 9.6;
-const PHONE_CONTROL_RIGHT: number = 16.7;
+// Web phone header controls: 0.6rem apart, the right edge on the 16.7 vp gutter, Today 72.7 wide (the static refs draw no focus ring on it).
+const PHONE_CONTROL_GAP: number = 8.76;
+const PHONE_CONTROL_RIGHT: number = 16;
 const PHONE_TODAY_WIDTH: number = 72.7;
-const PHONE_RING_OUTSET: number = 5.3;
 const ENTRY_META_GAP: number = 12;
 // Web `.status-pill`: 13.44/750, tone at 14% over the surface with a 60% tone border.
 const PILL_SIZE: number = 13.44;
@@ -150,7 +201,7 @@ const PERIOD_PANEL_LEFT: number = 1297;
 const PERIOD_PANEL_TOP: number = 114;
 // Details panel extras under the meta line.
 const PANEL_GAP: number = 17;
-const OVERVIEW_SIZE: number = 13.824;
+const OVERVIEW_SIZE: number = 13.82;
 const OVERVIEW_LINE_HEIGHT: number = 22;
 const OVERVIEW_MAX_LINES: number = 5;
 const OVERVIEW_WIDTH: number = 348;
@@ -158,7 +209,7 @@ const OVERVIEW_WIDTH: number = 348;
 const PANEL_BUTTON_HEIGHT: number = 58;
 const PANEL_BUTTON_FONT: number = 14.72;
 const PANEL_BUTTON_PADDING: number = 21;
-const PANEL_BUTTON_GAP: number = 10;
+const PANEL_BUTTON_GAP: number = 9.6;
 
 // Web `.calendar-days-week` and `.calendar-month`: from (154, 174), 1663 wide, 787 high.
 const GRID_LEFT: number = 154;
@@ -171,13 +222,13 @@ const WEEK_HEADING_HEIGHT: number = 28;
 const WEEK_HEADING_GAP: number = 6;
 const MONTH_HEAD_HEIGHT: number = 31;
 const MONTH_WEEKDAY_SIZE: number = 12;
-const MONTH_LINE_HEIGHT: number = 25;
+const MONTH_LINE_HEIGHT: number = 44; // web's entry button
 // Web phone month (static ref): the TV's cell type (12.48 vp, 9 vp dot) in cells 103 vp high, the day number 25.5 vp above the bottom.
-const TOUCH_MONTH_LINE_HEIGHT: number = 25;
+const TOUCH_MONTH_LINE_HEIGHT: number = MONTH_LINE_HEIGHT;
 const TOUCH_MONTH_CELL_HEIGHT: number = 103;
 const TOUCH_MONTH_FOOT_HEIGHT: number = 51;
 const MONTH_LINE_SIZE: number = 12.48;
-const MONTH_DOT_SIZE: number = 9;
+const MONTH_DOT_SIZE: number = 8.8;
 const MONTH_FOOT_HEIGHT: number = 44;
 /** Conservative phone cell inset: 2vp top padding plus a 2vp border on each edge. */
 const TOUCH_MONTH_CELL_VERTICAL_INSET: number = 6;
@@ -215,6 +266,16 @@ function cellKey(cell: CalendarCell): string {
 }
 
 /** Web `.status-pill` / `.calendar-dot` tones. */
+/** CSS `color-mix(in srgb, top <alpha*100>%, base)` for an opaque base: the opaque colour web's pill fill resolves to. */
+function mixOver(top: RgbaColor, base: RgbaColor, alpha: number): RgbaColor {
+  return {
+    r: Math.round(top.r * alpha + base.r * (1 - alpha)),
+    g: Math.round(top.g * alpha + base.g * (1 - alpha)),
+    b: Math.round(top.b * alpha + base.b * (1 - alpha)),
+    a: 1,
+  };
+}
+
 function toneColor(tone: EntryPillTone): RgbaColor {
   if (tone === 'available') {
     return activeColors().success;
@@ -223,6 +284,16 @@ function toneColor(tone: EntryPillTone): RgbaColor {
     return BRAND_PINK;
   }
   return tone === 'missing' ? activeColors().danger : activeColors().inkSoft;
+}
+
+/** The entry card's accessible name (web: the button's text content): title, subtitle, time, release type, kind and status, in reading order. */
+function entryButtonName(item: CalendarItem, today: string): string {
+  const parts: string[] = [item.title, itemSubtitle(item), entryTimeLabel(item.entries[0]), releaseTypeLabel(item.entries[0].release_type)];
+  if (!item.grouped) {
+    parts.push(mediaKindLabel(item.entries[0].media_kind));
+  }
+  parts.push(pillLabel(itemPillTone(item, today)));
+  return parts.filter((part: string): boolean => part.length > 0).join(' ');
 }
 
 @Component
@@ -411,16 +482,18 @@ export struct ReleaseCalendar {
   }
 
   @Builder
-  private statusPill(tone: EntryPillTone): void {
-    Text(pillLabel(tone)).fontFamily(nunito(700))
-      .fontSize(isTvMetrics() ? tv(PILL_SIZE) : PHONE_PILL_SIZE)
+  private statusPill(tone: EntryPillTone, offset: number = 0): void {
+    Text(pillLabel(tone)).fontFamily(nunitoAt(750, isTvMetrics() ? tv(PILL_SIZE) : 10.24))
+       // web: the pill owns its text; its Range sits inside the padding
+      .fontSize(isTvMetrics() ? tv(PILL_SIZE) : 10.24).letterSpacing(((isTvMetrics() ? -0.109 : 0)) + (!isTvMetrics() ? -0.085 : 0)).lineHeight(webLineHeight(isTvMetrics() ? tv(PILL_SIZE) : 10.24)).halfLeading(true)
       .fontWeight(FontWeight.Bold)
       .fontColor(toResourceColor(activeColors().ink))
       .height(isTvMetrics() ? tv(PILL_HEIGHT) : PHONE_PILL_HEIGHT)
       .padding({ left: tv(PILL_PADDING_H), right: tv(PILL_PADDING_H) })
       .borderRadius(isTvMetrics() ? tv(PILL_HEIGHT / 2) : PHONE_PILL_HEIGHT / 2)
-      .backgroundColor(toResourceColorWithAlpha(toneColor(tone), 0.14))
+      .backgroundColor(isTvMetrics() ? toResourceColor(mixOver(toneColor(tone), activeColors().surface, 0.14)) : toResourceColorWithAlpha(toneColor(tone), 0.112)) // TV: web .status-pill color-mix(tone 14%, surface), opaque; the phone's measured translucent fill stays
       .border({ width: 1, color: toResourceColorWithAlpha(toneColor(tone), 0.6) })
+      .margin({ top: offset })
   }
 
   @Builder
@@ -433,32 +506,35 @@ export struct ReleaseCalendar {
         .objectFit(ImageFit.Cover)
         .backgroundColor(toResourceColor(activeColors().surfaceSoft))
       Column({ space: isTvMetrics() ? 0 : phoneTextGap }) {
-        Text(item.title).fontFamily(nunito(500))
-          .fontSize(isTvMetrics() ? tv(ENTRY_TITLE_SIZE) : PHONE_ENTRY_TITLE_SIZE)
+        Text(item.title).fontFamily(isTvMetrics() ? nunito(640) : nunitoAt(500, PHONE_ENTRY_TITLE_SIZE))
+          .fontSize(isTvMetrics() ? tv(ENTRY_TITLE_SIZE) : PHONE_ENTRY_TITLE_SIZE).lineHeight(webLineHeight(isTvMetrics() ? tv(ENTRY_TITLE_SIZE) : PHONE_ENTRY_TITLE_SIZE)).halfLeading(true)
           .fontWeight(FontWeight.Medium)
           .fontColor(toResourceColor(activeColors().ink))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .translate({ y: isTvMetrics() ? 1.1 : 0 }) // web's title box sits 1.1 lower than ArkUI lays it out
         if (itemSubtitle(item).length > 0) {
-          Text(itemSubtitle(item)).fontFamily(nunito(400))
-            .fontSize(isTvMetrics() ? tv(ENTRY_TITLE_SIZE) : PHONE_ENTRY_TITLE_SIZE)
+          Text(itemSubtitle(item)).fontFamily(nunitoAt(400, isTvMetrics() ? tv(ENTRY_TITLE_SIZE) : PHONE_ENTRY_TITLE_SIZE))
+            .fontSize(isTvMetrics() ? tv(ENTRY_TITLE_SIZE) : PHONE_ENTRY_TITLE_SIZE).letterSpacing((isTvMetrics() ? -0.241 : 0)).lineHeight(webLineHeight(isTvMetrics() ? tv(ENTRY_TITLE_SIZE) : PHONE_ENTRY_TITLE_SIZE)).halfLeading(true)
             .fontColor(toResourceColor(activeColors().inkSoft))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .translate({ y: isTvMetrics() ? 1.3 : 0 })
             .margin({ top: isTvMetrics() ? tv(8) : 0 }) // web: the title sits 5 px higher and the subtitle and meta rows 3 px lower than a flush stack
         }
         Row({ space: tv(ENTRY_META_GAP) }) {
-          Text(entryTimeLabel(item.entries[0])).fontFamily(nunito(400)).fontSize(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE).fontColor(toResourceColor(isTvMetrics() ? activeColors().inkMuted : activeColors().inkSoft))
-          Text(releaseTypeLabel(item.entries[0].release_type)).fontFamily(nunito(400)).fontSize(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE).fontColor(toResourceColor(isTvMetrics() ? activeColors().inkMuted : activeColors().inkSoft))
+          Text(entryTimeLabel(item.entries[0])).fontFamily(nunitoAt(400, isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE)).fontSize(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE).translate({ y: (isTvMetrics() ? -2.62 : 0) }).letterSpacing((isTvMetrics() ? 0.24 : 0)).lineHeight(webLineHeight(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE)).halfLeading(true).fontColor(toResourceColor(isTvMetrics() ? activeColors().inkMuted : activeColors().inkSoft))
+          Text(releaseTypeLabel(item.entries[0].release_type)).fontFamily(nunitoAt(400, isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE)).fontSize(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE).translate({ y: (isTvMetrics() ? -2.62 : 0) }).letterSpacing((isTvMetrics() ? 0.208 : 0)).lineHeight(webLineHeight(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE)).halfLeading(true).fontColor(toResourceColor(isTvMetrics() ? activeColors().inkMuted : activeColors().inkSoft))
           if (!item.grouped) {
-            Text(mediaKindLabel(item.entries[0].media_kind)).fontFamily(nunito(400)).fontSize(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE).fontColor(toResourceColor(isTvMetrics() ? activeColors().inkMuted : activeColors().inkSoft))
+            Text(mediaKindLabel(item.entries[0].media_kind)).fontFamily(nunitoAt(400, isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE)).fontSize(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE).translate({ y: (isTvMetrics() ? -2.62 : 0) }).letterSpacing((isTvMetrics() ? -0.127 : 0)).lineHeight(webLineHeight(isTvMetrics() ? tv(ENTRY_META_SIZE) : PHONE_ENTRY_META_SIZE)).halfLeading(true).fontColor(toResourceColor(isTvMetrics() ? activeColors().inkMuted : activeColors().inkSoft))
           }
-          this.statusPill(itemPillTone(item, this.today))
+          this.statusPill(itemPillTone(item, this.today), isTvMetrics() ? 6.4 : 0)
         }
         .alignItems(VerticalAlign.Center)
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+      .margin({ left: isTvMetrics() ? -1 : 0, top: isTvMetrics() ? -1.5 : 0 }) // web: the text block sits 1 px left and 1.5 px higher
     }
     .width(isTvMetrics() ? tv(width) : '100%')
     .constraintSize({ minWidth: isTvMetrics() ? 0 : phoneMinWidth })
@@ -466,6 +542,7 @@ export struct ReleaseCalendar {
     .padding({ left: tv(ENTRY_PADDING_LEFT) })
     .borderRadius(tv(ENTRY_RADIUS))
     .backgroundColor(toResourceColor(activeColors().surfaceStrong))
+    .accessibilityText(entryButtonName(item, this.today)).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
     .border({
       width: { left: tv(ENTRY_EDGE), top: 1, right: 1, bottom: 1 },
       color: {
@@ -499,27 +576,33 @@ export struct ReleaseCalendar {
   @Builder
   private dayHeader(day: string): void {
     Row({ space: tv(10) }) {
-      Text(dayHeading(day)).fontFamily(nunito(500))
-        .fontSize(isTvMetrics() ? tv(DAY_HEADING_SIZE) : PHONE_DAY_HEADING_SIZE)
+      Text(dayHeading(day)).fontFamily(nunitoAt(640, isTvMetrics() ? tv(DAY_HEADING_SIZE) : PHONE_DAY_HEADING_SIZE))
+        .fontSize(isTvMetrics() ? tv(DAY_HEADING_SIZE) : PHONE_DAY_HEADING_SIZE).letterSpacing(((isTvMetrics() ? -0.124 : 0)) + (!isTvMetrics() ? -0.09 : 0)).lineHeight(webLineHeight(isTvMetrics() ? tv(DAY_HEADING_SIZE) : PHONE_DAY_HEADING_SIZE)).halfLeading(true)
         .fontWeight(FontWeight.Medium)
-        .fontColor(toResourceColorWithAlpha(activeColors().ink, day === this.today ? 0.9 : 1))
+        .fontColor(toResourceColor(day === this.today ? activeColors().accent : activeColors().ink))
+        .translate({ y: isTvMetrics() ? -1.4 : 0 }) // web's heading box sits 1.4 higher
       if (day === this.today) {
-        Text(t('pages.calendar.today', 'Today')).fontFamily(nunito(500))
-          .fontSize(tv(TODAY_TAG_SIZE))
+        Text(t('pages.calendar.today', 'Today')).fontFamily(nunitoAt(640, tv(TODAY_TAG_SIZE)))
+          .fontSize(tv(TODAY_TAG_SIZE)).lineHeight(webLineHeight(tv(TODAY_TAG_SIZE))).halfLeading(true)
           .fontWeight(FontWeight.Medium)
-          .letterSpacing(tv(TODAY_TAG_LETTER_SPACING))
+          .letterSpacing(((tv(TODAY_TAG_LETTER_SPACING)) + (isTvMetrics() ? 0.344 : 0)) + (!isTvMetrics() ? 0.338 : 0))
           .textCase(TextCase.UpperCase)
-          .fontColor(toResourceColorWithAlpha(activeColors().ink, 0.9))
+          .fontColor(toResourceColor(activeColors().accent))
+          .translate({ y: -2.2 })
           .padding({ left: tv(8), right: tv(8), top: tv(2), bottom: tv(2) })
           .borderRadius(tv(11))
+          
           .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.9) })
       }
     }
     .width(isTvMetrics() ? tv(LIST_WIDTH) : '100%')
     .height(tv(DAY_HEADING_HEIGHT))
     .alignItems(VerticalAlign.Center)
-    // The TV's agenda sits on an opaque list; the phone's headings sit straight on the page like web's.
-    .backgroundColor(isTvMetrics() ? toResourceColor(activeColors().bg) : Color.Transparent)
+    // web: the day is an h3 box. ArkUI's AccessibilityRoleType has no heading, so the band declares the nearest honest role, text; its words are the Texts inside
+    .accessibilityRole(isTvMetrics() ? AccessibilityRoleType.TEXT : AccessibilityRoleType.ROLE_NONE)
+    // TV: web's sticky h3 is the page colour (bg in dark, surface in light) under the panel's own right-65% frost, anchored to the viewport.
+    // It is painted here, on the band, so the band owns the colour web gives it. The phone's heading draws no fill.
+    .attributeModifier(new AgendaHeadingModifier(isTvMetrics()))
   }
 
   @Builder
@@ -556,7 +639,8 @@ export struct ReleaseCalendar {
       }
       .width(tv(LIST_WIDTH))
       .height('100%')
-      .padding({ top: tv(LIST_TOP), bottom: tv(LIST_BOTTOM) })
+      .padding({ top: tv(LIST_TOP) })
+      .contentEndOffset(tv(LIST_BOTTOM)) // not padding: padding clips the cards that web still draws in the last 40 px (web's fifth day starts at y 1080)
       .margin({ left: tv(LIST_INSET_LEFT) })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.None)
@@ -570,19 +654,22 @@ export struct ReleaseCalendar {
         ForEach(buildWeekDays(this.anchor, this.groups, this.today), (cell: CalendarCell) => {
           Column({ space: tv(WEEK_HEADING_GAP) }) {
             Row({ space: tv(10) }) {
-              Text(dayHeading(cell.day)).fontFamily(nunito(500))
-                .fontSize(tv(DAY_HEADING_SIZE))
+              Text(dayHeading(cell.day)).fontFamily(nunitoAt(500, tv(DAY_HEADING_SIZE)))
+                .fontSize(tv(DAY_HEADING_SIZE)).letterSpacing((isTvMetrics() ? -0.123 : 0)).lineHeight(webLineHeight(tv(DAY_HEADING_SIZE))).halfLeading(true)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(toResourceColor(activeColors().ink))
+                .fontColor(toResourceColor(cell.isToday ? activeColors().accent : activeColors().ink))
+                .translate({ y: -1.4 }) // web's heading box sits 1.4 higher
               if (cell.isToday) {
-                Text(t('pages.calendar.today', 'Today')).fontFamily(nunito(500))
-                  .fontSize(tv(TODAY_TAG_SIZE))
+                Text(t('pages.calendar.today', 'Today')).fontFamily(nunitoAt(500, tv(TODAY_TAG_SIZE)))
+                  .fontSize(tv(TODAY_TAG_SIZE)).lineHeight(webLineHeight(tv(TODAY_TAG_SIZE))).halfLeading(true)
                   .fontWeight(FontWeight.Medium)
-                  .letterSpacing(tv(TODAY_TAG_LETTER_SPACING))
+                  .letterSpacing((tv(TODAY_TAG_LETTER_SPACING)) + (isTvMetrics() ? 0.344 : 0))
                   .textCase(TextCase.UpperCase)
-                  .fontColor(toResourceColorWithAlpha(activeColors().ink, 0.9))
+                  .fontColor(toResourceColor(activeColors().accent))
+                  .translate({ y: -2.2 })
                   .padding({ left: tv(8), right: tv(8), top: tv(2), bottom: tv(2) })
                   .borderRadius(tv(11))
+          
                   .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.9) })
               }
             }
@@ -591,9 +678,10 @@ export struct ReleaseCalendar {
             Scroll() {
               Column({ space: tv(ENTRY_GAP + 1) }) {
                 if (cell.entries.length === 0) {
-                  Text(t('pages.calendar.dayEmpty', 'Nothing scheduled')).fontFamily(nunito(400))
-                    .fontSize(tv(ENTRY_TITLE_SIZE))
-                    .fontColor(toResourceColor(activeColors().inkSoft))
+                  Text(t('pages.calendar.dayEmpty', 'Nothing scheduled')).fontFamily(nunitoAt(400, tv(ENTRY_TITLE_SIZE)))
+                    .fontSize(tv(ENTRY_TITLE_SIZE)).letterSpacing((isTvMetrics() ? -0.206 : 0)).lineHeight(webLineHeight(tv(ENTRY_TITLE_SIZE))).halfLeading(true)
+                    .fontColor(toResourceColor(activeColors().inkMuted))
+                    .translate({ y: 1.1 })
                 }
                 ForEach(groupSeriesEpisodes(cell.entries), (item: CalendarItem) => {
                   this.entryCard(item, WEEK_COLUMN_WIDTH)
@@ -627,43 +715,43 @@ export struct ReleaseCalendar {
       Column() {
         ForEach(groupSeriesEpisodes(cell.entries).slice(0, this.monthLinesFor(cellHeight)), (item: CalendarItem) => {
           Row({ space: tv(7) }) {
-            Circle()
+            Column()
               .width(tv(MONTH_DOT_SIZE))
               .height(tv(MONTH_DOT_SIZE))
-              .fill(toResourceColor(toneColor(itemPillTone(item, this.today))))
-            Text(itemLineText(item)).fontFamily(nunito(item.grouped ? 700 : 400))
-              .fontSize(tv(MONTH_LINE_SIZE))
-              .fontWeight(item.grouped ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(toResourceColor(activeColors().ink))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .layoutWeight(1)
+              .borderRadius(tv(MONTH_DOT_SIZE / 2))
+              .backgroundColor(toResourceColor(toneColor(itemPillTone(item, this.today))))
+            FitLine({ content: itemLineText(item), fontPx: tv(MONTH_LINE_SIZE), weight: item.grouped ? 700 : 400, shiftY: isTvMetrics() ? 1.38 : 0, gapBottom: isTvMetrics() ? 3 : 2 })
           }
-          .height(isTvMetrics() ? tv(MONTH_LINE_HEIGHT) : TOUCH_MONTH_LINE_HEIGHT)
-          .width('100%')
-          .padding({ left: tv(6) })
+          .height(MONTH_LINE_HEIGHT)
+          .width(isTvMetrics() ? 'calc(100% - 0.4vp)' : 'calc(100% - 9.8vp)')
+          .accessibilityText(item.title + ', ' + pillLabel(itemPillTone(item, this.today)) + ', ' + dayHeading(cell.day)).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+          .borderRadius(4)
+          .margin(isTvMetrics() ? { left: 0.2, right: 0.2 } : { left: 4.8, right: 5 }) // web: a 44 vp button 5.8 vp in from the cell edge, its content centred
+          .padding({ left: 5.6 })
         }, (item: CalendarItem): string => item.key)
       }
       .layoutWeight(1)
       .width('100%')
       Row({ space: tv(6) }) {
-        Text(String(dayOfMonth(cell.day))).fontFamily(nunito(500))
-          .fontSize(tv(MONTH_DAY_SIZE))
+        Text(String(dayOfMonth(cell.day))).fontFamily(nunito(640))
+          .fontSize(tv(MONTH_DAY_SIZE)).lineHeight(webLineHeight(tv(MONTH_DAY_SIZE))).halfLeading(true)
           .fontWeight(FontWeight.Medium)
-          .fontColor(toResourceColor(activeColors().inkSoft))
+          .letterSpacing(isTvMetrics() ? 0 : 0.26) // phone: web's two-digit run is 15.36 wide, Nunito at 12.8 draws it 14.84
+          .margin({ top: isTvMetrics() ? -4.2 : 3.84 })
+          .fontColor(toResourceColor(cell.inMonth ? activeColors().ink : activeColors().inkMuted))
         if (groupSeriesEpisodes(cell.entries).length > this.monthLinesFor(cellHeight)) {
-          Text(`+${groupSeriesEpisodes(cell.entries).length - this.monthLinesFor(cellHeight)} more`).fontFamily(nunito(400))
-            .fontSize(tv(MONTH_LINE_SIZE))
+          Text(`+${groupSeriesEpisodes(cell.entries).length - this.monthLinesFor(cellHeight)} more`).fontFamily(nunitoAt(400, tv(MONTH_LINE_SIZE)))
+            .fontSize(tv(MONTH_LINE_SIZE)).lineHeight(webLineHeight(tv(MONTH_LINE_SIZE))).halfLeading(true)
             .fontColor(toResourceColor(activeColors().inkSoft))
         }
       }
       .height(isTvMetrics() ? tv(MONTH_FOOT_HEIGHT) : TOUCH_MONTH_FOOT_HEIGHT)
       .width('100%')
-      .padding({ left: tv(6) })
+      .padding({ left: isTvMetrics() ? 2.2 : 6.8 })
     }
     .layoutWeight(1)
     .height(isTvMetrics() ? tv(cellHeight) : '100%')
-    .padding({ left: isTvMetrics() ? tv(MONTH_CELL_PADDING) : 1, right: isTvMetrics() ? tv(MONTH_CELL_PADDING) : 1, top: tv(2) })
+    .padding({ left: isTvMetrics() ? tv(MONTH_CELL_PADDING) : 1, right: isTvMetrics() ? tv(MONTH_CELL_PADDING) : 1, top: 0.58 })
     .backgroundColor(cell.inMonth ? Color.Transparent : toResourceColorWithAlpha(activeColors().surfaceSoft, 0.4))
     .border({
       width: cell.isToday ? 2 : 1,
@@ -685,11 +773,12 @@ export struct ReleaseCalendar {
     Column() {
       Row() {
         ForEach(weekdayShort(), (name: string) => {
-          Text(name).fontFamily(nunito(400))
-            .fontSize(tv(MONTH_WEEKDAY_SIZE))
+          Text(name).fontFamily(nunitoAt(400, tv(MONTH_WEEKDAY_SIZE)))
+            .fontSize(tv(MONTH_WEEKDAY_SIZE)).lineHeight(webLineHeight(tv(MONTH_WEEKDAY_SIZE))).halfLeading(true)
             .letterSpacing(tv(0.96))
             .textCase(TextCase.UpperCase)
-            .fontColor(toResourceColor(activeColors().inkSoft))
+            .fontColor(toResourceColor(activeColors().inkMuted))
+            .translate({ y: isTvMetrics() ? -0.4 : 0 })
             .textAlign(TextAlign.Center)
             .layoutWeight(1)
         }, (name: string): string => name)
@@ -748,8 +837,8 @@ export struct ReleaseCalendar {
       })
       this.monitoringToggle()
       if (activeFilterCount(this.filters) > 0) {
-        Text(t('pages.calendar.clearFilters', 'Clear filters')).fontFamily(nunito(700))
-          .fontSize(tv(CHOICE_FONT))
+        Text(t('pages.calendar.clearFilters', 'Clear filters')).fontFamily(nunitoAt(700, tv(CHOICE_FONT)))
+          .fontSize(tv(CHOICE_FONT)).lineHeight(webLineHeight(tv(CHOICE_FONT))).halfLeading(true)
           .fontWeight(FontWeight.Bold)
           .fontColor(toResourceColor(activeColors().inkSoft))
           .textAlign(TextAlign.Center)
@@ -771,15 +860,15 @@ export struct ReleaseCalendar {
   @Builder
   private monitoringToggle(): void {
     Column({ space: tv(12) }) {
-      Text(t('pages.calendar.filterMonitored', 'Monitoring')).fontFamily(nunito(700))
-        .fontSize(tv(9.6))
+      Text(t('pages.calendar.filterMonitored', 'Monitoring')).fontFamily(nunitoAt(700, tv(9.6)))
+        .fontSize(tv(9.6)).lineHeight(webLineHeight(tv(9.6))).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .letterSpacing(tv(0.672))
         .textCase(TextCase.UpperCase)
         .fontColor(toResourceColor(activeColors().inkSoft))
       Row({ space: tv(27) }) {
-        Text(this.filters.monitoredOnly ? '✓' : '').fontFamily(nunito(700))
-          .fontSize(tv(14))
+        Text(this.filters.monitoredOnly ? '✓' : '').fontFamily(nunitoAt(700, tv(14)))
+          .fontSize(tv(14)).lineHeight(webLineHeight(tv(14))).halfLeading(true)
           .fontWeight(FontWeight.Bold)
           .fontColor(toResourceColor(activeColors().surface))
           .textAlign(TextAlign.Center)
@@ -788,8 +877,8 @@ export struct ReleaseCalendar {
           .borderRadius(tv(4))
           .border({ width: 2, color: toResourceColor(activeColors().inkSoft) })
           .backgroundColor(toResourceColor(this.filters.monitoredOnly ? activeColors().inkSoft : activeColors().surface))
-        Text(t('pages.calendar.monitoredOnly', 'Monitored only')).fontFamily(nunito(400))
-          .fontSize(tv(19.2))
+        Text(t('pages.calendar.monitoredOnly', 'Monitored only')).fontFamily(nunitoAt(400, tv(19.2)))
+          .fontSize(tv(19.2)).lineHeight(webLineHeight(tv(19.2))).halfLeading(true)
           .fontColor(toResourceColor(activeColors().ink))
       }
       .height(tv(44))
@@ -804,14 +893,15 @@ export struct ReleaseCalendar {
 
   @Builder
   private panelButton(label: string, primary: boolean, onTap: () => void): void {
-    Text(label).fontFamily(nunito(700))
-      .fontSize(tv(PANEL_BUTTON_FONT))
+    Text(label).fontFamily(nunitoAt(700, tv(PANEL_BUTTON_FONT)))
+      .fontSize(tv(PANEL_BUTTON_FONT)).letterSpacing((isTvMetrics() ? -0.123 : 0)).lineHeight(webLineHeight(tv(PANEL_BUTTON_FONT))).halfLeading(true)
       .fontWeight(FontWeight.Bold)
-      .fontColor(toResourceColor(primary ? activeColors().bg : activeColors().ink))
+      .fontColor(toResourceColor(primary ? activeColors().onAccent : activeColors().ink))
+      .accessibilityText(label).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true) // web: the button owns its text
       .height(tv(PANEL_BUTTON_HEIGHT))
       .padding({ left: tv(PANEL_BUTTON_PADDING), right: tv(PANEL_BUTTON_PADDING) })
       .borderRadius(tv(PANEL_BUTTON_HEIGHT / 2))
-      .backgroundColor(primary ? toResourceColor(activeColors().ink) : Color.Transparent)
+      .backgroundColor(primary ? toResourceColor(activeColors().accent) : Color.Transparent) // web .btn-primary: accent on onAccent
       .border({ width: primary ? 0 : 1, color: toResourceColor(activeColors().lineStrong) })
       .focusable(true)
       .onClick(() => {
@@ -836,22 +926,29 @@ export struct ReleaseCalendar {
             })
         }
         if (this.plan()!.watchlist !== null && this.plan()!.watchlist!.enabled && this.plan()!.snapshot !== null) {
-          Text(this.listed ? '✓  Remove from watchlist' : '+  Add to watchlist').fontFamily(nunito(700))
-            .fontSize(tv(PANEL_BUTTON_FONT))
-            .fontWeight(FontWeight.Bold)
-            .fontColor(toResourceColor(activeColors().ink))
-            .height(tv(PANEL_BUTTON_HEIGHT))
-            .padding({ left: tv(PANEL_BUTTON_PADDING), right: tv(PANEL_BUTTON_PADDING) })
-            .borderRadius(tv(PANEL_BUTTON_HEIGHT / 2))
-            .border({ width: 1, color: toResourceColor(activeColors().lineStrong) })
-            .opacity(this.watchlistBusy ? 0.6 : 1)
-            .focusable(true)
-            .onClick(() => {
-              this.toggleWatchlist();
-            })
+          Row({ space: tv(9.6) }) {
+            Text(this.listed ? '✓' : '+').fontFamily(nunitoAt(720, tv(PANEL_BUTTON_FONT)))
+              .fontSize(tv(PANEL_BUTTON_FONT)).lineHeight(webLineHeight(tv(PANEL_BUTTON_FONT))).halfLeading(true)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(toResourceColor(activeColors().inkSoft))
+            Text(this.listed ? 'Remove from watchlist' : 'Add to watchlist').fontFamily(nunitoAt(900, tv(PANEL_BUTTON_FONT)))
+              .fontSize(tv(PANEL_BUTTON_FONT)).letterSpacing((isTvMetrics() ? 0.228 : 0)).lineHeight(webLineHeight(tv(PANEL_BUTTON_FONT))).halfLeading(true)
+              .fontWeight(FontWeight.Bold)
+              .fontColor(toResourceColor(activeColors().inkSoft))
+          }
+          .accessibilityText((this.listed ? 'Remove from watchlist' : 'Add to watchlist')).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+          .height(tv(PANEL_BUTTON_HEIGHT))
+          .padding({ left: tv(PANEL_BUTTON_PADDING - 1), right: tv(PANEL_BUTTON_PADDING - 1) }) // web: 21 from the edge to the glyph, border included
+          .borderRadius(tv(PANEL_BUTTON_HEIGHT / 2))
+          .border({ width: 1, color: toResourceColor(activeColors().lineStrong) })
+          .opacity(this.watchlistBusy ? 0.6 : 1)
+          .focusable(true)
+          .onClick(() => {
+            this.toggleWatchlist();
+          })
         }
       }
-      .margin({ top: tv(PANEL_GAP) })
+      .margin({ top: tv(PANEL_GAP) - 9.61 }) // web: the actions sit 9.6 nearer than the shifted copy above would leave them
     }
   }
 
@@ -859,16 +956,17 @@ export struct ReleaseCalendar {
   private panelExtras(): void {
     if (this.selected !== undefined) {
       Column({ space: tv(PANEL_GAP) }) {
-        this.statusPill(entryPillTone(this.selected, this.today))
+        this.statusPill(entryPillTone(this.selected, this.today), 1.09) // web: chip, copy and actions sit 1.3 / 2.6 / 1.5 higher than laid out
         if (this.selected.overview !== undefined && this.selected.overview !== null) {
-          Text(this.selected.overview).fontFamily(nunito(500))
-            .fontSize(tv(OVERVIEW_SIZE))
+          Text(this.selected.overview).fontFamily(nunito(600))
+            .fontSize(13.82)
             .fontWeight(FontWeight.Medium)
-            .lineHeight(tv(OVERVIEW_LINE_HEIGHT))
+            .lineHeight(webLineHeight(13.82)).lineSpacing(webLineSpacing(tv(OVERVIEW_LINE_HEIGHT), 13.82)).halfLeading(true)
             .fontColor(toResourceColorWithAlpha(activeColors().ink, 0.87))
             .constraintSize({ maxWidth: tv(OVERVIEW_WIDTH) })
             .maxLines(OVERVIEW_MAX_LINES)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .margin({ top: 4.87 })
         }
         this.panelActions()
       }
@@ -879,22 +977,45 @@ export struct ReleaseCalendar {
 
   @Builder
   private headerControl(label: string, round: boolean, onTap: () => void): void {
-    // web: the round arrow buttons hold a small regular-weight glyph, the Today pill a bold label
-    Text(label).fontFamily(nunito(round ? 400 : 700))
-      .fontSize(tv(round ? HEADER_CONTROL_FONT * 0.75 : HEADER_CONTROL_FONT))
-      .fontWeight(round ? FontWeight.Normal : FontWeight.Bold)
-      .fontColor(toResourceColor(activeColors().inkSoft))
-      .textAlign(TextAlign.Center)
+    // web: the round arrow buttons are a box holding a small regular-weight glyph, the Today pill owns its bold label
+    if (round) {
+      Row() {
+        Text(label).fontFamily(arrowFont(720))
+          .fontSize(tv(HEADER_CONTROL_FONT)).lineHeight(webLineHeight(tv(HEADER_CONTROL_FONT))).halfLeading(true)
+          .fontWeight(FontWeight.Normal)
+          .fontColor(toResourceColor(activeColors().inkSoft))
+          .textAlign(TextAlign.Center)
+      }
+      .justifyContent(FlexAlign.Center)
+      .width(tv(HEADER_CONTROL_SIZE))
       .height(tv(HEADER_CONTROL_SIZE))
-      .constraintSize({ minWidth: tv(HEADER_CONTROL_SIZE) })
-      .padding({ left: round ? 0 : tv(20), right: round ? 0 : tv(20), top: round ? tv(8) : 0 }) // the arrow glyph sat 4 px above the web's
+      .padding({ top: tv(0.2) })
+      .accessibilityText((label === '←' ? 'Previous' : 'Next')).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
       .borderRadius(tv(HEADER_CONTROL_SIZE / 2))
-      .backgroundColor(toResourceColor(activeColors().bg))
+      .backgroundColor(toResourceColor(activeColors().surface))
       .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
       .focusable(true)
       .onClick(() => {
         onTap();
       })
+    } else {
+      Text(label).fontFamily(nunitoAt(700, tv(HEADER_CONTROL_FONT)))
+        .fontSize(tv(HEADER_CONTROL_FONT)).letterSpacing((isTvMetrics() ? -0.15 : 0)).lineHeight(webLineHeight(tv(HEADER_CONTROL_FONT))).halfLeading(true)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(toResourceColor(activeColors().inkSoft))
+        .textAlign(TextAlign.Center)
+        .height(tv(HEADER_CONTROL_SIZE))
+        .constraintSize({ minWidth: tv(HEADER_CONTROL_SIZE) })
+        .padding({ left: tv(20), right: tv(20) })
+        .accessibilityText(label).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+        .borderRadius(tv(HEADER_CONTROL_SIZE / 2))
+        .backgroundColor(toResourceColor(activeColors().surface))
+        .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
+        .focusable(true)
+        .onClick(() => {
+          onTap();
+        })
+    }
   }
 
   @Builder
@@ -905,12 +1026,15 @@ export struct ReleaseCalendar {
       this.monthView()
     } else {
     Stage({
+      titleRole: 'text',
+      titleSpacingAdjust: -0.35, // web's agenda hero title is 1.6 / 5 narrower on Crimson / Ledger 5
+      panelTopAdjust: 5.2, // web's agenda hero sits 3.6 lower than the library's
       keyArt: '',
       kicker: this.selected !== undefined ?
         `${mediaKindLabel(this.selected.media_kind)} · ${releaseTypeLabel(this.selected.release_type)}` : '',
       title: this.selected !== undefined ? this.selected.title : '',
-      metaLines: this.selected !== undefined ?
-        [`${entrySubtitle(this.selected)}    ${entryWhenLabel(this.selected)}`] : [],
+      metaRuns: this.selected !== undefined ?
+        [entrySubtitle(this.selected), entryWhenLabel(this.selected)].filter((run: string): boolean => run.length > 0) : [],
       synopsis: '',
       scrollRails: false,
       railFrost: true,
@@ -968,14 +1092,15 @@ export struct ReleaseCalendar {
   @Builder
   private pageControls(): void {
     Row({ space: tv(HEADER_CONTROL_GAP) }) {
-      Text(rangeLabel(this.view, this.anchor)).fontFamily(nunito(700))
-        .fontSize(tv(HEADER_CONTROL_FONT))
+      Text(rangeLabel(this.view, this.anchor)).fontFamily(nunitoAt(700, tv(HEADER_CONTROL_FONT)))
+        .accessibilityText(rangeLabel(this.view, this.anchor)).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+        .fontSize(tv(HEADER_CONTROL_FONT)).letterSpacing((isTvMetrics() ? -0.251 : 0)).lineHeight(webLineHeight(tv(HEADER_CONTROL_FONT))).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .fontColor(toResourceColor(activeColors().inkSoft))
         .height(tv(HEADER_CONTROL_SIZE))
         .padding({ left: tv(20), right: tv(20) })
         .borderRadius(tv(HEADER_CONTROL_SIZE / 2))
-        .backgroundColor(toResourceColor(activeColors().bg))
+        .backgroundColor(toResourceColor(activeColors().surface))
         .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
         .focusable(true)
         .onClick(() => {
@@ -1015,14 +1140,15 @@ export struct ReleaseCalendar {
   @Builder
   private touchControls(): void {
     Row({ space: PHONE_CONTROL_GAP }) {
-      Text(rangeLabel(this.view, this.anchor)).fontFamily(nunito(700))
-        .fontSize(PHONE_CONTROL_FONT)
+      Text(rangeLabel(this.view, this.anchor)).fontFamily(nunitoAt(720, 11.52))
+        .accessibilityText(rangeLabel(this.view, this.anchor)).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+        .fontSize(11.52).letterSpacing((!isTvMetrics() ? -0.196 : 0)).lineHeight(webLineHeight(11.52)).halfLeading(true)
         .fontWeight(FontWeight.Bold)
         .fontColor(toResourceColor(activeColors().inkSoft))
         .height(44)
-        .padding({ left: 20, right: 20 })
+        .padding({ left: 18.8, right: 18.8 })
         .borderRadius(22)
-        .backgroundColor(toResourceColor(activeColors().bg))
+        .backgroundColor(toResourceColor(activeColors().surface))
         .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
         .onClick(() => {
           this.periodOpen = !this.periodOpen;
@@ -1038,35 +1164,33 @@ export struct ReleaseCalendar {
       })
     }
     .width('100%')
+    .backgroundColor(toResourceColor(activeColors().surface)) // the page colour behind the controls (the root fill is darker)
     .justifyContent(FlexAlign.End)
-    .padding({ top: this.view === 'month' ? 14 : 0, bottom: this.view === 'month' ? 12 : 19, right: PHONE_CONTROL_RIGHT })
-    .margin({ top: this.view === 'month' ? 0 : -4 })
+    .padding({ top: this.view === 'agenda' ? 0 : 14, bottom: this.view === 'month' ? 12 : (this.view === 'week' ? 8.2 : 19), right: PHONE_CONTROL_RIGHT })
+    .margin({ top: this.view === 'agenda' ? -4 : 0 })
   }
 
   @Builder
   private touchControl(label: string, width: number, onTap: () => void): void {
     Stack() {
       // web: the arrows are thin, smaller glyphs than the bold labels
-      Text(label).fontFamily(nunito(label.length === 1 ? 400 : 700))
-        .fontSize(label.length === 1 ? 9 : PHONE_CONTROL_FONT)
+      Text(label).fontFamily(label.length === 1 ? arrowFont(720) : nunitoAt(720, 11.52))
+        .accessibilityText(label.length === 1 ? '' : label).accessibilityRole(label.length === 1 ? AccessibilityRoleType.TEXT : AccessibilityRoleType.BUTTON)
+        .fontSize(11.52).letterSpacing((!isTvMetrics() ? -0.116 : 0)).lineHeight(webLineHeight(11.52)).halfLeading(true)
         .fontWeight(label.length === 1 ? FontWeight.Normal : FontWeight.Bold)
         .fontColor(toResourceColor(activeColors().inkSoft))
         .textAlign(TextAlign.Center)
         .width(width)
         .height(44)
-        .borderRadius(22)
-        .backgroundColor(toResourceColor(activeColors().bg))
-        .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
-      if (label === t('pages.calendar.today', 'Today')) {
-        // web opens the page with Today focused (the Previewer reports no focus): the 3 vp ring sits outside the pill, 2.3 vp clear of it
-        Column()
-          .width(width + PHONE_RING_OUTSET * 2)
-          .height(44 + PHONE_RING_OUTSET * 2)
-          .borderRadius(22 + PHONE_RING_OUTSET)
-          .border({ width: 3, color: toResourceColor(activeColors().ink) })
-          .hitTestBehavior(HitTestMode.None)
-      }
+        // web: the round button owns the radius, fill and border; the arrow glyph's own box is a plain text (radius 0)
+        .borderRadius(label.length === 1 ? 0 : 22)
+        .backgroundColor(label.length === 1 ? Color.Transparent : toResourceColor(activeColors().surface))
+        .border({ width: label.length === 1 ? 0 : 1, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
     }
+    .accessibilityText(label.length === 1 ? (label === '←' ? 'Previous' : 'Next') : '').accessibilityRole(label.length === 1 ? AccessibilityRoleType.BUTTON : AccessibilityRoleType.ROLE_NONE)
+    .borderRadius(22)
+    .backgroundColor(label.length === 1 ? toResourceColor(activeColors().surface) : Color.Transparent)
+    .border({ width: label.length === 1 ? 1 : 0, color: toResourceColorWithAlpha(activeColors().ink, 0.08) })
     .width(width)
     .height(44)
     .onClick(() => {
@@ -1121,34 +1245,34 @@ export struct ReleaseCalendar {
         .borderRadius(tv(POSTER_RADIUS))
         .objectFit(ImageFit.Cover)
         .backgroundColor(toResourceColor(activeColors().surfaceSoft))
-      Column({ space: fixedHeight > 0 ? 2 : PHONE_WEEK_TEXT_GAP }) { // agenda: web's title, subtitle and meta lines sit 26 / 25 vp apart
-        Text(item.title).fontFamily(nunito(500))
-          .fontSize(PHONE_ENTRY_TITLE_SIZE)
+      Column({ space: fixedHeight > 0 ? 2.4 : PHONE_WEEK_TEXT_GAP }) { // agenda: web's title, subtitle and meta lines sit 26 / 25 vp apart
+        Text(item.title).fontFamily(nunitoAt(600, PHONE_ENTRY_TITLE_SIZE)) // web 640: the 610 instance is the nearest
+          .fontSize(PHONE_ENTRY_TITLE_SIZE).translate({ y: (!isTvMetrics() ? 1.02 : 0) })
           .fontWeight(FontWeight.Medium)
-          .lineHeight(PHONE_LINE_TITLE)
+          .lineHeight(webLineHeight(PHONE_ENTRY_TITLE_SIZE)).lineSpacing(webLineSpacing(PHONE_LINE_TITLE, PHONE_ENTRY_TITLE_SIZE)).halfLeading(true)
           .maxLines(wrap ? PHONE_WEEK_MAX_LINES : 1)
           .fontColor(toResourceColor(activeColors().ink))
         if (itemSubtitle(item).length > 0) {
-          Text(itemSubtitle(item)).fontFamily(nunito(400))
-            .fontSize(PHONE_ENTRY_TITLE_SIZE)
-            .lineHeight(PHONE_LINE_TITLE)
+          Text(itemSubtitle(item)).fontFamily(nunitoAt(400, PHONE_ENTRY_TITLE_SIZE))
+            .fontSize(PHONE_ENTRY_TITLE_SIZE).translate({ y: (!isTvMetrics() ? 1.06 : 0) }).letterSpacing((!isTvMetrics() ? -0.201 : 0))
+            .lineHeight(webLineHeight(PHONE_ENTRY_TITLE_SIZE)).lineSpacing(webLineSpacing(PHONE_LINE_TITLE, PHONE_ENTRY_TITLE_SIZE)).halfLeading(true)
             .maxLines(wrap ? PHONE_WEEK_MAX_LINES : 1)
             .fontColor(toResourceColor(activeColors().inkSoft))
         }
         Flex({ wrap: FlexWrap.Wrap, space: { main: LengthMetrics.vp(ENTRY_META_GAP), cross: LengthMetrics.vp(PHONE_WEEK_META_ROW_GAP) } }) {
-          Text(entryTimeLabel(item.entries[0])).fontFamily(nunito(400)).fontSize(PHONE_ENTRY_META_SIZE).lineHeight(PHONE_LINE_META).fontColor(toResourceColor(activeColors().inkSoft))
-          Text(releaseTypeLabel(item.entries[0].release_type)).fontFamily(nunito(400)).fontSize(PHONE_ENTRY_META_SIZE).lineHeight(PHONE_LINE_META).fontColor(toResourceColor(activeColors().inkSoft))
+          Text(entryTimeLabel(item.entries[0])).fontFamily(nunitoAt(400, PHONE_ENTRY_META_SIZE)).fontSize(PHONE_ENTRY_META_SIZE).letterSpacing((!isTvMetrics() ? 0.24 : 0)).lineHeight(webLineHeight(PHONE_ENTRY_META_SIZE)).lineSpacing(webLineSpacing(PHONE_LINE_META, PHONE_ENTRY_META_SIZE)).halfLeading(true).fontColor(toResourceColor(activeColors().inkMuted))
+          Text(releaseTypeLabel(item.entries[0].release_type)).fontFamily(nunitoAt(400, PHONE_ENTRY_META_SIZE)).fontSize(PHONE_ENTRY_META_SIZE).letterSpacing((!isTvMetrics() ? 0.208 : 0)).lineHeight(webLineHeight(PHONE_ENTRY_META_SIZE)).lineSpacing(webLineSpacing(PHONE_LINE_META, PHONE_ENTRY_META_SIZE)).halfLeading(true).fontColor(toResourceColor(activeColors().inkMuted))
           if (!item.grouped) {
-            Text(mediaKindLabel(item.entries[0].media_kind)).fontFamily(nunito(400)).fontSize(PHONE_ENTRY_META_SIZE).lineHeight(PHONE_LINE_META).fontColor(toResourceColor(activeColors().inkSoft))
+            Text(mediaKindLabel(item.entries[0].media_kind)).fontFamily(nunitoAt(400, PHONE_ENTRY_META_SIZE)).fontSize(PHONE_ENTRY_META_SIZE).letterSpacing((!isTvMetrics() ? -0.127 : 0)).lineHeight(webLineHeight(PHONE_ENTRY_META_SIZE)).lineSpacing(webLineSpacing(PHONE_LINE_META, PHONE_ENTRY_META_SIZE)).halfLeading(true).fontColor(toResourceColor(activeColors().inkMuted))
           }
           this.statusPill(itemPillTone(item, this.today))
         }
         .width('100%')
-        .margin({ top: fixedHeight > 0 ? -1 : 0 })
+        .margin({ top: fixedHeight > 0 ? -0.5 : 0 })
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      .margin({ bottom: fixedHeight === PHONE_ENTRY_HEIGHT_NO_SUBTITLE ? 0 : (fixedHeight > 0 ? 13.1 : 5) }) // web's text block sits 2.5 vp higher in the card than the centred one (a grown movie card has no spare height)
+      .margin({ bottom: fixedHeight === PHONE_ENTRY_HEIGHT_NO_SUBTITLE ? 0 : (fixedHeight > 0 ? 15.1 : 0) }) // fixed agenda cards: web's text block sits above the centred one; a week card takes its height from this block (web 92.86 for a 70 vp block)
     }
     .width('100%')
     .constraintSize({
@@ -1156,9 +1280,11 @@ export struct ReleaseCalendar {
       minHeight: fixedHeight > 0 ? fixedHeight : PHONE_WEEK_CARD_MIN_HEIGHT,
       maxHeight: fixedHeight === PHONE_ENTRY_HEIGHT ? fixedHeight : PHONE_CARD_NO_MAX, // web: a movie's pill wraps under the meta line and the card grows with it
     })
-    .padding({ left: tv(ENTRY_PADDING_LEFT), right: tv(ENTRY_PADDING_LEFT), top: fixedHeight === PHONE_ENTRY_HEIGHT_NO_SUBTITLE ? 6.7 : 8, bottom: fixedHeight === PHONE_ENTRY_HEIGHT_NO_SUBTITLE ? 8.6 : 8 })
+    // agenda: web's text starts 1 vp higher (static-ref dump)
+    .padding({ left: tv(ENTRY_PADDING_LEFT), right: tv(ENTRY_PADDING_LEFT), top: fixedHeight === PHONE_ENTRY_HEIGHT_NO_SUBTITLE ? 6.7 : (fixedHeight > 0 ? 8 : 8), bottom: fixedHeight === PHONE_ENTRY_HEIGHT_NO_SUBTITLE ? 8.6 : 8 })
     .borderRadius(tv(ENTRY_RADIUS))
     .backgroundColor(toResourceColor(activeColors().surfaceStrong))
+    .accessibilityText(entryButtonName(item, this.today)).accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
     .border({
       width: { left: tv(ENTRY_EDGE), top: 1, right: 1, bottom: 1 },
       color: {
@@ -1183,12 +1309,27 @@ export struct ReleaseCalendar {
     Scroll(this.weekScroller) {
       Row({ space: PHONE_WEEK_GAP }) {
         ForEach(buildWeekDays(this.anchor, this.groups, this.today), (cell: CalendarCell) => {
-          Column({ space: tv(WEEK_HEADING_GAP) }) {
-            Text(dayHeading(cell.day)).fontFamily(nunito(500))
-              .fontSize(tv(DAY_HEADING_SIZE))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(toResourceColor(activeColors().ink))
-              .height(tv(WEEK_HEADING_HEIGHT))
+          Column({ space: tv(WEEK_HEADING_GAP) - 1.8 }) {
+            Row({ space: 9.6 }) { // web .calendar-day h3: gap 0.6rem
+              Text(dayHeading(cell.day)).fontFamily(nunitoAt(640, PHONE_DAY_HEADING_SIZE))
+                .fontSize(PHONE_DAY_HEADING_SIZE).letterSpacing((!isTvMetrics() ? -0.071 : 0)).lineHeight(webLineHeight(PHONE_DAY_HEADING_SIZE)).halfLeading(true) // web phone: 14.4
+                .fontWeight(FontWeight.Medium)
+                .fontColor(cell.isToday ? toResourceColor(activeColors().accent) : toResourceColor(activeColors().ink)) // web: .calendar-day.is-today h3 is var(--accent)
+              if (cell.isToday) {
+                Text(t('pages.calendar.today', 'Today')).fontFamily(nunitoAt(640, TODAY_TAG_SIZE))
+                  .fontSize(TODAY_TAG_SIZE).lineHeight(webLineHeight(TODAY_TAG_SIZE)).halfLeading(true)
+                  .fontWeight(FontWeight.Medium)
+                  .letterSpacing((TODAY_TAG_LETTER_SPACING) + (!isTvMetrics() ? 0.338 : 0))
+                  .textCase(TextCase.UpperCase)
+                  .fontColor(toResourceColor(activeColors().accent))
+                  // web .calendar-today-tag: padding 0.1rem 0.5rem, 1px currentColor border, round
+                  .padding({ left: 8, right: 8, top: 1.6, bottom: 1.6 })
+                  .borderRadius(11)
+                  .border({ width: 1, color: toResourceColor(activeColors().accent) })
+              }
+            }
+            .height(tv(WEEK_HEADING_HEIGHT))
+            .alignItems(VerticalAlign.Center)
             Scroll() {
               Column({ space: tv(ENTRY_GAP + 1) }) {
                 ForEach(groupSeriesEpisodes(cell.entries), (item: CalendarItem) => {
@@ -1223,11 +1364,11 @@ export struct ReleaseCalendar {
       Column() {
         Row() {
           ForEach(weekdayShort(), (name: string) => {
-            Text(name).fontFamily(nunito(400))
-              .fontSize(tv(MONTH_WEEKDAY_SIZE))
+            Text(name).fontFamily(nunitoAt(400, tv(MONTH_WEEKDAY_SIZE)))
+              .fontSize(tv(MONTH_WEEKDAY_SIZE)).lineHeight(webLineHeight(tv(MONTH_WEEKDAY_SIZE))).halfLeading(true)
               .letterSpacing(tv(0.96))
               .textCase(TextCase.UpperCase)
-              .fontColor(toResourceColor(activeColors().inkSoft))
+              .fontColor(toResourceColor(activeColors().inkMuted))
               .textAlign(TextAlign.Center)
               .layoutWeight(1)
           }, (name: string): string => name)
@@ -1289,12 +1430,14 @@ export struct ReleaseCalendar {
     Row({ space: 8 }) {
       TouchIconButton({
         icon: $r('app.media.action_bell'),
+        label: 'Calendar link',
         onTap: (): void => {
           this.linkOpen = true;
         },
       })
       TouchIconButton({
         icon: $r('app.media.action_filters'),
+        label: 'Filters',
         onTap: (): void => {
           this.filtersOpen = true;
         },
@@ -1350,6 +1493,7 @@ export struct ReleaseCalendar {
       PageShell({
         railFrostWidthPct: this.view === 'agenda' ? -1 : 0,
         title: t('pages.calendar.title', 'Calendar'),
+        backLabel: 'Back to home',
         touch: true,
         touchContent: (): void => {
           this.touchContentBody();

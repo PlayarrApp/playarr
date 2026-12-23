@@ -9,6 +9,7 @@ Column {
     property var items: []
     property bool showUnwatched: true
     property bool restRing: false
+    property bool firstInk: false   // web: the first card of the first rail holds the default focus, its caption is pure black (white in dark)
     property int parityRail: -1
     signal opened(var work)
     signal held(var work)
@@ -18,12 +19,13 @@ Column {
     // Static-seed web refs (2026-10-19): two cards and a peek, (viewport - 16 gutter - 16 gutter - 12 gap) / 2 = 170 px at 384.
     readonly property real cardW: Math.round((width - Tokens.px(16 + 16 + 12)) / 2)
 
-    Label { renderType: Text.NativeRendering;
+    PLabel { renderType: Text.NativeRendering;
         x: Tokens.pad
         text: root.title
         color: Tokens.ink
+        Accessible.role: Accessible.Heading
         font.family: Tokens.family580
-        font.pixelSize: 15.2 * Tokens.u
+        font.pixelSize: Tokens.fsFit(16); font.letterSpacing: -0.33 * Tokens.u; height: 21.33 * Tokens.u
     }
     Item {
         width: parent.width
@@ -46,6 +48,7 @@ Column {
                 navigationActive: !!(pageStack.currentPage && pageStack.currentPage.navigation && pageStack.currentPage.navigation.keyboardNavigationActive)
                 ring: activeFocus || (root.restRing && index === 0 && !(pageStack.currentPage && pageStack.currentPage.navigation && pageStack.currentPage.navigation.keyboardNavigationActive))
                 showUnwatched: root.showUnwatched
+                firstInk: root.firstInk && index === 0
                 onOpened: root.opened(work)
                 onHeld: root.held(work)
             }

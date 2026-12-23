@@ -6,7 +6,7 @@
  * keys are not wired; add both with the shared scroll-fade work.
  */
 
-import { nunito } from '../Typography';
+import { nunito, nunitoAt, webLineHeight } from '../Typography';
 import { activeColors, tintFilter, toResourceColor, toResourceColorWithAlpha } from '../Theme';
 import type { ThemeModeSetting } from '../Theme';
 import { isTvMetrics, tv } from '../Metrics';
@@ -48,6 +48,10 @@ export struct SelectField {
   @Prop lead: string = '';
   @Prop labelWeight: number = 700;
   @Prop labelSize: number = FONT;
+  /** The control's accessible name for the layout export (web's trigger button), empty for none. */
+  @Prop controlName: string = '';
+  /** Text before the selected label in that name (web: "Theme: Dark"). */
+  @Prop controlPrefix: string = '';
   onChange: (value: string) => void = () => {};
 
   @StorageProp('colorMode') private sysColorMode: ColorMode = ColorMode.LIGHT;
@@ -64,7 +68,7 @@ export struct SelectField {
 
   private fill(active: boolean): ResourceColor {
     // web phone corner selects (`.language-dropdown-trigger`): the opaque page colour
-    if (!active && !isTvMetrics() && this.lead.length > 0) {
+    if (!active && this.lead.length > 0) {
       return toResourceColor(activeColors().bg);
     }
     return active ? toResourceColor(activeColors().ink) : toResourceColorWithAlpha(activeColors().surfaceSoft, BG_ALPHA);
@@ -77,36 +81,40 @@ export struct SelectField {
   build() {
     Column({ space: tv(STACK_GAP) }) {
       // Phone: a tighter row gap (the lead's margin keeps the label start), so a 112 vp select fits "Light" and "Auto" on one line.
-      Row({ space: isTvMetrics() ? tv(GAP) : 8 }) {
+      Row({ space: this.lead.length === 0 ? tv(GAP) : 7.86 }) {
         if (this.lead.length > 0) {
           Image(this.lead === 'sun' ? $r('app.media.select_sun') : $r('app.media.select_globe'))
-            .width(this.labelSize * 1.5)
-            .height(this.labelSize * 1.5)
-            .margin({ right: isTvMetrics() ? 0 : 3.52 })
+            .width(this.lead.length > 0 ? 16 : this.labelSize * 1.5)
+            .height(this.lead.length > 0 ? 16 : this.labelSize * 1.5)
+            .margin({ right: 0 })
             .colorFilter(tintFilter(this.highlighted === '#trigger' ? activeColors().bg : activeColors().ink))
         }
-        Text(this.labelOf(this.value)).fontFamily(nunito(this.labelWeight))
-          .fontSize(tv(this.labelSize))
+        Text(this.labelOf(this.value)).fontFamily(nunitoAt(this.labelWeight, tv(this.labelSize)))
+          .fontSize(tv(this.labelSize)).letterSpacing(((isTvMetrics() ? -0.25 : 0)) + (!isTvMetrics() ? -0.258 : 0)).lineHeight(webLineHeight(tv(this.labelSize))).halfLeading(true)
           .fontWeight(this.labelWeight >= 700 ? FontWeight.Bold : FontWeight.Medium)
           .fontColor(this.textColor(this.highlighted === '#trigger'))
           .layoutWeight(1)
-        if (isTvMetrics()) {
-          Text('⌄').fontFamily(nunito(400))
-            .fontSize(tv(FONT))
+          .margin({ left: isTvMetrics() ? 1.7 : 0 })
+          .translate({ y: isTvMetrics() ? -1.6 : 0 }) // web's label box sits 1.6 higher and 1.7 further in
+        if (this.lead.length === 0) {
+          Text('⌄').fontFamily(nunitoAt(400, tv(FONT)))
+            .fontSize(tv(FONT)).lineHeight(webLineHeight(tv(FONT))).halfLeading(true)
             .fontColor(this.textColor(this.highlighted === '#trigger'))
             .rotate({ angle: this.open ? 180 : 0 })
         } else {
           // Phone: web's thin stroked chevron; the text glyph sits low and heavy in Nunito.
           Image($r('app.media.select_chevron'))
-            .width(this.labelSize * 1.2)
-            .height(this.labelSize * 1.2)
+            .width(12)
+            .height(12)
             .colorFilter(tintFilter(this.highlighted === '#trigger' ? activeColors().bg : activeColors().ink))
             .rotate({ angle: this.open ? 180 : 0 })
         }
       }
       .width(tv(this.selectWidth))
+      .accessibilityText(this.controlName.length > 0 ? this.controlPrefix + this.labelOf(this.value) : '')
+      .accessibilityRole(this.controlName.length > 0 ? AccessibilityRoleType.BUTTON : AccessibilityRoleType.ROLE_NONE)
       .constraintSize({ minHeight: tv(this.minHeight) })
-      .padding({ left: tv(PADDING_H), right: tv(PADDING_H), top: tv(PADDING_V), bottom: tv(PADDING_V) })
+      .padding({ left: tv(PADDING_H) + (this.lead.length > 0 ? 3.86 : 0), right: tv(PADDING_H) + (this.lead.length > 0 ? 3.05 : 0), top: tv(PADDING_V), bottom: tv(PADDING_V) })
       .borderRadius(tv(this.radius))
       .border({ width: 1, color: toResourceColorWithAlpha(activeColors().ink, LINE_ALPHA * 0.3) })
       .backgroundColor(this.fill(this.highlighted === '#trigger'))
@@ -129,13 +137,13 @@ export struct SelectField {
           Column({ space: tv(LIST_GAP) }) {
             ForEach(this.options, (option: Choice) => {
               Row({ space: tv(GAP) }) {
-                Text(option.label).fontFamily(nunito(700))
-                  .fontSize(tv(FONT))
+                Text(option.label).fontFamily(nunitoAt(700, tv(FONT)))
+                  .fontSize(tv(FONT)).lineHeight(webLineHeight(tv(FONT))).halfLeading(true)
                   .fontWeight(FontWeight.Bold)
                   .fontColor(this.textColor(this.highlighted === option.value))
                   .layoutWeight(1)
-                Text(option.value === this.value ? '✓' : '').fontFamily(nunito(400))
-                  .fontSize(tv(FONT))
+                Text(option.value === this.value ? '✓' : '').fontFamily(nunitoAt(400, tv(FONT)))
+                  .fontSize(tv(FONT)).lineHeight(webLineHeight(tv(FONT))).halfLeading(true)
                   .fontColor(this.textColor(this.highlighted === option.value))
                   .width(tv(FONT))
                   .textAlign(TextAlign.Center)

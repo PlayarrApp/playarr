@@ -189,7 +189,11 @@ struct TVHomeView: View {
                     withAnimation(.smooth(duration: 0.26)) { proxy.scrollTo(rail, anchor: anchor) }
                 }
             }
-            #if os(macOS)
+            #if os(tvOS)
+            // The rails' scroll view must end at the screen edge, or the fade below lands past it (the tvOS capture showed none).
+            .frame(height: 1080 - Self.railTopY, alignment: .top)
+            #endif
+            #if os(macOS) || os(tvOS)
             // Web `[data-fade-axis="y"][data-fade-end]` on `.tv-home-rails`: the last visible row dims to the floor at the page edge.
             .macEdgeFade(axis: .vertical, endFloor: 0.3)
             #endif
@@ -277,14 +281,17 @@ struct TVHomeView: View {
                 .font(TVTheme.font(size: 17.664, css: 610))
                 .tracking(-0.53)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: title, role: "heading", size: 17.664, weight: Int(610), color: DesignTokens.Color.textPrimary, tracking: -0.53)
                 .frame(height: 26.5)
                 .padding(.leading, Self.cardBleed)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 24.9) {
                     ForEach(Array(works.enumerated()), id: \.element.id) { index, work in
                         let focus = HomeRailCardFocus(rail: id, workID: work.id)
-                        TVCardButton(work: work, parityPosition: (Int(id.dropFirst()) ?? 0, index)) {
-                            TVWebHomeCard(work: work, apiClient: environment.apiClient, focused: focusedCard == focus,
+                        TVCardButton(work: work, parityPosition: (Int(id.dropFirst()) ?? 0, index),
+                                     accessibleName: TVWebHomeCard.accessibleName(work)) {
+                            TVWebHomeCard(work: work, apiClient: environment.apiClient,
+                                          focused: (focusedCard ?? (TVParityLaunch.pinnedClock && id == "r0" ? HomeRailCardFocus(rail: "r0", workID: works.first?.id ?? work.id) : nil)) == focus,
                                           progress: id == "r0" ? viewModel?.progress[work.id] : nil,
                                           artWidth: homeCardWidth, cover: homeCovers)
                         }
@@ -316,9 +323,18 @@ struct TVHomeView: View {
                         }
                         .onMoveCommand { direction in
                             cancelStageFocusRequest()
-                            if direction == .left, index == 0,
-                               let frame = homeCardFrames[focus], requestHomeNavFocus(focus, frame) {
-                                focusedCard = nil
+                            if direction == .left, index == 0 {
+                                #if os(tvOS)
+                                if (homeCardFrames[focus]?.midY ?? 0) < 520 {
+                                    // The first rail's leading card hands over to the active tab (web: Home).
+                                    requestNavFocus()
+                                    focusedCard = nil
+                                    return
+                                }
+                                #endif
+                                if let frame = homeCardFrames[focus], requestHomeNavFocus(focus, frame) {
+                                    focusedCard = nil
+                                }
                             }
                         }
                     }
@@ -362,6 +378,7 @@ struct TVHomeView: View {
                             .tracking(1.2)
                             .foregroundStyle(DesignTokens.Color.brandPrimary)
                             .textCase(.uppercase)
+                            .parityLayout(text: (kindKicker(hero)).uppercased(), size: 12, weight: Int(TVTheme.cssWeight(.heavy)), color: DesignTokens.Color.brandPrimary, tracking: 1.2)
                         TVHeroTitle(title: hero.title)
                             .padding(.top, 28)
                         if let overview = hero.overview, !overview.isEmpty {
@@ -370,6 +387,7 @@ struct TVHomeView: View {
                                 .foregroundStyle(DesignTokens.Color.textDisabled)
                                 .lineLimit(5)
                                 .lineSpacing(4)
+                                .parityLayout(text: overview, size: DesignTokens.Shell.featureOverviewSize, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
                                 .frame(maxWidth: DesignTokens.Shell.featureOverviewMaxWidth, alignment: .leading)
                                 .padding(.top, 22)
                         }
@@ -470,7 +488,7 @@ struct TVHomeView: View {
         // Production HStack shell already owns the nav column; only pad the
         // residual gap past that width toward SPA rail origin.
         let navColumn = DesignTokens.Shell.navItemSize
-            + DesignTokens.Shell.navGroupPadding * 2
+            + DesignTokens.Shell.navGroupPaddingH * 2
             + DesignTokens.Shell.navEdge * 2
         let leadingPad = max(24, x0 - navColumn)
 
@@ -530,6 +548,7 @@ struct TVHomeView: View {
                 .font(TVTheme.font(size: DesignTokens.Shell.railHeadingSize, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: title, role: "heading", size: DesignTokens.Shell.railHeadingSize, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary, tracking: -0.5)
             // Native tvOS card buttons + explicit FocusState. No focusScope:
             // that traps focus inside the rail and blocks Left → dock.
             ScrollView(.horizontal, showsIndicators: false) {
@@ -567,7 +586,10 @@ struct TVHomeView: View {
                             // Per-card Left at the rail head → dock.
                             if direction == .left, index == 0 {
                                 #if os(tvOS)
-                                if let frame = homeCardFrames[focus], requestHomeNavFocus(focus, frame) {
+                                if (homeCardFrames[focus]?.midY ?? 0) < 520 {
+                                    requestNavFocus()
+                                    focusedCard = nil
+                                } else if let frame = homeCardFrames[focus], requestHomeNavFocus(focus, frame) {
                                     focusedCard = nil
                                 }
                                 #else
@@ -604,6 +626,7 @@ struct TVHomeView: View {
                 .font(TVTheme.font(size: DesignTokens.Shell.railHeadingSize, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: "Start watching", size: DesignTokens.Shell.railHeadingSize, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary, tracking: -0.5)
                 .offset(x: x0, y: y1 - headingH)
 
             ForEach(Array(startWatching.enumerated()), id: \.element.id) { index, work in
@@ -620,6 +643,7 @@ struct TVHomeView: View {
                 .font(TVTheme.font(size: DesignTokens.Shell.railHeadingSize, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: "New movies", size: DesignTokens.Shell.railHeadingSize, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary, tracking: -0.5)
                 .offset(x: x0, y: y2 - headingH)
 
             ForEach(Array(newMovies.enumerated()), id: \.element.id) { index, work in
@@ -659,6 +683,7 @@ struct TVHomeView: View {
                     .font(TVTheme.font(size: DesignTokens.Shell.railHeadingSize, weight: .semibold))
                     .tracking(-0.5)
                     .foregroundStyle(DesignTokens.Color.textPrimary)
+                    .parityLayout(text: definition.title, size: DesignTokens.Shell.railHeadingSize, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary, tracking: -0.5)
                     .offset(x: x0, y: top - headingOffset)
                 railCards(definition.works, railIndex: railIndex, top: top, x0: x0, cardPitch: cardPitch)
             }
@@ -743,6 +768,7 @@ struct TVHomeView: View {
     private func liveHeroBackdrop(_ hero: Work?, wide: Bool = false) -> some View {
         ZStack(alignment: .topLeading) {
             DesignTokens.Color.backgroundElevated
+                .parityBox("container", fill: DesignTokens.Stage.surface, bleed: true)
             if let hero {
                 TVKeyArt(url: imageURL(for: hero, prefer: .backdrop, width: wide ? 1920 : nil))
             }
@@ -840,6 +866,7 @@ struct TVHomeView: View {
                 .font(TVTheme.font(size: DesignTokens.Shell.railHeadingSize, weight: .semibold))
                 .tracking(-0.5)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: title, role: "heading", size: DesignTokens.Shell.railHeadingSize, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary, tracking: -0.5)
                 .padding(.leading, DesignTokens.Shell.railTrackLeftFade)
                 .padding(.bottom, 17)
             HStack(spacing: DesignTokens.Shell.homeCardGap) {
@@ -910,6 +937,7 @@ struct TVHomeCard: View {
                 .font(TVTheme.font(size: 11.33, weight: .semibold))
                 .foregroundStyle(DesignTokens.Color.textPrimary)
                 .lineLimit(1)
+                .parityLayout(text: work.title, size: 11.33, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary)
                 .frame(width: DesignTokens.Shell.homeCardWidth, height: 17, alignment: .leading)
                 .padding(.top, 10)
             Text(
@@ -918,6 +946,8 @@ struct TVHomeCard: View {
             )
                 .font(TVTheme.font(size: 8.64, weight: .regular))
                 .foregroundStyle(DesignTokens.Color.textDisabled)
+                .parityLayout(text: [work.kind.rawValue.capitalized, work.releaseDate.map { String($0.prefix(4)) }]
+                    .compactMap { $0 }.joined(separator: " · "), size: 8.64, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
                 .frame(width: DesignTokens.Shell.homeCardWidth, height: 13, alignment: .leading)
                 .padding(.top, 2.5)
         }
@@ -980,29 +1010,39 @@ struct TVWebHomeCard: View {
     var cover = false
 
     private var artHeight: CGFloat { cover ? artWidth * 1.5 : artWidth * 9 / 16 }
-    static func height(width: CGFloat, cover: Bool = false) -> CGFloat { (cover ? width * 1.5 : width * 9 / 16) + 11.5 + 17.9 + 2.5 + 11.5 }
+    /// The web's accessible name for a Home card link: "<title> <kind> · <year>".
+    static func accessibleName(_ work: Work) -> String {
+        "\(work.title) " + [work.kind.rawValue.capitalized, work.releaseDate.map { String($0.prefix(4)) }].compactMap { $0 }.joined(separator: " \u{00B7} ")
+    }
+
+    static func height(width: CGFloat, cover: Bool = false) -> CGFloat { (cover ? width * 1.5 : width * 9 / 16) + 10.2 + 17.9 + 3.6 + 11.5 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topTrailing) {
                 TVWorkArt(work: work, apiClient: apiClient, posterFirst: cover)
                     .frame(width: artWidth, height: artHeight)
+                    .parityBox("image", fill: DesignTokens.Stage.surfaceSoft)
+                    .parityBox("container", radius: 12.48, fill: DesignTokens.Stage.surfaceSoft)
                     .overlay(alignment: .bottomLeading) {
                         if let progress {
                             ZStack(alignment: .leading) {
                                 Color.white.opacity(0.2)
                                 DesignTokens.Color.brandPrimary.frame(width: max(3, artWidth * min(1, progress)))
+                                    .parityBox("container", fill: DesignTokens.Color.brandPrimary)
                             }
                             .frame(height: 3)
+                            .parityBox("img", fill: DesignTokens.Stage.surfaceSoft)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 12.48, style: .continuous))
                 if progress == nil {
                     Circle()
                         .fill(DesignTokens.Color.brandPrimary)
-                        .frame(width: 11.6, height: 11.6)
-                        .overlay(Circle().stroke(Color.white, lineWidth: 1.6)) // web: the disc has a white ring (13.2 pt drawn)
-                        .padding(11.5)
+                        .frame(width: 13, height: 13)
+                        .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.6)) // web: a 13 pt disc, its white ring inside the box
+                        .parityBox("img", radius: 50, fill: DesignTokens.Color.brandPrimary)
+                        .padding(10.54)
                 }
             }
             .background(
@@ -1016,16 +1056,22 @@ struct TVWebHomeCard: View {
             Text(work.title)
                 .font(TVTheme.font(size: 11.904, css: 610))
                 .tracking(-0.18)
-                .foregroundStyle(DesignTokens.Color.textPrimary)
+                .foregroundStyle(focused ? Color.white : DesignTokens.Color.textPrimary)
+                .parityLayout(text: work.title, size: 11.904, weight: Int(610), color: focused ? Color.white : DesignTokens.Color.textPrimary, tracking: -0.18) // web: the focused card's text is white
                 .lineLimit(1)
-                .frame(width: artWidth, height: 17.9, alignment: .leading)
-                .padding(.top, 11.5)
+                .frame(width: artWidth - 1.91, height: 17.9, alignment: .leading)
+                .padding(.leading, 1.91) // web: the text sits 1.91 pt inside the card
+                .frame(width: artWidth, alignment: .leading)
+                .padding(.top, 10.2)
             Text([work.kind.rawValue.capitalized, work.releaseDate.map { String($0.prefix(4)) }].compactMap { $0 }.joined(separator: " \u{00B7} "))
                 .font(TVTheme.font(size: 8.832, css: 400))
-                .foregroundStyle(DesignTokens.Color.textDisabled)
+                .foregroundStyle(focused ? Color.white : DesignTokens.Color.textDisabled)
                 .lineLimit(1)
-                .frame(width: artWidth, height: 11.5, alignment: .leading)
-                .padding(.top, 2.5)
+                .parityLayout(text: [work.kind.rawValue.capitalized, work.releaseDate.map { String($0.prefix(4)) }].compactMap { $0 }.joined(separator: " \u{00B7} "), size: 8.832, weight: Int(400), color: focused ? Color.white : DesignTokens.Color.textDisabled)
+                .frame(width: artWidth - 1.91, height: 11.5, alignment: .leading)
+                .padding(.leading, 1.91)
+                .frame(width: artWidth, alignment: .leading)
+                .padding(.top, 3.6)
         }
         .offset(y: focused ? -6 : 0)
         .animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.22), value: focused)
@@ -1092,6 +1138,7 @@ struct TVHomeHeroCopy: View {
                 .font(TVTheme.font(size: 12.29, css: 860))
                 .tracking(0.98)
                 .foregroundStyle(DesignTokens.Stage.brandInk)
+                .parityLayout(text: [work.kind.rawValue, work.genres.first].compactMap { $0 }.joined(separator: " \u{00B7} ").uppercased(), size: 12.29, weight: Int(860), color: DesignTokens.Stage.brandInk, tracking: 0.98)
                 .placed(x: 153.6, y: 259.2, w: 455, h: 18.4)
             TVHeroTitle(title: work.title)
                 .placed(x: 153.6, y: 303.5, w: 379.5, h: 62.2 * CGFloat(max(1, lines.count)), alignment: .topLeading)
@@ -1099,6 +1146,7 @@ struct TVHomeHeroCopy: View {
                 Text(meta)
                     .font(TVTheme.font(size: 12.864, css: 600))
                     .foregroundStyle(DesignTokens.Color.textPrimary.opacity(0.86))
+                    .parityLayout(text: meta, size: 12.864, weight: Int(600), color: DesignTokens.Color.textPrimary.opacity(0.86))
                     .placed(x: 153.6, y: metaY, h: 18)
             }
             if let overview = work.overview, !overview.isEmpty {
@@ -1106,6 +1154,7 @@ struct TVHomeHeroCopy: View {
                     .font(TVTheme.font(size: 12.864, css: 600))
                     .foregroundStyle(DesignTokens.Color.textPrimary.opacity(0.86))
                     .lineLimit(5)
+                    .parityLayout(text: overview, size: 12.864, weight: Int(600), color: DesignTokens.Color.textPrimary.opacity(0.86))
                     .frame(width: 336, alignment: .topLeading)
                     .placed(x: 153.6, y: overviewY, w: 336, h: 101.6, alignment: .topLeading)
             }
@@ -1248,6 +1297,7 @@ struct TVSearchView: View {
         ZStack(alignment: .topLeading) {
             // `.tv-search` uses surface (#1b181b), not pure stage base.
             DesignTokens.Color.backgroundElevated.ignoresSafeArea()
+                .parityBox("container", fill: DesignTokens.Stage.surface, bleed: true)
             if let viewModel, let work = selectedWork(viewModel) {
                 TVKeyArt(url: searchArtURL(work))
             }
@@ -1316,11 +1366,14 @@ struct TVSearchView: View {
         switch model.state {
         case .idle:
             Text("Find any available movie, series, artist or playlist.")
-                .font(TVTheme.font(size: 14, weight: .regular))
+                .font(TVTheme.font(size: 13.82, weight: .regular))
                 .foregroundStyle(DesignTokens.Color.textDisabled)
-                .frame(maxWidth: 340, alignment: .leading)
-                .lineSpacing(4)
-                .placed(x: 153.6, y: 268.2 + 56 + DesignTokens.Shell.searchPromptTopGap, w: 340)
+                .parityLayout(text: "Find any available movie, series, artist or playlist.", size: 13.82, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
+                .frame(maxWidth: 280, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .lineSpacing(2.4)
+                // below the 76 pt field (172.8 to 248.8) and the 54 pt margin plus the line's own 1 pt
+                .placed(x: 153.6, y: 172.8 + 76 + DesignTokens.Shell.searchPromptTopGap + 1, w: 280)
             idleEmptyState
         case .loading:
             ProgressView("Searching…")
@@ -1362,27 +1415,38 @@ struct TVSearchView: View {
                 )
                 .shadow(color: DesignTokens.Color.brandPrimary.opacity(frozen ? 0.18 : 0), radius: 8)
                 .frame(width: 590, height: 76)
+                .parityBox("search", radius: 38, fill: DesignTokens.Color.backgroundInputDisabled, alpha: 0.88)
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 18, weight: .regular))
                 .foregroundStyle(DesignTokens.Color.textDisabled)
-                .placed(x: 28, y: 26, w: 24, h: 24)
-            if frozen {
+                .frame(width: 24, height: 24)
+                .parityBox("image")
+                .placed(x: 25, y: 26, w: 24, h: 24)
+            // The placeholder is a native label (web: a text row inside the field); the field itself is transparent.
+            if !hasQuery || frozen {
                 Text(hasQuery ? query.wrappedValue : "Search your libraries and playlists")
-                    .font(TVTheme.font(size: 17, weight: .medium))
+                    .font(TVTheme.font(size: 17.66, weight: .regular))
                     .foregroundStyle(hasQuery ? DesignTokens.Color.textPrimary : DesignTokens.Color.textDisabled)
-                    .placed(x: 66, y: 0, w: 480, h: 76)
-            } else {
-                TextField("Search your libraries and playlists", text: query)
-                    .font(TVTheme.font(size: 17, weight: .medium))
-                    .foregroundStyle(DesignTokens.Color.textPrimary)
-                    .focused($searchFieldFocused)
-                    .onSubmit(onSubmit)
-                    .placed(x: 66, y: 0, w: 480, h: 76)
+                    .lineLimit(1)
+                    .parityLayout(text: hasQuery ? query.wrappedValue : "Search your libraries and playlists", size: 17.66, weight: Int(TVTheme.cssWeight(.regular)), color: hasQuery ? DesignTokens.Color.textPrimary : DesignTokens.Color.textDisabled)
+                    .allowsHitTesting(false)
+                    .placed(x: 62, y: 0, w: 480, h: 76)
             }
+            // the real field is always laid out; a frozen (parity) page keeps it inert so it takes no focus and no keyboard
+            TextField("", text: query)
+                .font(TVTheme.font(size: 17.66, weight: .regular))
+                .foregroundStyle(DesignTokens.Color.textPrimary)
+                .accessibilityLabel("Search your libraries and playlists")
+                .focused($searchFieldFocused)
+                .onSubmit(onSubmit)
+                .disabled(frozen)
+                .placed(x: 62, y: 0, w: 480, h: 76)
+                .parityBox("textbox", text: "Search your libraries and playlists")
             if hasQuery {
                 Text("Clear")
                     .font(TVTheme.font(size: 10.94, weight: .bold))
                     .foregroundStyle(DesignTokens.Color.textDisabled)
+                    .parityLayout(text: "Clear", size: 10.94, weight: Int(TVTheme.cssWeight(.bold)), color: DesignTokens.Color.textDisabled)
                     .placed(x: 511.5, y: 11, w: 69.5, h: 54, alignment: .center)
             }
         }
@@ -1403,12 +1467,14 @@ struct TVSearchView: View {
                 .font(TVTheme.font(size: 12.288, css: 860))
                 .tracking(0.98)
                 .foregroundStyle(DesignTokens.Stage.brandInk)
+                .parityLayout(text: [kind, year].compactMap { $0 }.joined(separator: " \u{00B7} ").uppercased(), size: 12.288, weight: Int(860), color: DesignTokens.Stage.brandInk, tracking: 0.98)
                 .placed(x: 153.6, y: 286.6, w: 544, h: 18.4)
             Text(work.title)
                 .font(TVTheme.font(size: 49.92, css: 560))
                 .tracking(-3)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
                 .lineLimit(2)
+                .parityLayout(text: work.title, size: 49.92, weight: Int(560), color: DesignTokens.Color.textPrimary, tracking: -3)
                 .frame(width: 420, alignment: .topLeading)
                 .placed(x: 153.6, y: 330.9, w: 420, h: 47.4 * CGFloat(max(1, lines)), alignment: .topLeading)
             HStack(spacing: 12.8) {
@@ -1423,6 +1489,7 @@ struct TVSearchView: View {
                     .font(TVTheme.font(size: 13.824, css: 600))
                     .foregroundStyle(soft)
                     .lineLimit(4)
+                    .parityLayout(text: overview, size: 13.824, weight: Int(600), color: soft)
                     .frame(width: 336, alignment: .topLeading)
                     .placed(x: 153.6, y: metaY + 19.6 + 21.6, w: 336, h: 87.4, alignment: .topLeading)
             }
@@ -1499,6 +1566,7 @@ struct TVSearchView: View {
                     .tracking(-0.18)
                     .foregroundStyle(DesignTokens.Color.textPrimary)
                     .lineLimit(1)
+                    .parityLayout(text: work.title, size: 11.904, weight: Int(610), color: DesignTokens.Color.textPrimary, tracking: -0.18)
                     .placed(x: 1.9, y: 0, w: w - 66.4, h: 18.4)
                 Text(
                     ([work.kind.rawValue.capitalized] + [work.releaseDate.map { String($0.prefix(4)) }].compactMap { $0 })
@@ -1506,6 +1574,8 @@ struct TVSearchView: View {
                 )
                     .font(TVTheme.font(size: 8.448, css: 720))
                     .foregroundStyle(DesignTokens.Color.textDisabled)
+                    .parityLayout(text: ([work.kind.rawValue.capitalized] + [work.releaseDate.map { String($0.prefix(4)) }].compactMap { $0 })
+                        .joined(separator: " \u{00B7} ").uppercased(), size: 8.448, weight: Int(720), color: DesignTokens.Color.textDisabled)
                     .placed(x: w - 120, y: 3, w: 120, h: 12.7, alignment: .trailing)
             }
             .frame(width: w, height: 20, alignment: .topLeading)
@@ -1520,9 +1590,11 @@ struct TVSearchView: View {
                 .font(TVTheme.font(size: 10.88, weight: .bold))
                 .tracking(0.76)
                 .foregroundStyle(DesignTokens.Color.textDisabled)
+                .parityLayout(text: "OTHER SOURCES", size: 10.88, weight: Int(TVTheme.cssWeight(.bold)), color: DesignTokens.Color.textDisabled, tracking: 0.76)
             Text("Nothing found in other sources.")
                 .font(TVTheme.font(size: 11.52, weight: .regular))
                 .foregroundStyle(DesignTokens.Color.textDisabled)
+                .parityLayout(text: "Nothing found in other sources.", size: 11.52, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
         }
     }
 
@@ -1537,15 +1609,19 @@ struct TVSearchView: View {
                     .fill(DesignTokens.Color.backgroundRaised.opacity(0.28))
                 Circle()
                     .stroke(DesignTokens.Color.borderDefault.opacity(0.55), lineWidth: 1)
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 36, weight: .regular))
+                Image(systemName: "minus.magnifyingglass")
+                    .font(.system(size: 28, weight: .regular))
                     .foregroundStyle(DesignTokens.Color.brandPrimary.opacity(0.78))
+                    .frame(width: 54, height: 36)
+                    .parityBox("image")
             }
             .frame(width: art, height: art)
+            .parityBox("container", radius: 66, fill: DesignTokens.Color.backgroundRaised, alpha: 0.28)
             Text("Start typing to search.")
-                .font(TVTheme.font(size: 17, weight: .semibold))
+                .font(TVTheme.font(size: 16.9, css: 650))
                 .tracking(-0.3)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: "Start typing to search.", size: 16.9, weight: 650, color: DesignTokens.Color.textPrimary, tracking: -0.3)
         }
         .placed(x: cx - art / 2, y: cy - art / 2)
     }
@@ -1628,6 +1704,8 @@ struct TVLibraryKindView: View {
         if let selectedID, let match = items.first(where: { $0.id == selectedID }) {
             return match
         }
+        // focus is on the header or the drawer: the preview keeps the title last focused (web)
+        if let lastFocusedID, let match = items.first(where: { $0.id == lastFocusedID }) { return match }
         return items.first
     }
 
@@ -1656,10 +1734,11 @@ struct TVLibraryKindView: View {
         // The scroll can hand focus to the card that slides under the resting pointer or the settle step (a dark D-pad run
         // landed on the third-row card); ask again, bounded, until the opened card holds it.
         Task { @MainActor in
-            for _ in 0..<4 {
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                if selectedID == id { return }
-                focusRequestID = id
+            // The opened card must hold the focus for 1.5 s (three checks): a late settle step stole it on a loaded hosted runner.
+            var held = 0
+            for _ in 0..<16 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                if selectedID == id { held += 1; if held >= 3 { return } } else { held = 0; focusRequestID = id }
             }
         }
     }
@@ -1717,7 +1796,8 @@ struct TVLibraryKindView: View {
 
                 if playlistID == nil, !listsPlaylists {
                     filterLauncher
-                        .disabled(filtersOpen)
+                        // Until the grid has titles Filters must not take the first focus (a light D-pad run began on it and every key missed).
+                        .disabled(filtersOpen || items.isEmpty)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                         // The shell action column (page-layout spec, rule 2.3): right edge 12.48 px, top 151.2 px, 62 wide.
                         .padding(.trailing, TVShellActionColumn.edge)
@@ -1784,6 +1864,7 @@ struct TVLibraryKindView: View {
             Text("\u{2190}")
                 .font(TVTheme.font(size: 17.3, weight: .semibold))
                 .foregroundStyle(DesignTokens.Color.textSecondary)
+                        .parityLayout(text: "\u{2190}", size: 17.3, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textSecondary)
                 .frame(
                     width: DesignTokens.Shell.searchBackSize,
                     height: DesignTokens.Shell.searchBackSize
@@ -1802,6 +1883,7 @@ struct TVLibraryKindView: View {
                 .font(TVTheme.font(size: DesignTokens.Shell.searchTitleSize, weight: .medium))
                 .tracking(-1.5)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: kindLabel, size: DesignTokens.Shell.searchTitleSize, weight: Int(TVTheme.cssWeight(.medium)), color: DesignTokens.Color.textPrimary, tracking: -1.5)
             if !items.isEmpty {
                 // SPA suite refs show live totals (e.g. 35 ARTISTS / 67 TITLES).
                 // Parity uses those labels so the heading matches the frame.
@@ -1820,6 +1902,7 @@ struct TVLibraryKindView: View {
                     .font(TVTheme.font(size: DesignTokens.Shell.libraryCountSize, weight: .heavy))
                     .tracking(0.8)
                     .foregroundStyle(DesignTokens.Color.textDisabled)
+                            .parityLayout(text: "\(countLabel) \(collectionNoun)", size: DesignTokens.Shell.libraryCountSize, weight: Int(TVTheme.cssWeight(.heavy)), color: DesignTokens.Color.textDisabled, tracking: 0.8)
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) {
                         Rectangle()
@@ -1837,16 +1920,17 @@ struct TVLibraryKindView: View {
                 .font(TVTheme.font(size: 12.29, css: 820))
                 .tracking(0.98)
                 .foregroundStyle(DesignTokens.Stage.brandInk)
+                .parityLayout(text: (work.genres.first ?? kindLabel).uppercased(), size: 12.29, weight: Int(820), color: DesignTokens.Stage.brandInk, tracking: 0.98)
             // SPA `.tv-library-preview h2` / `.tv-detail-copy h1`: weight 560,
             // tracking -0.072em, max-width 9ch. DemiBold (semibold) matches
             // white-pixel mass better than Medium (full109 title thr200:
             // native 3479 vs SPA 4996).
             // Wraps like the web heading (max-width 9ch), one 62.2 pt line box per line.
             TVHeroTitle(title: work.title)
-                .padding(.top, 29)
+                .padding(.top, 27.4)
             // SPA `.tv-preview-meta`: year then genres with soft separator.
             previewMeta(work)
-                .padding(.top, 26)
+                .padding(.top, 27.6)
                 .task(id: work.id) {
                     let detail = try? await environment.apiClient.fetchWork(id: work.id)
                     previewRuntime = (work.id, TVWebFormat.runtime(ms: detail?.runtimeMs))
@@ -1859,6 +1943,7 @@ struct TVLibraryKindView: View {
                     .foregroundStyle(DesignTokens.Stage.inkMuted)
                     .lineLimit(5)
                     .lineSpacing(3)
+                    .parityLayout(text: overview, size: 13.8, weight: 600, color: DesignTokens.Stage.inkMuted)
                     .padding(.top, 24)
                     .frame(maxWidth: 348, alignment: .leading)
             }
@@ -1869,17 +1954,23 @@ struct TVLibraryKindView: View {
 
     private func previewMeta(_ work: Work) -> some View {
         let genreLine = work.genres.prefix(2).joined(separator: " · ")
-        return HStack(spacing: 0) {
-            Text(yearString(for: work))
-                .foregroundStyle(DesignTokens.Color.textSecondary)
+        let year = yearString(for: work)
+        // Web `.tv-preview-meta`: flex row, gap 0.8rem; a title without a year starts flush left (music).
+        return HStack(spacing: 12.8) {
+            if !year.isEmpty {
+                Text(year)
+                    .foregroundStyle(DesignTokens.Color.textSecondary)
+                    .parityLayout(text: year, size: 13, weight: Int(TVTheme.cssWeight(.medium)), color: DesignTokens.Color.textSecondary)
+            }
             if !genreLine.isEmpty {
-                // Web: the gap belongs to the year; a title without one starts flush left (music).
-                Text((yearString(for: work).isEmpty ? "" : "  ") + genreLine)
+                Text(genreLine)
                     .foregroundStyle(DesignTokens.Color.textDisabled)
+                    .parityLayout(text: genreLine, size: 13, weight: Int(TVTheme.cssWeight(.medium)), color: DesignTokens.Color.textDisabled)
             }
             if let runtime = previewRuntime, runtime.id == work.id, let text = runtime.text {
-                Text("  " + text)
+                Text(text)
                     .foregroundStyle(DesignTokens.Color.textDisabled)
+                    .parityLayout(text: text, size: 13, weight: Int(TVTheme.cssWeight(.medium)), color: DesignTokens.Color.textDisabled)
             }
         }
         .font(TVTheme.font(size: 13, weight: .medium))
@@ -1939,10 +2030,10 @@ struct TVLibraryKindView: View {
         let padL: CGFloat = 48 // the 48 px focused-card shadow blur also stays inside the scroll view, so no hard edge shows at x 759
         // Row pitch: the web's rows are 240.4 apart (tops 162, 402, 643, 883); a 2026-10-18 hosted run with a 27.4 gap gave
         // tops 401, 640, 879, so the Mac's caption is about 1 pt shorter than the web's and the gap makes up the rest.
-        let rowGap: CGFloat = 28.5
+        let rowGap: CGFloat = 27.0 // the caption frame is fixed (17.9), so both platforms share the web pitch (213.4 + 27 = 240.4)
         #else
         let padL: CGFloat = 0
-        let rowGap: CGFloat = 27
+        let rowGap: CGFloat = 27.0 // web row pitch 240.4 (213.4 card plus 27)
         #endif
         let gridWidth = size.width - 783.4 + padL
         let padR: CGFloat = 0
@@ -2012,7 +2103,7 @@ struct TVLibraryKindView: View {
                 startPoint: .top, endPoint: .bottom
             )
         )
-        #if os(macOS)
+        #if os(macOS) || os(tvOS)
         // Web end-side scroll fade (`--page-edge-fade-floor` .3 over 5.5 vh): the last row dims toward the screen edge. The diff
         // against the movies reference showed a band of mismatch along the foot of the last visible row.
         .macEdgeFade(axis: .vertical, endFloor: 0.3)
@@ -2045,9 +2136,9 @@ struct TVLibraryKindView: View {
         artIncludesDot: Bool,
         gridPosition: TVParityGridPosition? = nil
     ) -> some View {
-        let isSelected = selected?.id == work.id && actionsWorkID == nil
+        let isSelected = selected?.id == work.id && actionsWorkID == nil && !filtersOpen // web: the open drawer holds focus, so no card is lifted or ringed
         return TVCardButton(work: work, route: playlistCounts[work.id] != nil ? .playlist(id: work.id, name: work.title) : nil,
-                            parityGridPosition: gridPosition) {
+                            parityGridPosition: gridPosition, accessibleName: "Open \(work.title)") {
             // SPA `.tv-title-card-copy { padding-top: 0.72rem; gap }` +
             // `strong { font-size: clamp(0.54rem, 0.6vw, 0.74rem) → ~11.5 @ 1920,
             // font-weight: 610, letter-spacing: -0.015em }`.
@@ -2069,6 +2160,8 @@ struct TVLibraryKindView: View {
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: DesignTokens.Radius.card, style: .continuous))
+                    .parityBox("image", fill: DesignTokens.Stage.surfaceSoft)
+                    .parityBox("container", radius: DesignTokens.Radius.card, fill: DesignTokens.Stage.surfaceSoft)
                     .modifier(TVCardFocusGlow(focused: isSelected && drawsFocusGlow, cornerRadius: DesignTokens.Radius.card))
                     // Pinned web values: rest 0 10 20 .14 + 0 3 8 .10; focused 0 24 48 .30 + 0 10 20 .20.
                     .shadow(
@@ -2087,25 +2180,30 @@ struct TVLibraryKindView: View {
                     if showsUnwatchedDisc(work), !artIncludesDot || TVParityArtwork.cardImage(forTitle: work.title) == nil {
                         Circle()
                             .fill(DesignTokens.Color.brandPrimary)
-                            .frame(width: 11.6, height: 11.6)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 1.6))
-                            .padding(11.5) // same centre as the 13 pt disc; the stroke adds 1.6 pt, so the drawn disc is 13.2 pt like the web's
+                            .frame(width: 13, height: 13)
+                            .overlay(Circle().strokeBorder(Color.white, lineWidth: 1.6))
+                            .parityBox("img", radius: 50, fill: DesignTokens.Color.brandPrimary)
+                            .padding(10.54) // web: a 13 pt disc with its white ring inside, 10.5 pt from the art corner
                     }
                 }
+                .scaleEffect(isSelected ? 1.025 : 1) // web: the art grows beyond the card's own 1.015
                 if showTitle {
                     // Fixture SPA crops do not include the title line; draw it.
                     Text(work.title)
-                        .font(TVTheme.font(size: 11.9, weight: .semibold))
+                        .font(TVTheme.font(size: 11.9, css: 610))
                         .tracking(-0.18)
-                        .foregroundStyle(DesignTokens.Color.textPrimary)
+                        .foregroundStyle(isSelected ? Color.white : DesignTokens.Color.textPrimary)
+                        .parityLayout(text: work.title, size: 11.9, weight: 610, color: isSelected ? Color.white : DesignTokens.Color.textPrimary, tracking: -0.18) // web: the focused card's text is white
                         .lineLimit(1)
-                        .frame(width: width, alignment: .leading)
+                        .padding(.leading, 1.91) // web: the title sits 1.91 pt inside the card
+                        .frame(width: width, height: 17.9, alignment: .topLeading) // web: a 17.9 pt caption line, so the card is 213.4 tall
                 }
             }
             .frame(width: width, alignment: .leading)
+            .parityBox("link", text: "Open \(work.title)", radius: DesignTokens.Radius.card)
             // Pinned web library focus: translateY(-7px) scale(1.025) over 260 ms, cubic-bezier(0.2, 0.8, 0.2, 1); no ring.
-            .scaleEffect(isSelected ? 1.025 : 1)
-            .offset(y: isSelected ? -7 : 0)
+            .scaleEffect(isSelected ? 1.015 : 1)
+            .offset(y: isSelected ? -5 : 0)
             .animation(.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.26), value: isSelected)
         }
         .buttonStyle(TVFocusableCardButtonStyle(ignoresPress: actionsWorkID != nil))
@@ -2128,7 +2226,7 @@ struct TVLibraryKindView: View {
     /// Web list view row (`.tv-list-card`): a 172.8 x 97.2 thumbnail, the title 14.98/610 and "Genres · Year" 9.6 beside
     /// it; rows 121.9 apart. Same focus look and actions as the cards.
     private func libraryRow(_ work: Work) -> some View {
-        let isSelected = selected?.id == work.id && actionsWorkID == nil
+        let isSelected = selected?.id == work.id && actionsWorkID == nil && !filtersOpen // web: the open drawer holds focus, so no card is lifted or ringed
         return TVCardButton(work: work, route: playlistCounts[work.id] != nil ? .playlist(id: work.id, name: work.title) : nil) {
             HStack(alignment: .center, spacing: 30) {
                 TVWorkArt(work: work, apiClient: environment.apiClient)
@@ -2141,11 +2239,14 @@ struct TVLibraryKindView: View {
                         .tracking(-0.22)
                         .foregroundStyle(DesignTokens.Color.textPrimary)
                         .lineLimit(1)
+                        .parityLayout(text: work.title, size: 14.976, weight: Int(610), color: DesignTokens.Color.textPrimary, tracking: -0.22)
                     Text([work.genres.prefix(2).joined(separator: " \u{00B7} "), TVWebFormat.year(work.releaseDate) ?? ""]
                         .filter { !$0.isEmpty }.joined(separator: "  "))
                         .font(TVTheme.font(size: 9.6, css: 400))
                         .foregroundStyle(DesignTokens.Color.textDisabled)
                         .lineLimit(1)
+                        .parityLayout(text: [work.genres.prefix(2).joined(separator: " \u{00B7} "), TVWebFormat.year(work.releaseDate) ?? ""]
+                        .filter { !$0.isEmpty }.joined(separator: "  "), size: 9.6, weight: Int(400), color: DesignTokens.Color.textDisabled)
                 }
                 Spacer(minLength: 0)
             }
@@ -2185,11 +2286,16 @@ struct TVLibraryKindView: View {
                 Text(letter)
                     .font(TVTheme.font(size: 9.2, weight: .regular))
                     .foregroundStyle(active ? DesignTokens.Color.backgroundBase : DesignTokens.Color.textDisabled)
+                    .parityLayout(text: letter, size: 9.2, weight: 400, color: active ? DesignTokens.Color.backgroundBase : DesignTokens.Color.textDisabled)
                     .frame(width: 24, height: 24)
-                    .background(Circle().fill(active ? DesignTokens.Color.textSecondary : Color.clear))
+                    .background {
+                        if active { Circle().fill(DesignTokens.Color.textSecondary).parityBox("container", radius: 12, fill: DesignTokens.Color.textSecondary) }
+                    }
+                    .frame(width: 44, height: 44)
                     .frame(width: DesignTokens.Shell.libraryAlphabetWidth, height: 44)
             }
         }
+        .offset(x: 3.03) // web: the buttons sit 3 pt further right
         .frame(height: 1080 - 277, alignment: .top)
         .clipped()
         .mask(
@@ -2427,7 +2533,7 @@ struct TVActionsDrawer: View {
                         TVActionRow(glyph: "\u{FF0B}", label: list.name) { Task { await add(to: list) } }
                     }
                     if playlists.isEmpty {
-                        Text("No playlists yet.").font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled)
+                        Text("No playlists yet.").font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled).parityLayout(text: "No playlists yet.", size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
                     }
                     TVActionRow(glyph: "\u{2190}", label: "Back") { self.playlists = nil }
                 } else {
@@ -2444,6 +2550,7 @@ struct TVActionsDrawer: View {
                     Text(message)
                         .font(TVTheme.font(size: 12.48, css: 400))
                         .foregroundStyle(DesignTokens.Color.textSecondary)
+                        .parityLayout(text: message, size: 12.48, weight: Int(400), color: DesignTokens.Color.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(width: 268, alignment: .leading)
                 }

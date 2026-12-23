@@ -2,7 +2,7 @@
 // Pixel diff of candidate captures against the web reference, per theme, with an HTML report.
 //
 //   node diff.mjs --ref <dir> --cand <dir> --layout tv|mobile [--theme light|dark|both] [--out <dir>]
-//                 [--screens id,id (ids missing from screens.json, such as home-scrolled, are compared too)] [--threshold 0.1] [--max 1]
+//                 [--screens id,id (ids missing from screens.json, such as home-scrolled, are compared too)] [--max 1]
 //                 [--max-region 1] [--max-cluster 2500] [--fail]
 //                 [--mask-rect x,y,w,h[,screen-id]]... [--keep-rect x,y,w,h[,screen-id]]... [--chrome-only]
 //                 [--no-manifest-masks]
@@ -22,7 +22,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import pixelmatch from "pixelmatch";
+import { diffInto } from "./exact-pixels.mjs";
 import { PNG } from "pngjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -119,7 +119,7 @@ function onCanvas(png, w, h) {
   return data;
 }
 
-export function comparePngs(a, b, { kept = [], masks = [], dpr = 1, threshold = 0.1, maxPct = 1, maxRegionPct = maxPct, maxClusterPx = 2500 } = {}) {
+export function comparePngs(a, b, { kept = [], masks = [], dpr = 1, maxPct = 1, maxRegionPct = maxPct, maxClusterPx = 2500 } = {}) {
   const copyA = new PNG({ width: a.width, height: a.height });
   a.data.copy(copyA.data);
   const copyB = new PNG({ width: b.width, height: b.height });
@@ -137,21 +137,14 @@ export function comparePngs(a, b, { kept = [], masks = [], dpr = 1, threshold = 
   const aBuf = onCanvas(copyA, w, h);
   const bBuf = onCanvas(copyB, w, h);
   const diff = new PNG({ width: w, height: h });
-  const bad = pixelmatch(aBuf, bBuf, diff.data, w, h, { threshold, includeAA: false });
-  const maskDiffData = Buffer.alloc(w * h * 4);
-  pixelmatch(aBuf, bBuf, maskDiffData, w, h, {
-    threshold,
-    includeAA: false,
-    diffMask: true,
-    diffColor: [255, 0, 0],
-    aaColor: [255, 255, 0],
-  });
+  const bad = diffInto(aBuf, bBuf, diff.data, w, h);
   const { mask: comparedMask, comparedPixels } = buildComparedMask(w, h, { kept, masks, dpr });
   const badMask = new Uint8Array(w * h);
   let badInCompared = 0;
   for (let i = 0; i < w * h; i += 1) {
+    if (!comparedMask[i]) continue;
     const o = i * 4;
-    if (comparedMask[i] && maskDiffData[o] === 255 && maskDiffData[o + 1] === 0 && maskDiffData[o + 2] === 0 && maskDiffData[o + 3] === 255) {
+    if (aBuf[o] !== bBuf[o] || aBuf[o + 1] !== bBuf[o + 1] || aBuf[o + 2] !== bBuf[o + 2] || aBuf[o + 3] !== bBuf[o + 3]) {
       badMask[i] = 1;
       badInCompared += 1;
     }
@@ -214,11 +207,10 @@ const cand = opt("cand");
 const themeOpt = opt("theme", "both");
 const themes = themeOpt === "both" ? spec.themes : themeOpt.split(",");
 if (!cand || !spec.layouts[layout] || themes.some((t) => !spec.themes.includes(t))) {
-  console.error("usage: diff.mjs --ref <dir> --cand <dir> --layout tv|mobile [--theme light|dark|both] [--out dir] [--screens a,b] [--threshold 0.1] [--max 1] [--max-region 1] [--max-cluster 2500] [--fail]");
+  console.error("usage: diff.mjs --ref <dir> --cand <dir> --layout tv|mobile [--theme light|dark|both] [--out dir] [--screens a,b] [--max 1] [--max-region 1] [--max-cluster 2500] [--fail]");
   process.exit(2);
 }
 const out = resolve(opt("out", join(cand, `diff-${layout}`)));
-const threshold = Number(opt("threshold", spec.tolerance.pixelmatchThreshold));
 const maxPct = Number(opt("max", spec.tolerance.maxMismatchPercent));
 const maxRegionPct = Number(opt("max-region", spec.tolerance.maxRegionMismatchPercent ?? maxPct));
 const maxClusterPx = Number(opt("max-cluster", spec.tolerance.maxConnectedMismatchPixels ?? 2500));
@@ -284,7 +276,7 @@ const find = (root, theme, id) => {
 mkdirSync(join(out, "img"), { recursive: true });
 const report = {
   layout,
-  threshold,
+  comparison: "exact RGBA bytes",
   maxMismatchPercent: maxPct,
   maxRegionMismatchPercent: maxRegionPct,
   maxConnectedMismatchPixels: maxClusterPx,
@@ -314,7 +306,7 @@ for (const theme of themes) {
     if (chromeOnlyFallback) {
       console.log(`note: ${layout}/${theme}/${s.id} has no compareRegions; comparing full frame despite --chrome-only`);
     }
-    const result = comparePngs(a, b, { kept, masks, dpr, threshold, maxPct, maxRegionPct, maxClusterPx });
+    const result = comparePngs(a, b, { kept, masks, dpr, maxPct, maxRegionPct, maxClusterPx });
     const stem = `${layout}-${theme}-${s.id}`;
     copyFileSync(rp, join(out, "img", `${stem}-ref.png`));
     copyFileSync(cp, join(out, "img", `${stem}-cand.png`));
@@ -371,7 +363,7 @@ writeFileSync(
 <style>body{font:14px system-ui;margin:16px;background:#fafafa;color:#222}table{border-collapse:collapse}td,th{padding:4px 10px;border:1px solid #ccc;text-align:left}
 section{margin:24px 0}.fail h3{color:#b00020}.pass h3{color:#0a6b2d}small{font-weight:400;color:#555}.row{display:flex;gap:12px;align-items:flex-start;overflow-x:auto}
 figure{margin:0;flex:0 0 auto}figcaption{font-weight:600}img{max-height:560px;border:1px solid #ccc;background:#fff}</style>
-<h1>Parity report: ${esc(layout)}</h1><p>pixelmatch threshold ${threshold}, pass at or below ${maxPct}% mismatch (region <= ${maxRegionPct}%, max cluster <= ${maxClusterPx} px). Themes: ${themes.map((t) => `<a href="#${t}">${t}</a>`).join(", ")}.</p>
+<h1>Parity report: ${esc(layout)}</h1><p>exact RGBA byte comparison (zero tolerance), pass at or below ${maxPct}% mismatch (region <= ${maxRegionPct}%, max cluster <= ${maxClusterPx} px). Themes: ${themes.map((t) => `<a href="#${t}">${t}</a>`).join(", ")}.</p>
 ${themes.map((t) => sectionFor(t, report.themes[t])).join("\n")}
 `
 );

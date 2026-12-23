@@ -42,7 +42,7 @@ struct WMPanelButton: View {
     var body: some View {
         Button(action: action) {
             Text(label)
-                .font(WM.font(11.52, 720))
+                .wm(11.52, 720, color: primary ? PlayarrStyle.onAccent : WM.inkSoft, text: label)
                 .foregroundStyle(primary ? PlayarrStyle.onAccent : WM.inkSoft)
                 .frame(width: width, height: height)
                 .background {
@@ -56,7 +56,7 @@ struct WMPanelButton: View {
                     if !primary { Capsule().stroke(WM.line.opacity(scheme == .dark ? 0.2 : 0.14), lineWidth: 1) }
                 }
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .allowsHitTesting(enabled)
     }
 }
@@ -82,7 +82,7 @@ struct WMFieldBox<Field: View>: View {
 
     var body: some View {
         field()
-            .font(WM.font(14, 400))
+            .wm(14, 400, color: WM.ink)
             .foregroundStyle(WM.ink)
             .padding(.horizontal, 14)
             .frame(width: 318, height: 48, alignment: .leading)
@@ -113,7 +113,7 @@ struct WMPanelPage<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            WM.page.ignoresSafeArea()
+            WMPageFill()
             ScrollView(.vertical) {
                 ZStack(alignment: .topLeading) {
                     content()
@@ -148,14 +148,14 @@ struct WMPanelPage<Content: View>: View {
             }
             Button(action: onBack) {
                 Text("\u{2190}")
-                    .font(WM.font(12.8, 720))
+                    .wm(12.8, 720, color: WM.shell, text: "\u{2190}")
                     .foregroundStyle(WM.shell)
                     .frame(width: 44, height: 40)
                     .background(WM.ink, in: Ellipse())
                     // The web draws a 3 px focus ring 2 px outside the button.
                     .overlay(Ellipse().stroke(WM.ink, lineWidth: 3).padding(-3.7))
             }
-            .buttonStyle(.plain)
+            .parityButtonStyle(.plain)
             .offset(x: 15, y: WM.topInset + 1)
             // The phone header shows the section name in place of the title and hides the description (web #1299).
             WMHeaderDetail(text: kicker, divider: false)

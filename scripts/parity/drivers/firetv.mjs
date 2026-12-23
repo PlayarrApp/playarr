@@ -11,10 +11,12 @@
 //   ANDROID_ADB_SERVER_PORT  the adb server the vega CLI uses, if it is not the default one
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, unlinkSync } from "node:fs";
+import { PNG } from "pngjs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, dirname, basename } from "node:path";
 import { intoHome as pickProfile } from "./firetv-profile-pick.mjs";
+import { expandKeys } from "../suite-lib.mjs";
 
 const execFileP = promisify(execFile);
 const VEGA = (process.env.PLAYARR_FIRETV_VEGA ?? "vega").split(" ");
@@ -36,6 +38,13 @@ async function press(key) {
   if (win) await xdo("windowfocus", win).catch(() => {});
   await xdo("key", key);
 }
+// Screens whose web reference needs a focused card or an open drawer: a deep link alone gives another state, so after the route
+// these keys run (the suite's own keys after the nav selection, except where the Vega layout reaches the same control directly:
+// the grid's right edge is the Filters tile, with no alphabet rail in between to climb out of).
+const TAIL_KEYS = {
+  filters: ["right*12", "select"],
+  actions: ["right", "select:long"],
+};
 const KEYS = { up: "Up", down: "Down", left: "Left", right: "Right", select: "Return", back: "Escape" };
 
 const scratch = mkdtempSync(join(tmpdir(), "firetv-"));
@@ -61,7 +70,19 @@ async function settled(maxMs = 8000) {
 export async function createDriver({ out } = {}) {
   let seq = 0;
   let pinnedClock = null;
+  let wantedTheme = null;
+  // Precondition of every capture: the app reports the theme the run asked for (a relaunch or a player route must not drop it).
+  async function checkTheme() {
+    if (!wantedTheme) return;
+    for (let i = 0; i < 3; i++) {
+      const reported = (await state(20000).catch(() => ({}))).theme;
+      if (reported === wantedTheme) return;
+      await command({ cmd: "theme", name: wantedTheme }, 6000);
+    }
+    throw new Error(`the app does not report the ${wantedTheme} theme`);
+  }
   const answers = new Map();
+  const chunks = new Map();
 
   // The vega CLI prints a command's output only when it ends, so a log cannot be streamed: read what the app has logged since
   // the run began (`loggingctl log -S`, its own lines only) until the answer with our sequence number shows up.
@@ -78,6 +99,15 @@ export async function createDriver({ out } = {}) {
     const from = fmt(Date.now() + offsetMs - 25000);
     const text = await onDevice(`loggingctl log -S '${from}' -v ${APP.replace(/\.main$/, "")}`);
     for (const line of text.split("\n")) {
+      const chunk = line.indexOf("PARITYL {");
+      if (chunk >= 0) {
+        try {
+          const c = JSON.parse(line.slice(chunk + 8).replace(/'?\s*$/, ""));
+          if (!chunks.has(String(c.seq))) chunks.set(String(c.seq), new Map());
+          chunks.get(String(c.seq)).set(c.i, { n: c.n, d: c.d });
+        } catch { /* a line cut off */ }
+        continue;
+      }
       const hit = line.indexOf("PARITY {");
       if (hit < 0) continue;
       try {
@@ -93,6 +123,23 @@ export async function createDriver({ out } = {}) {
     const query = Object.entries({ ...params, seq: n }).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join("&");
     await onDevice(`vmsgr send 'pkg://${APP}?${query}'`);
     return n;
+  }
+  // The layout document (cmd=layout): the app logs it in numbered chunks; wait until every chunk of this request has been read.
+  async function layoutDocument() {
+    const n = await send({ cmd: "layout", debug: process.env.PARITY_LAYOUT_DEBUG || "0" });
+    const t0 = Date.now();
+    let lastAsk = 0;
+    while (Date.now() - t0 < 90000) {
+      await sleep(2500);
+      await readAnswers();
+      const got = chunks.get(n);
+      if (!got || !got.size) continue;
+      const total = [...got.values()][0].n;
+      const missing = [...Array(total).keys()].filter((i) => !got.has(i));
+      if (!missing.length) return JSON.parse([...got.keys()].sort((x, y) => x - y).map((i) => got.get(i).d).join(""));
+      if (Date.now() - lastAsk > 5000) { lastAsk = Date.now(); await onDevice(`vmsgr send 'pkg://${APP}?cmd=layoutchunk&seq=${n}-r&i=${missing.slice(0, 12).join(",")}'`); }
+    }
+    throw new Error("the app did not deliver its layout document");
   }
   async function state(timeoutMs = 25000) {
     const n = await send({ cmd: "state" });
@@ -149,7 +196,7 @@ export async function createDriver({ out } = {}) {
     async waitReady() { throw new Error("Fire TV stable deterministic capture unsupported: readiness is not exposed by the app"); },
     supports: { nowPlaying: false },
     /** For one-off scripts (player captures): the raw control-channel calls. */
-    raw: { command, state, press },
+    raw: { command, state, press, layoutDocument },
     async start() {
       await launch();
       await intoHome();
@@ -158,9 +205,11 @@ export async function createDriver({ out } = {}) {
     async stop() {
     },
     async setTheme(theme) {
-      const s = await state();
-      if (s.theme === theme) return;
+      // Always sent: the state's theme is the resolved one, so a system preference that happens to resolve to the wanted theme would
+      // otherwise stay "System" and the Appearance panel would not show the chosen theme as web's does.
       await command({ cmd: "theme", name: theme }, 6000);
+      wantedTheme = theme;
+      await checkTheme();
     },
     async home() {
       // A relaunch: Home is only drawn with its first card focused when it is the first page after the profile is chosen
@@ -198,17 +247,54 @@ export async function createDriver({ out } = {}) {
       for (let i = 0; i < 4; i++) {
         await settled(5000);
         const after = JSON.stringify((await state(8000).catch(() => ({}))).focus ?? null);
-        if (after !== before) return;
+        // An answer without a focus is a late answer, not a move.
+        if (after !== before && after !== "null") return;
         await sleep(1200);
       }
       await press(key);
       await sleep(900);
     },
-    async route(path) {
+    // player-controls: open the pinned film, press Play, pause the static clip at about 2 s (as the web ref) and raise the controls.
+    async playerControls() {
+      const film = JSON.parse(readFileSync(new URL("../suite.json", import.meta.url), "utf8")).screens.find((x) => x.id === "film-detail")?.open;
+      if (!film) throw new Error("suite has no pinned film for player-controls");
+      await command({ cmd: "armPause", ms: "1900" }, 500);
+      // Play on the pinned film's page; if the clip has not started within 50 s (a dropped Select), open the page again and retry once.
+      let paused = false;
+      for (let attempt = 0; attempt < 2 && !paused; attempt++) {
+        await this.route(film);
+        await sleep(2000);
+        await press("Return");
+        const t0 = Date.now();
+        while (Date.now() - t0 < 50000) {
+          const player = (await state(20000).catch(() => ({}))).player ?? {};
+          if (player.state === "paused" && Math.abs(player.positionSeconds - 2) <= 0.2) { paused = true; break; }
+          await sleep(1500);
+        }
+      }
+      if (!paused) throw new Error("the Vega player did not pause at 2 s");
+      await sleep(7000); // the controls hide after 5 s without input
+      await press("Right"); // the first input with the controls hidden only raises them
+      await sleep(2500);
+    },
+    async route(path, { screenId } = {}) {
+      if (path.startsWith("/player/")) return this.playerControls();
+      if (TAIL_KEYS[screenId]) {
+        await command({ cmd: "route", path: "/movies" }, 4000);
+        await waitSettled();
+        for (const { key, long } of expandKeys(TAIL_KEYS[screenId])) await this.key(key, { long });
+        return;
+      }
       const title = path.match(/^\/(movies|series)\/([0-9a-f-]{36})/);
       if (title) await command({ cmd: "open", kind: title[1], id: title[2] }, 9000);
       else await command({ cmd: "route", path }, 4000);
       await waitSettled();
+      // A library page draws its grid after the data arrives: a key before a card holds focus is spent on claiming it.
+      for (let i = 0; i < (/^\/(movies|series|music)(\?|$)/.test(path) ? 10 : 0); i++) {
+        const f = (await state(8000).catch(() => null))?.focus;
+        if (f && f.position?.rail !== "nav") break;
+        await sleep(2000);
+      }
       if (path === "/search") {
         // The search field opens the system keyboard on arrival; the suite captures the page with it dismissed (as on web).
         await press("Escape");
@@ -220,14 +306,51 @@ export async function createDriver({ out } = {}) {
       return (await state()).route;
     },
     async focused() {
-      const f = (await state()).focus;
-      return f ?? null;
+      // A state answer can arrive without the focus while the app is busy (a loaded host answers late): ask again before reporting none.
+      for (let i = 0; i < 6; i++) {
+        const f = (await state().catch(() => ({}))).focus;
+        if (f) return f;
+        await sleep(1500);
+      }
+      return null;
     },
     async screenshot(file) {
       const s = await state();
       if (!s.route || s.route === "/profiles" && !file.includes("profiles")) throw new Error(`not a content screen: ${s.route}`);
+      await checkTheme();
       await sleep(1500);
+      // The layout document of the same screen state goes next to the capture: <out>/layout/<theme>/<screen>.json.
+      const theme = basename(dirname(file));
+      const layout = theme === "dark" || theme === "light" ? await layoutDocument() : null;
       await execFileP("import", ["-window", "root", "-crop", "1920x1080+0+0", "+repage", file], { env });
+      if (!layout) return;
+      // Elements a later opaque view covers are flagged by the app; the real screen decides: hide the covering views, capture
+      // again, and an element whose box pixels changed was covered by them (the pixels shown there were the cover's, not its own).
+      const flagged = layout.filter((e) => e.covered);
+      let drop = new Set();
+      if (flagged.length) {
+        const again = `${file}.uncovered.png`;
+        await command({ cmd: "cover", on: "1" }, 1800);
+        await sleep(800);
+        await execFileP("import", ["-window", "root", "-crop", "1920x1080+0+0", "+repage", again], { env });
+        await command({ cmd: "cover", on: "0" }, 1800);
+        const [shown, bare] = [PNG.sync.read(readFileSync(file)), PNG.sync.read(readFileSync(again))];
+        for (const e of flagged) {
+          const x0 = Math.max(0, Math.floor(e.rect.x)), y0 = Math.max(0, Math.floor(e.rect.y));
+          const x1 = Math.min(shown.width, Math.ceil(e.rect.x + e.rect.w)), y1 = Math.min(shown.height, Math.ceil(e.rect.y + e.rect.h));
+          let changed = 0;
+          for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+            const i = (shown.width * y + x) * 4;
+            if (Math.abs(shown.data[i] - bare.data[i]) + Math.abs(shown.data[i + 1] - bare.data[i + 1]) + Math.abs(shown.data[i + 2] - bare.data[i + 2]) > 24) changed++;
+          }
+          if (changed > 0.01 * Math.max(1, (x1 - x0) * (y1 - y0))) drop.add(e);
+        }
+        unlinkSync(again);
+      }
+      const kept = layout.filter((e) => !drop.has(e)).map(({ src, covered, ...element }) => (process.env.PARITY_LAYOUT_DEBUG ? { ...element, src } : element));
+      const dir = join(dirname(dirname(file)), "layout", theme);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, `${basename(file, ".png")}.json`), JSON.stringify({ screen: basename(file, ".png"), theme, viewport: { w: 1920, h: 1080, dpr: 1 }, clockPinned: pinnedClock !== null, elements: kept }));
     },
     async play(c, expect) {
       await command({ cmd: "play", file: c.file }, 500);

@@ -13,7 +13,7 @@ struct HouseholdBlockedView: View {
     /// its right, then two outlined pill buttons (numbers from the web layout).
     var body: some View {
         ZStack(alignment: .topLeading) {
-            WM.page.ignoresSafeArea()
+            WMPageFill()
             WMEmptyStateRow(
                 title: HouseholdCopy.title(for: block),
                 description: HouseholdCopy.description(for: block, formattedUntil: HouseholdFormat.instant(block.until)),
@@ -45,24 +45,24 @@ struct HouseholdBlockedView: View {
             .offset(x: -35, y: 20)
             .allowsHitTesting(false)
         }
-        .background(WM.page.ignoresSafeArea())
+        .background(WMPageFill())
         .accessibilityElement(children: .contain)
     }
 
     private func outlinedButton(_ title: String, width: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(WM.font(16))
+                .wm(16, color: WM.ink, text: title)
                 .foregroundStyle(WM.ink)
                 .frame(width: width, height: 48)
                 .overlay(Capsule().strokeBorder(WM.ink.opacity(0.9), lineWidth: 1))
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
     }
 
     private func note(_ text: String, color: Color) -> some View {
         Text(text)
-            .font(WM.font(9))
+            .wm(9, color: color, text: text)
             .foregroundStyle(color)
             .multilineTextAlignment(.leading)
             .frame(width: 258, alignment: .leading)

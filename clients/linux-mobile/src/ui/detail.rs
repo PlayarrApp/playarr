@@ -98,6 +98,9 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, work_id: String) -> gtk
         .css_classes(["pa-key-art", "pa-khero"])
         .valign(gtk4::Align::Start)
         .build();
+    // The web draws the art 1.04 times as wide as the phone, from the left edge and 4 px above the top.
+    art.set_margin_top(-4);
+    art.set_margin_end(-14);
     art.set_size_request(-1, 223);
     let fade = |h: i32, class: &str| {
         let b = gtk4::Box::builder()
@@ -115,7 +118,7 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, work_id: String) -> gtk
     root.add_overlay(&fade(485, "pa-khero-wash"));
 
     let page = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-    page.set_margin_bottom(32);
+    page.add_css_class("pa-page-fill");
     let status = gtk4::Label::builder()
         .label("Loading…")
         .css_classes(["pa-muted"])
@@ -190,34 +193,38 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images, work_id: String) -> gtk
 /// A web action pill: fixed 44 px tall, icon then label.
 fn action_pill(icon: &str, label: &str, width: i32, primary: bool, small: bool) -> gtk4::Button {
     let row = gtk4::Box::builder()
-        .spacing(8)
+        .spacing(if primary { 10 } else { 8 })
         .halign(gtk4::Align::Center)
         .valign(gtk4::Align::Center)
         .build();
-    // The web's film Play pill is crimson; the other primary pills (Start, Resume) keep the ink fill.
-    let crimson = primary && label == "Play";
-    let tone = if crimson {
-        Tone::White
-    } else if primary {
-        Tone::OnAccent
-    } else {
-        Tone::Brand
-    };
+    let tone = if primary { Tone::OnAccent } else { Tone::Brand };
     // The web draws these two as the text glyphs U+21E9 and U+2637, not icons.
-    match (icon, crimson, primary) {
-        ("downloads", _, false) => row.append(
+    match (icon, primary) {
+        ("downloads", false) => row.append(
             &gtk4::Label::builder()
                 .label("\u{21E9}")
                 .css_classes(["pa-glyph", "s"])
+                .margin_start(1)
                 .build(),
         ),
-        ("list", _, false) => row.append(
+        ("list", false) => row.append(
             &gtk4::Label::builder()
                 .label("\u{2637}")
                 .css_classes(["pa-glyph"])
                 .build(),
         ),
+        ("add", false) => row.append(&gtk4::Label::builder().label("+").css_classes(["pa-glyph", "s"]).build()),
+        ("play", true) => row.append(
+            &gtk4::Label::builder()
+                .label("\u{25B6}")
+                .css_classes(["pa-glyph", "play"])
+                .build(),
+        ),
         _ => row.append(&icons::image(icon, if small { 9 } else { 12 }, tone)),
+    }
+    // The glyph is decoration: the control's name is its label.
+    if let Some(g) = row.first_child().and_then(|c| c.downcast::<gtk4::Label>().ok()) {
+        crate::layout::decorative(&g);
     }
     let class = if small { "pa-action-label-s" } else { "pa-action-label" };
     // The large pills wrap ("Resume / from 0:23") as the web's do; the small ones fit on one line.
@@ -231,49 +238,74 @@ fn action_pill(icon: &str, label: &str, width: i32, primary: bool, small: bool) 
     );
     let b = gtk4::Button::builder()
         .child(&row)
-        .css_classes(if crimson {
-            vec!["pa-action", "primary", "crimson"]
-        } else if primary {
+        // The film's Play is a link on the web; Resume and Start are buttons.
+        .accessible_role(if primary && label == "Play" {
+            gtk4::AccessibleRole::Link
+        } else {
+            gtk4::AccessibleRole::Button
+        })
+        .css_classes(if primary {
             vec!["pa-action", "primary"]
         } else {
             vec!["pa-action"]
         })
         .valign(gtk4::Align::Start)
         .build();
-    if crimson {
-        // The web's Play pill is 47 px tall (focus scale) and sits 3 px left of the row's gap.
-        b.set_size_request(width, 47);
-        b.set_margin_start(-3);
-        b.set_margin_top(-3);
-    } else {
-        b.set_size_request(width, 44);
-    }
+    b.set_size_request(width, 44);
     b
 }
 
-fn meta_row(parts: &[(String, bool)]) -> gtk4::FlowBox {
-    let f = gtk4::FlowBox::builder()
-        .selection_mode(gtk4::SelectionMode::None)
-        .column_spacing(10)
-        .row_spacing(6)
-        .css_classes(["pa-meta-flow"])
-        .homogeneous(false)
-        // Start-aligned so the cells keep the web's 10 px gap instead of sharing the row's spare width.
-        .halign(gtk4::Align::Start)
-        .max_children_per_line(10)
-        .build();
-    for (t, strong) in parts {
-        f.append(
-            &gtk4::Label::builder()
+/// "S01 · E02" as the web's text nodes read ("S 01 · E 02"): its numbers sit in their own spans, drawn without a gap.
+fn spaced_code(t: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in t.chars().enumerate() {
+        if i > 0 && c.is_ascii_digit() && t.chars().nth(i - 1).is_some_and(|p| p == 'S' || p == 'E') {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// The web's meta row: texts 10 px apart on fractional positions, wrapping at the content width. A `Fixed` keeps the
+/// fractional positions (a FlowBox sizes every cell to whole pixels, which drifts by a pixel per cell).
+fn meta_row(parts: &[(String, bool)]) -> gtk4::Fixed {
+    let f = gtk4::Fixed::new();
+    f.set_halign(gtk4::Align::Start);
+    let labels: Vec<gtk4::Label> = parts
+        .iter()
+        .map(|(t, strong)| {
+            let l = gtk4::Label::builder()
                 .label(t)
                 .css_classes(if *strong {
                     vec!["pa-meta", "strong"]
                 } else {
                     vec!["pa-meta"]
                 })
-                .build(),
-        );
-    }
+                .build();
+            f.put(&l, 0.0, 0.0);
+            l
+        })
+        .collect();
+    let row_h = 14.0_f64;
+    let place = {
+        let f = f.clone();
+        move || {
+            let (mut x, mut y) = (0.0_f64, 0.0_f64);
+            for l in &labels {
+                let w = f64::from(l.layout().size().0) / f64::from(gtk4::pango::SCALE);
+                if x > 0.0 && x + w > 328.0 {
+                    x = 0.0;
+                    y += row_h + 6.0;
+                }
+                f.move_(l, x, y);
+                x += w + 10.0;
+            }
+            f.set_size_request(328, (y + row_h) as i32);
+        }
+    };
+    place();
+    f.connect_map(move |_| place());
     f
 }
 
@@ -284,6 +316,7 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
     body.set_margin_start(16);
     body.set_margin_end(16);
     page.append(&body);
+    // The web's page box runs 73 px past the content (the navigation clearance), over a header block 485 px high.
     let gap = |b: &gtk4::Box, px: i32| b.append(&gtk4::Box::builder().height_request(px).build());
     // Focused episode for a series, the title itself for a film.
     let focus_ep = l.focus.as_ref().and_then(|(sn, id)| {
@@ -300,62 +333,40 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
         _ => String::new(),
     };
     if !kicker.is_empty() {
-        body.append(
-            &gtk4::Label::builder()
-                .label(kicker)
-                .css_classes(["pa-kicker"])
-                .xalign(0.0)
-                .build(),
-        );
+        let k = gtk4::Label::builder()
+            .label(&kicker)
+            .css_classes(["pa-kicker"])
+            .xalign(0.0)
+            .build();
+        body.append(&k);
     }
     // A film's title block sits 6 and 7 px (css) closer than the episode view's, as the web phone's.
     let film = focus_ep.is_none();
     let title_label = gtk4::Label::builder()
         .label(&w.title)
+        .accessible_role(gtk4::AccessibleRole::Heading)
         .css_classes(["pa-display"])
         .xalign(0.0)
         .build();
-    // The web's title box is 12ch (about 245 css px): break the title there. GTK cannot cap a label's width.
-    let wrapped = wrap_title(&title_label, &w.title, 245);
-    let two = wrapped.contains('\n');
-    // A two-line title sits 5 px higher than a one-line one.
-    gap(
-        &body,
-        if film {
-            5
-        } else if two {
-            9
-        } else {
-            10
-        },
-    );
+    // The web title is 12ch wide (global.css, phone .tv-detail-title) with line-height 0.94: wrap by the same rule.
+    let wrapped = wrap_title(&title_label, &w.title);
+    gap(&body, 10);
     title_label.set_label(&wrapped);
-    if two {
-        // The web sets the title at line-height 0.94; GTK's CSS line-height does not reach wrapped Pango lines.
-        let attrs = gtk4::pango::AttrList::new();
-        attrs.insert(gtk4::pango::AttrFloat::new_line_height(0.70));
-        title_label.set_attributes(Some(&attrs));
-    }
+    title_label.set_attributes(Some(&title_attrs(&title_label)));
     body.append(&title_label);
-    gap(
-        &body,
-        if film {
-            4
-        } else if two {
-            9
-        } else {
-            11
-        },
-    );
+    // The episode heading has margin-top 8 px, the meta row 12 px (phone .tv-detail-copy h2 / .tv-detail-meta).
+    gap(&body, if film { 12 } else { 8 });
     if let Some((_, e)) = &focus_ep {
-        body.append(
-            &gtk4::Label::builder()
-                .label(e.episode.title.clone().unwrap_or_default())
-                .css_classes(["pa-ep-heading"])
-                .xalign(0.0)
-                .build(),
-        );
-        gap(&body, 8);
+        let heading = gtk4::Label::builder()
+            .label(e.episode.title.clone().unwrap_or_default())
+            .accessible_role(gtk4::AccessibleRole::Heading)
+            .css_classes(["pa-ep-heading"])
+            .xalign(0.0)
+            .build();
+        // Phone `.tv-detail-copy h2`: 0.9rem (14.4 px) at line-height 1.15.
+        heading.set_attributes(Some(&line_height_attrs(&heading, 1.15, 14.4)));
+        body.append(&heading);
+        gap(&body, 12);
     }
     let mut meta: Vec<(String, bool)> = Vec::new();
     if let Some((s, e)) = &focus_ep {
@@ -402,10 +413,8 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
     let meta_flow = meta_row(&meta);
     if focus_ep.is_some() {
         // The episode meta row starts 2 px left of where the flow puts it, so the genre fits on the first line as on the web.
-        meta_flow.set_margin_start(-1);
-        meta_flow.set_margin_end(-4);
-        // The web's episode synopsis sits 14 px closer to the meta row than the film's.
-        meta_flow.set_margin_bottom(-6);
+
+        // The web's episode synopsis sits 14 px closer to the meta row than the film's (set on the synopsis below).
     }
     body.append(&meta_flow);
     gap(&body, if film { 11 } else { 0 });
@@ -426,6 +435,9 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
             .build();
         l.set_height_request(if film { 34 } else { 50 });
         l.set_valign(gtk4::Align::Start);
+        if !film {
+            l.set_margin_top(-5);
+        }
         body.append(&l);
     }
     gap(&body, if series { 28 } else { 14 });
@@ -445,6 +457,7 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
     };
     let row1 = gtk4::Box::builder().spacing(8).build();
     let download = action_pill("downloads", "Download", 104, false, true);
+    crate::layout::name(&download, &format!("Download {title}"));
     match l.detail.media_file_id.clone().filter(|_| !series) {
         Some(file) => {
             let (app, work) = (app.clone(), w.clone());
@@ -468,6 +481,7 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
         let started = l.resume.as_ref().map(|(_, pos, _)| *pos > 0).unwrap_or(false);
         if let Some((file, pos, label)) = l.resume.as_ref().filter(|_| started) {
             let b = action_pill("play", "Resume", 32, true, false);
+            crate::layout::name(&b, &format!("Resume {title}"));
             let (file, pos, play, t) = (file.clone(), *pos, play.clone(), format!("{title} {label}"));
             b.connect_clicked(move |_| play(file.clone(), pos, t.clone()));
             row1.append(&b);
@@ -475,6 +489,7 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
             if let Some(file) = e.media_file_id.clone() {
                 // Nothing watched yet: the web says Start and has no Ask again.
                 let b = action_pill("play", "Start", 100, true, false);
+                crate::layout::name(&b, &format!("Start {title}"));
                 let (play, t) = (play.clone(), title.clone());
                 b.connect_clicked(move |_| play(file.clone(), 0, t.clone()));
                 row1.append(&b);
@@ -489,6 +504,7 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
         row1.append(&download);
         let playback = action_pill("list", "Playback", 104, false, false);
         playback.set_tooltip_text(Some("Playback options are not available yet."));
+        crate::layout::name(&playback, &format!("Playback settings for {title}"));
         row1.append(&playback);
         if w.kind == "movie" {
             if let Some(file) = l.detail.media_file_id.clone() {
@@ -496,7 +512,8 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
                     Some((_, pos, label)) => (format!("Resume from {label}"), *pos),
                     None => ("Play".to_string(), 0),
                 };
-                let b = action_pill("play", &label, 110, true, false);
+                let b = action_pill("play", &label, if start == 0 { 104 } else { 110 }, true, false);
+                crate::layout::name(&b, &format!("Play {title}"));
                 let (play, t) = (play.clone(), title.clone());
                 b.connect_clicked(move |_| play(file.clone(), start, t.clone()));
                 row1.append(&b);
@@ -505,6 +522,7 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
     }
     let row2 = gtk4::Box::builder().spacing(8).margin_top(12).build();
     let watch = action_pill("add", "Add to watchlist", 108, false, true);
+    crate::layout::name(&watch, "Add to watchlist");
     {
         let (app, work) = (app.clone(), w.clone());
         watch.connect_clicked(move |b| {
@@ -526,6 +544,7 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
         });
     }
     let playlist = action_pill("add", "Add to Playlist", 104, false, true);
+    crate::layout::name(&playlist, "Add to Playlist");
     {
         let (app, work) = (app.clone(), w.clone());
         playlist.connect_clicked(move |_| super::actions::show(&app, &work));
@@ -551,7 +570,15 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
     } else {
         row2.append(&watch);
         row2.append(&playlist);
-        body.append(&row1);
+        // The film's three pills are 6 px wider than the text column; the web lets them overflow, so the row sits in a
+        // scroller that reports no minimum width.
+        let clip = gtk4::ScrolledWindow::builder()
+            .child(&row1)
+            .hscrollbar_policy(gtk4::PolicyType::External)
+            .vscrollbar_policy(gtk4::PolicyType::Never)
+            .propagate_natural_height(true)
+            .build();
+        body.append(&clip);
         body.append(&row2);
     }
 
@@ -614,6 +641,8 @@ fn fill(app: &Rc<App>, imgs: &Images, page: &gtk4::Box, l: Loaded, scroll: &gtk4
         }
     }
     if let Some((outer, _)) = band {
+        // The band ends 2 px lower than its content on the web; the page keeps its total.
+        page.add_css_class("banded");
         page.append(&outer);
     }
     // Nothing watched: the page opens at its top (the web refs), not at the first season.
@@ -648,6 +677,7 @@ fn season_rail(
             } else {
                 format!("Season {n}")
             })
+            .accessible_role(gtk4::AccessibleRole::Heading)
             .css_classes(["pa-season-title"])
             .xalign(0.0)
             .margin_start(FOCUS_ROOM)
@@ -817,32 +847,71 @@ fn season_rail(
     col
 }
 
-/// `text` with a line break wherever a line would pass `max_px` css pixels at `label`'s font.
-fn wrap_title(label: &gtk4::Label, text: &str, max_px: i32) -> String {
+/// Title font size and letter spacing (css px): phone `clamp(2rem, 10vw, 3.5rem)` at 360 px, `-0.072em`, line-height 0.94.
+const TITLE_PX: f64 = 36.0;
+const TITLE_SPACING_PX: f64 = -0.072 * TITLE_PX;
+const TITLE_LINE_HEIGHT: f64 = 0.94;
+
+/// The title's Pango line-height factor: GTK's CSS line-height does not reach wrapped Pango lines, so the css
+/// line box (0.94 of the font size) is divided by the font's natural line height.
+fn title_attrs(label: &gtk4::Label) -> gtk4::pango::AttrList {
+    line_height_attrs(label, TITLE_LINE_HEIGHT, TITLE_PX)
+}
+
+/// A Pango line-height factor that gives `label` a css line box of `line_height` times `px`.
+fn line_height_attrs(label: &gtk4::Label, line_height: f64, px: f64) -> gtk4::pango::AttrList {
+    let layout = label.create_pango_layout(Some("0"));
+    let natural = f64::from(layout.extents().1.height()) / f64::from(gtk4::pango::SCALE);
+    let attrs = gtk4::pango::AttrList::new();
+    attrs.insert(gtk4::pango::AttrFloat::new_line_height(
+        (line_height * px / natural) as f32 as f64,
+    ));
+    attrs
+}
+
+/// `text` with a line break wherever a line would pass the title box: `max-width: 12ch`, the advance of "0".
+fn wrap_title(label: &gtk4::Label, text: &str) -> String {
     let layout = label.create_pango_layout(None);
-    // The layout is made before the style's -2.6 px letter spacing applies, so take it off per character.
+    // The layout is made before the style's letter spacing applies: add it per character, as Blink does.
     let width = |t: &str| {
         layout.set_text(t);
-        layout.pixel_size().0 - (t.chars().count() as f64 * 2.6) as i32
+        f64::from(layout.size().0) / f64::from(gtk4::pango::SCALE) + t.chars().count() as f64 * TITLE_SPACING_PX
     };
-    let mut out = String::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let next = if line.is_empty() {
-            word.to_string()
-        } else {
-            format!("{line} {word}")
-        };
-        if !line.is_empty() && width(&next) > max_px {
-            out.push_str(&line);
-            out.push('\n');
-            line = word.to_string();
-        } else {
-            line = next;
+    // `ch` is the glyph advance without letter spacing.
+    let max = 12.0 * (width("0") - TITLE_SPACING_PX);
+    let lines_at = |limit: f64| {
+        let mut lines: Vec<String> = Vec::new();
+        let mut line = String::new();
+        for word in text.split_whitespace() {
+            let next = if line.is_empty() {
+                word.to_string()
+            } else {
+                format!("{line} {word}")
+            };
+            if !line.is_empty() && width(&next) > limit {
+                lines.push(std::mem::replace(&mut line, word.to_string()));
+            } else {
+                line = next;
+            }
         }
+        lines.push(line);
+        lines
+    };
+    let greedy = lines_at(max);
+    // `text-wrap: balance`: the narrowest box that keeps the line count.
+    let (mut lo, mut hi) = (0.0, max);
+    if greedy.len() > 1 {
+        for _ in 0..24 {
+            let mid = (lo + hi) / 2.0;
+            if lines_at(mid).len() <= greedy.len() {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        return lines_at(hi).join("\n");
     }
-    out.push_str(&line);
-    out
+    greedy.join("\n")
 }
 
 /// Heading and count over a rail, as the season rails have them.
@@ -850,6 +919,7 @@ fn rail_head(col: &gtk4::Box, title: &str, count: &str) {
     col.append(
         &gtk4::Label::builder()
             .label(title)
+            .accessible_role(gtk4::AccessibleRole::Heading)
             .css_classes(["pa-season-title"])
             .xalign(0.0)
             .margin_start(FOCUS_ROOM)
@@ -893,7 +963,7 @@ fn chapters_rail(
 ) -> gtk4::Box {
     let col = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
     // The film band starts 29 px under the buttons, the heading 24 px further down.
-    col.set_margin_top(24);
+    col.set_margin_top(25);
     let target = runtime_ms as f64 / 10.0;
     let step = [5, 10, 15, 20, 30]
         .iter()
@@ -948,9 +1018,11 @@ fn chapters_rail(
         card.set_size_request(EP_W, -1);
         let b = gtk4::Button::builder()
             .child(&card)
+            .accessible_role(gtk4::AccessibleRole::Link)
             .css_classes(["pa-card"])
             .valign(gtk4::Align::Start)
             .build();
+        crate::layout::name(&b, &format!("Play {title} from Chapter {}", i + 1));
         let (file, play, t) = (file.to_string(), play.clone(), title.to_string());
         b.connect_clicked(move |_| play(file.clone(), start, t.clone()));
         row.append(&b);

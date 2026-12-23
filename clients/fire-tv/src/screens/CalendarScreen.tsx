@@ -36,10 +36,12 @@ import {EmptyState} from '../tv/EmptyState';
 import {FocusRing} from '../tv/FocusRing';
 import {PageHeader} from '../tv/PageHeader';
 import {Box, T, u} from '../tv/kit';
-import {Stage} from '../tv/Stage';
+import {RailFrost, Stage} from '../tv/Stage';
 import {DetailSheet, FiltersPanel, LinkPanel, PeriodPicker} from './calendar/CalendarPanels';
 import {AgendaView, MonthView, WeekView, type ViewShared} from './calendar/CalendarViews';
 import {reportQuery, takePendingQuery} from '../debug/parityControl';
+import {lx} from '../debug/layoutMarks';
+import {appNow, isClockFrozen} from '../shell/clock';
 
 export function CalendarScreen(): React.ReactElement {
   const client = useApiClient();
@@ -48,13 +50,20 @@ export function CalendarScreen(): React.ReactElement {
   const {colour, scheme} = useTheme();
   const locale = language === 'en' ? 'en-GB' : language;
   const firstDay = weekStartsOn(locale);
-  const today = useMemo(() => localDayOf(new Date()), []);
+  // The app clock, so a pinned parity clock moves "today" too (a frozen clock is a UTC instant: its UTC day).
+  const today = useMemo(() => (isClockFrozen() ? appNow().toISOString().slice(0, 10) : localDayOf(appNow())), []);
   const [view, setView] = useState<CalendarView>(() => (takePendingQuery('view') as CalendarView | undefined) ?? 'agenda');
   useEffect(() => {
     reportQuery('view', view);
   }, [view]);
   const [anchor, setAnchor] = useState<Day>(today);
-  const [panel, setPanelState] = useState<'filters' | 'link' | null>(null);
+  const [panel, setPanelState] = useState<'filters' | 'link' | null>(() => {
+    const routed = takePendingQuery('panel');
+    return routed === 'link' || routed === 'filters' ? routed : null;
+  });
+  useEffect(() => {
+    reportQuery('panel', panel);
+  }, [panel]);
   // The action column stays out of the D-pad's reach once a drawer holds focus.
   const [drawerFocused, setDrawerFocused] = useState(false);
   const setPanel = (next: 'filters' | 'link' | null): void => {
@@ -124,7 +133,9 @@ export function CalendarScreen(): React.ReactElement {
 
   return (
     <Stage>
-      <PageHeader title={t('pages.calendar.title')} onBack={() => navigation.navigate(ROUTES.home)} />
+      {/* The agenda sits on the same frosted rail panel as the library pages; the month and week grids span the page without it. */}
+      {view === 'agenda' ? <RailFrost dark={dark} soft={colour.surfaceSoft} strong={colour.surfaceStrong} /> : null}
+      <PageHeader title={t('pages.calendar.title')} onBack={() => navigation.navigate(ROUTES.home)} webBack={{role: 'link', label: 'Back to home'}} />
 
       <RoundNav x={1629.3} glyph={'←'} label={t('pages.calendar.previous')} onPress={() => setAnchor(shiftAnchor(view, anchor, -1))} />
       <TodayPill label={t('pages.calendar.today')} settled={state.status === 'ready'} onPress={() => setAnchor(anchorForView(view, today))} />
@@ -187,12 +198,13 @@ function RoundNav({x, glyph, label, onPress}: {x: number; glyph: string; label: 
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...lx('button', label, 50)}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
-      style={{position: 'absolute', left: u(x), top: u(56.2), width: u(50), height: u(50), borderRadius: 999, backgroundColor: focused ? colour.ink : colour.surface, borderWidth: 1, borderColor: colour.line, alignItems: 'center', justifyContent: 'center'}}
+      style={{position: 'absolute', left: u(x), top: u(56.2), width: u(50), height: u(50), borderRadius: u(25), backgroundColor: focused ? colour.ink : colour.surface, borderWidth: 1, borderColor: colour.line, alignItems: 'center', justifyContent: 'center'}}
     >
-      <T size={14.72} weight={720} dy={3} color={focused ? colour.bg : colour.inkSoft}>
+      <T size={14.72} weight={720} color={focused ? colour.bg : colour.inkSoft}>
         {glyph}
       </T>
       {focused ? <FocusRing /> : null}
@@ -225,11 +237,12 @@ function TodayPill({label, onPress, settled}: {label: string; onPress: () => voi
       ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
+      {...lx('none')}
       hasTVPreferredFocus
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
-      style={{position: 'absolute', left: u(1694.7), top: u(56.2), width: u(83.2), height: u(50), borderRadius: 999, backgroundColor: colour.surface, borderWidth: 1, borderColor: colour.line, alignItems: 'center', justifyContent: 'center'}}
+      style={{position: 'absolute', left: u(1694.7), top: u(56.2), width: u(83.2), height: u(50), borderRadius: u(25), backgroundColor: colour.surface, borderWidth: 1, borderColor: colour.line, alignItems: 'center', justifyContent: 'center'}}
     >
       <T size={14.72} weight={720} color={colour.inkSoft}>
         {label}

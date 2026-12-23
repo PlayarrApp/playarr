@@ -44,7 +44,7 @@ struct DownloadsView: View {
                 content
             }
         }
-        .background(PlayarrStyle.surface)
+        .background(WMPageFill())
         .navigationBarHidden(viewModel.isEmpty && isPhone)
         .navigationTitle("Downloads")
         .navigationBarTitleDisplayMode(.large)
@@ -75,7 +75,6 @@ struct DownloadsView: View {
     /// Web mobile Downloads page with nothing downloaded: storage line and bar, then the empty state.
     private var phoneEmpty: some View {
         ZStack(alignment: .topLeading) {
-            WM.page.ignoresSafeArea()
             WMText("\(PlayarrByteFormat.string(viewModel.storageUsedBytes) ?? "0 KB") used on this device", 8, 400, color: WM.muted, lh: 12)
                 .frame(width: 342, alignment: .leading)
                 .offset(x: 24, y: 24)
@@ -87,7 +86,7 @@ struct DownloadsView: View {
             .offset(x: 37, y: 80)
             PlayarrBackButton(action: goHome)
                 .offset(x: PlayarrPageTokens.gutter, y: PlayarrPageTokens.headerTop)
-            WMText("Downloads", 21.6, 580, lh: 32, ls: -0.972).offset(x: 68, y: WM.topInset + 5)
+            WMText("Downloads", 21.6, 580, lh: 32, ls: -0.972, role: "heading").offset(x: 70, y: WM.topInset + 7.8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea(edges: .vertical)
@@ -160,7 +159,7 @@ struct DownloadsView: View {
                 }
             }
             .font(.caption.weight(.semibold))
-            .buttonStyle(.borderless)
+            .parityButtonStyle(.borderless)
         }
     }
 
@@ -226,7 +225,6 @@ struct DownloadsView: View {
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(PlayarrStyle.ink)
-        .background(PlayarrStyle.surface)
     }
 }
 

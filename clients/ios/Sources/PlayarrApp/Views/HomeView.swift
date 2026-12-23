@@ -87,7 +87,8 @@ struct HomeView: View {
                 stageContent(proxy: proxy)
             }
         }
-        .background(PlayarrStyle.surface)
+        .background(WMPageFill())
+        .parityFill(WM.page) // what the page really paints behind its content, for the backdrop the export reports
         .ignoresSafeArea(edges: .horizontal)
         .navigationBarHidden(true)
     }
@@ -96,7 +97,6 @@ struct HomeView: View {
     /// 179x101 cards, no featured-title copy (numbers from the web layout dump).
     private var phoneContent: some View {
         ZStack(alignment: .topLeading) {
-            WM.page.ignoresSafeArea()
             WMKeyArt(
                 work: viewModel.featuredWork, apiClient: apiClient, lightOpacity: 0.41, webMask: true,
                 fadeStops: [(0, 0), (84, 0), (148, 1)]
@@ -198,11 +198,11 @@ struct HomeView: View {
 
     private func phoneRail(_ rail: HomeViewModel.Rail, first: Bool, index railIndex: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            WMText(rail.title, 16, 610, lh: 24, ls: -0.48).padding(.horizontal, 16)
+            WMText(rail.title, 16, 610, lh: 24, ls: -0.48, role: "heading").padding(.horizontal, 16)
             WMFadingRail(scrollTo: scrollTarget(rail, first: first, index: railIndex), count: rail.works.count, itemWidth: WMArtwork.railCardWidth, scrollAnchor: keyFocus != nil ? .center : parityRailAtEnd(railIndex) ? UnitPoint(x: 1 - 16 / UIScreen.main.bounds.width, y: 0.5) : .leading) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(Array(rail.works.enumerated()), id: \.element.id) { index, work in
-                        workLink(work) {
+                        workLink(work, name: "\(work.title) \(work.singularKindYearLabel)") {
                             WMRailCard(
                                 work: work,
                                 apiClient: apiClient,
@@ -263,7 +263,7 @@ struct HomeView: View {
                 PlayarrArtwork(work: featured, kind: .backdrop, apiClient: apiClient)
                     .frame(maxWidth: .infinity)
                     .frame(height: HomeLayout.backdropHeight(viewportHeight: height, phone: phone))
-                    .opacity(phone ? 0.42 : (scheme == .dark ? 0.22 : 0.12))
+                    .parityOpacity(phone ? 0.42 : (scheme == .dark ? 0.22 : 0.12))
             }
             LinearGradient(
                 stops: phone
@@ -300,17 +300,20 @@ struct HomeView: View {
                     .font(WM.font(8.6, 800))
                     .tracking(1.1)
                     .foregroundStyle(PlayarrStyle.pink)
+                    .parityRenderedText(([work.kind.displayName] + work.genres.prefix(1)).joined(separator: " · ").uppercased(), role: "text", size: 8.6, weight: 800, color: PlayarrStyle.pink)
 
                 Text(work.title)
                     .font(WM.font(46, 400))
                     .tracking(-1.6)
                     .lineSpacing(-4)
                     .foregroundStyle(PlayarrStyle.ink)
+                    .parityRenderedText(work.title, role: "heading", size: 46, weight: 400, color: PlayarrStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
                     .lineLimit(3)
 
                 if let overview = work.overview {
                     Text(overview)
-                        .font(WM.font(11.5, 500))
+                        .wm(11.5, 500, color: PlayarrStyle.inkSoft, text: overview)
                         .foregroundStyle(PlayarrStyle.inkSoft)
                         .lineSpacing(2.5)
                         .lineLimit(4)
@@ -318,7 +321,7 @@ struct HomeView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .contextMenu {
             Button("Download", systemImage: "arrow.down.circle") { downloadTarget = work }
         }
@@ -377,6 +380,7 @@ struct HomeView: View {
                     .font(phone ? .custom("Avenir Next", fixedSize: 16).weight(.semibold) : WM.font(13.5, 500))
                     .tracking(phone ? -0.4 : -0.2)
                     .foregroundStyle(PlayarrStyle.ink)
+                    .parityRenderedText(rail.title, role: "text", size: phone ? 16 : 13.5, weight: phone ? 600 : 500, color: PlayarrStyle.ink)
                 if phone { Text("\(rail.works.count) titles")
                     .font(.custom("Avenir Next", fixedSize: phone ? 10.5 : 8.5).weight(.semibold))
                     .foregroundStyle(PlayarrStyle.muted) }
@@ -415,7 +419,7 @@ struct HomeView: View {
         .frame(width: railWidth, alignment: .leading)
     }
 
-    private func workLink<Content: View>(_ work: Work, @ViewBuilder content: () -> Content) -> some View {
+    private func workLink<Content: View>(_ work: Work, name: String? = nil, @ViewBuilder content: () -> Content) -> some View {
         NavigationLink {
             WorkDetailView(
                 viewModel: WorkDetailViewModel(apiClient: apiClient, workID: work.id),
@@ -425,12 +429,13 @@ struct HomeView: View {
         } label: {
             content()
         }
-        .buttonStyle(.plain)
+        .parityButtonStyle(.plain)
         .focusable()
         .focused($focusedWork, equals: work.id)
         .focusEffectDisabled()
         .accessibilityIdentifier(homeWorkAccessibilityID(work))
-        .accessibilityLabel(work.title)
+        .accessibilityLabel(name ?? work.title)
+        .accessibilityAddTraits(.isLink)
         .contextMenu {
             Button("Download", systemImage: "arrow.down.circle") { downloadTarget = work }
         }
@@ -507,6 +512,7 @@ struct WMFadingRail<Content: View>: View {
                 // The mask must not clip the focused card's shadow above and below the track.
                 .padding(.vertical, -60)
             )
+            .parityFade(.horizontal) { _ in maskStops }
             .onChange(of: scrollTo) { _, new in
                 if let new { withAnimation(.easeInOut(duration: 0.6)) { proxy.scrollTo(new, anchor: scrollAnchor) } }
             }

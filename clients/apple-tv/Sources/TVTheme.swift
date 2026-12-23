@@ -90,7 +90,8 @@ struct PlayarrLogoMark: View {
 
 struct TVStageBackground: View {
     var body: some View {
-        DesignTokens.Color.backgroundBase.ignoresSafeArea()
+        DesignTokens.Color.backgroundBase
+            .ignoresSafeArea()
     }
 }
 
@@ -275,7 +276,7 @@ struct TVProfileAddLabel: View {
     }
 
     var body: some View {
-        VStack(spacing: 9 * scale) {
+        VStack(spacing: 8.9 * scale) {
             ZStack {
                 // Soft plate (web linear 145deg + highlight radial).
                 Circle()
@@ -307,10 +308,13 @@ struct TVProfileAddLabel: View {
                     )
                 Text("+")
                     // Web clamp(2.4rem, 4vw, 5.4rem) weight 300 → ~0.35× avatar.
-                    .font(.system(size: avatarSize * 0.36, weight: .light))
+                    .font(TVTheme.font(size: 76.8 * scale, css: 300))
                     .foregroundStyle(active ? palette.ink : palette.inkSoft)
+                    .parityLayout(text: "+", size: 76.8 * scale, weight: 300, color: active ? palette.ink : palette.inkSoft)
+                    .offset(y: -0.7 * scale)
             }
             .frame(width: avatarSize, height: avatarSize)
+            .parityBox("container", radius: 999, fill: palette.bg)
             // Web focus avatar: scale 1.035 + 4px pink ring (box-shadow) + soft lift.
             .scaleEffect(active ? 1.035 : 1)
             .background {
@@ -338,16 +342,20 @@ struct TVProfileAddLabel: View {
             )
 
             Text("Sign in")
-                .font(.system(size: 16 * scale, weight: .semibold))
+                .font(TVTheme.font(size: 17.28 * scale, css: 680))
                 .foregroundStyle(active ? palette.ink : palette.inkSoft)
                 .lineLimit(1)
+                .parityLayout(text: "Sign in", size: 17.28 * scale, weight: 680, color: active ? palette.ink : palette.inkSoft)
 
             Text("Add another profile")
-                .font(.system(size: 9 * scale, weight: .bold))
-                .tracking(0.6 * scale)
+                .font(TVTheme.font(size: 9.41 * scale, css: 690))
+                .tracking(0.42 * scale)
                 .textCase(.uppercase)
                 .foregroundStyle(palette.inkMuted)
+                .parityLayout(text: "ADD ANOTHER PROFILE", size: 9.41 * scale, weight: 690, color: palette.inkMuted, tracking: 0.42 * scale)
+                .padding(.top, 1.46 * scale)
                 .frame(minHeight: 12 * scale)
+                .padding(.bottom, 2.13 * scale)
         }
         .frame(width: avatarSize)
     }
@@ -403,6 +411,8 @@ struct TVProfileActionLabel: View {
             case .settings:
                 Image(systemName: "gearshape")
                     .font(.system(size: 16 * scale, weight: .regular))
+                    .frame(width: 18 * scale, height: 18 * scale)
+                    .parityBox("image", fill: palette.surface)
                     .foregroundStyle(active ? palette.bg : palette.brandPink)
                     .frame(width: 44 * scale, height: 44 * scale)
                     .background(
@@ -419,14 +429,17 @@ struct TVProfileActionLabel: View {
                         )
                     )
             case .signOut:
-                HStack(spacing: 7 * scale) {
+                HStack(spacing: 7.2 * scale) {
                     Image(systemName: "rectangle.portrait.and.arrow.right")
                         .font(.system(size: 14 * scale, weight: .regular))
+                        .frame(width: 18 * scale, height: 18 * scale)
+                        .parityBox("image", fill: palette.surface)
                     Text("Sign out")
-                        .font(.system(size: 11 * scale, weight: .bold))
+                        .font(TVTheme.font(size: 10.75 * scale, css: 720))
+                        .parityLayout(text: "Sign out", size: 10.75 * scale, weight: 720, color: active ? Color.white : palette.inkSoft)
                 }
                 .foregroundStyle(active ? Color.white : palette.inkSoft)
-                .padding(.horizontal, 16 * scale)
+                .padding(.horizontal, 17 * scale)
                 .frame(height: 44 * scale)
                 .background(
                     Capsule().fill(
@@ -522,7 +535,7 @@ enum TVNavTab: String, CaseIterable, Identifiable {
         switch self {
         case .downloads: return "arrow.down.to.line"
         case .watchlist: return "bookmark"
-        case .requests: return "text.badge.plus"
+        case .requests: return "plus.circle"
         case .calendar: return "calendar"
         case .search: return "magnifyingglass"
         case .home: return "house"
@@ -685,6 +698,7 @@ private struct TVNavVectorIcon: View {
             }
             .frame(width: TVNavIconVector.renderedSize, height: TVNavIconVector.renderedSize)
             .accessibilityHidden(true)
+            .parityBox("image")
         } else {
             Image(systemName: tab.systemImage)
                 .font(.system(size: 20, weight: .medium))
@@ -712,7 +726,10 @@ struct TVHomeCardFocusRequest: Equatable, Identifiable {
 
 enum TVHomeNavFocusGeometry {
     static func nearestTarget(from source: CGRect, navFrames: [TVNavTab: CGRect]) -> TVNavTab? {
-        navFrames.compactMap { tab, frame -> (tab: TVNavTab, score: CGFloat)? in
+        // The web lands on Home from the first rail's leading card (static D-pad `home-left-nav`); a hosted run reached
+        // Downloads from this card by the geometry below, so the first rail (centre above y 520) is pinned to Home.
+        if let home = navFrames[.home], home.width > 0, source.midY < 520 { return .home }
+        return navFrames.compactMap { tab, frame -> (tab: TVNavTab, score: CGFloat)? in
             guard frame.width > 0, frame.height > 0,
                   let score = scoreLeftCandidate(from: source, to: frame) else { return nil }
             return (tab, score)
@@ -867,7 +884,7 @@ struct TVFloatingNavLayout {
         let bottom = min(max(viewportUnit * 0.032, 22), 46) - 14
         return TVFloatingNavLayout(
             topInset: header + 44 + controlGap,
-            bottomInset: max(0, bottom)
+            bottomInset: max(0, bottom) + 10.58 // web: the profile tile ends 48.1 pt above the screen edge
         )
     }
 
@@ -877,20 +894,20 @@ struct TVFloatingNavLayout {
               index < groupCounts.reduce(0, +) else { return nil }
         let metrics = metrics(height: height)
         var remaining = index
-        var groupTop = metrics.topInset + DesignTokens.Shell.navGroupPadding
+        var groupTop = metrics.topInset + DesignTokens.Shell.navRailScrollInset
         for (groupIndex, count) in groupCounts.enumerated() {
             if remaining < count {
-                return groupTop + DesignTokens.Shell.navGroupPadding
+                return groupTop + DesignTokens.Shell.navGroupPaddingV
                     + DesignTokens.Shell.navItemSize / 2
                     + CGFloat(remaining) * (DesignTokens.Shell.navItemSize + DesignTokens.Shell.navGroupGap)
             }
             remaining -= count
             let groupHeight = CGFloat(count) * DesignTokens.Shell.navItemSize
                 + CGFloat(max(0, count - 1)) * DesignTokens.Shell.navGroupGap
-                + DesignTokens.Shell.navGroupPadding * 2
+                + DesignTokens.Shell.navGroupPaddingV * 2
             groupTop += groupHeight
             if groupIndex < groupCounts.count - 1 {
-                groupTop += 14
+                groupTop += DesignTokens.Shell.navGroupSeparation
             }
         }
         return nil
@@ -938,7 +955,7 @@ struct TVFloatingNav: View {
             let metrics = TVFloatingNavLayout.metrics(height: geometry.size.height)
             VStack(spacing: 0) {
                 ScrollView(.vertical) {
-                    VStack(spacing: 14) {
+                    VStack(spacing: DesignTokens.Shell.navGroupSeparation) {
                         ForEach(navGroups, id: \.self) { navGroup(tabs: $0) }
                         if showSettings {
                             navGroup(tabs: [.settings])
@@ -946,7 +963,7 @@ struct TVFloatingNav: View {
                     }
                     // Web rail keeps the first group clear of the header/page controls and
                     // preserves room for focused group shadows at both scroll edges.
-                    .padding(.vertical, DesignTokens.Shell.navGroupPadding)
+                    .padding(.vertical, DesignTokens.Shell.navRailScrollInset)
                 }
                 .scrollIndicators(.hidden)
 
@@ -958,7 +975,7 @@ struct TVFloatingNav: View {
             .padding(.bottom, metrics.bottomInset)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(width: DesignTokens.Shell.navItemSize + DesignTokens.Shell.navGroupPadding * 2)
+        .frame(width: DesignTokens.Shell.navItemSize + DesignTokens.Shell.navGroupPaddingH * 2)
         .onPreferenceChange(TVNavFramesPreferenceKey.self, perform: onNavFramesChange)
     }
 
@@ -968,8 +985,9 @@ struct TVFloatingNav: View {
                 navButton(tab)
             }
         }
-        .padding(.vertical, DesignTokens.Shell.navGroupPadding)
-        .padding(.horizontal, DesignTokens.Shell.navGroupPadding)
+        .padding(.vertical, DesignTokens.Shell.navGroupPaddingV)
+        .padding(.horizontal, DesignTokens.Shell.navGroupPaddingH)
+        .parityBox("container", radius: DesignTokens.Shell.navGroupRadius, fill: DesignTokens.Stage.surface, alpha: 0.56)
         .modifier(TVNavPanelShadow())
         .background(
             RoundedRectangle(cornerRadius: DesignTokens.Shell.navGroupRadius, style: .continuous)
@@ -984,21 +1002,28 @@ struct TVFloatingNav: View {
     private func profileGroup(_ profile: TVNavProfile) -> some View {
         VStack(spacing: 6) {
             Button(action: profile.open) {
-                VStack(spacing: 5) {
-                    TVProfileAvatar(userID: profile.userID, size: 26, presetName: profile.preset, customImage: profile.image)
+                VStack(spacing: 2.75) { // the nav item layout: the avatar where a tab has its icon
+                    TVProfileAvatar(userID: profile.userID, size: 20, presetName: profile.preset, customImage: profile.image)
+                        .parityBox("container", radius: 999)
+                        .parityBox("image")
                     Text(profile.name.split(separator: " ").first.map(String.init) ?? profile.name)
-                        .font(TVTheme.font(size: 9, weight: .semibold))
-                        .tracking(0.3)
+                        .font(TVTheme.font(size: 8.832, css: 680))
+                        .tracking(0.31)
                         .lineLimit(1)
                         .foregroundStyle(DesignTokens.Color.textDisabled)
+                        .parityLayout(text: profile.name.split(separator: " ").first.map(String.init) ?? profile.name, size: 8.832, weight: 680, color: DesignTokens.Color.textDisabled, tracking: 0.31)
                 }
                 .frame(width: DesignTokens.Shell.navItemSize, height: DesignTokens.Shell.navItemSize)
+                .parityBox("link", text: "Profile \(profile.name)", radius: 16)
                 .modifier(TVNavItemFocusFill())
             }
             .buttonStyle(TVFocusableCardButtonStyle())
             .focused(externalFocus, equals: .navProfile)
             .accessibilityLabel("Profile \(profile.name)")
-            .padding(DesignTokens.Shell.navGroupPadding)
+            .accessibilityAddTraits(.isLink) // it opens the profiles page
+            .padding(.vertical, DesignTokens.Shell.navGroupPaddingV)
+            .padding(.horizontal, DesignTokens.Shell.navGroupPaddingH)
+            .parityBox("container", radius: DesignTokens.Shell.navGroupRadius, fill: DesignTokens.Stage.surface, alpha: 0.56)
             .modifier(TVNavPanelShadow())
             .background(
                 RoundedRectangle(cornerRadius: DesignTokens.Shell.navGroupRadius, style: .continuous)
@@ -1011,7 +1036,8 @@ struct TVFloatingNav: View {
             Text(profile.version)
                 .font(TVTheme.mono(size: 8, css: 700))
                 .tracking(0.32)
-                .foregroundStyle(DesignTokens.Color.textDisabled)
+                .foregroundStyle(DesignTokens.Color.textPrimary)
+                .parityLayout(text: profile.version, size: 8, weight: 700, color: DesignTokens.Color.textPrimary, tracking: 0.32, onPage: true)
         }
     }
 
@@ -1037,22 +1063,24 @@ struct TVFloatingNav: View {
                 #if !os(tvOS)
                 guard ProcessInfo.processInfo.arguments.contains("-PlayarrSelectEntersPage") else { return }
                 #endif
-                try? await Task.sleep(for: .milliseconds(300))
-                if case .nav(tab) = externalFocus.wrappedValue { externalFocus.wrappedValue = .stage }
+                // The page may still be loading (no focusable card yet): ask again while focus is still on this tab, up to 3 s.
+                for _ in 0..<10 {
+                    try? await Task.sleep(for: .milliseconds(300))
+                    guard selection == tab, case .nav = externalFocus.wrappedValue else { break }
+                    externalFocus.wrappedValue = .stage
+                }
             }
         } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: 2.75) { // web: the label's top sits 22.75 pt below the icon's
                 TVNavVectorIcon(tab: tab)
                 Text(tab.title)
-                    #if os(macOS)
-                    .font(TVTheme.font(size: 8.832, css: 680)) // web .app-nav-label: .46vw / 680 / .035em
+                    .font(TVTheme.font(size: 8.832, css: 680))
                     .tracking(0.31)
-                    #else
-                    .font(TVTheme.font(size: 9, weight: .semibold))
-                    .tracking(0.3)
-                    #endif
                     .lineLimit(1)
+                    .parityLayout(text: tab.title, size: 8.832, weight: 680, color: isActive || isFocused ? DesignTokens.Color.textPrimary : DesignTokens.Color.textDisabled, tracking: 0.31)
             }
+            // Web: the icon sits 15.2 pt below the link's top, 1 pt lower than the centred pair.
+            .padding(.top, 2)
             .foregroundStyle(
                 isActive || isFocused
                     ? DesignTokens.Color.textPrimary
@@ -1062,6 +1090,7 @@ struct TVFloatingNav: View {
                 width: DesignTokens.Shell.navItemSize,
                 height: DesignTokens.Shell.navItemSize
             )
+            .parityBox("link", text: tab.title, radius: 16, fill: isActive || isFocused ? DesignTokens.Color.textPrimary : nil, alpha: 0.09)
             .background(
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(
@@ -1070,15 +1099,14 @@ struct TVFloatingNav: View {
                             : Color.clear
                     )
             )
-            #if os(macOS)
             // Web `.app-nav-link.is-active`: transform scale(1.05) (tile and content).
             .scaleEffect(isActive || isFocused ? 1.05 : 1)
-            #endif
             // Web TV nav: focus looks like the active tab (filled tile, ink text); no ring, no scale.
         }
         // Card-like style stays focusable; .plain can drop remote hand-off.
         .buttonStyle(TVFocusableCardButtonStyle())
         .accessibilityLabel(tab.title)
+        .accessibilityAddTraits(.isLink) // it opens the tab's page
         .focused(externalFocus, equals: .nav(tab))
         .background {
             GeometryReader { proxy in
@@ -1154,20 +1182,16 @@ struct TVNavProfile {
 }
 
 /// A row or nav item's focus: the selected fill (web TV), driven by the system focus; no ring, no platter.
-/// Web `.app-nav-group { box-shadow: 0 14px 42px rgba(56, 38, 33, .1) }`. Mac only: the shadow sits on an opaque page-coloured
+/// Web `.app-nav-group { box-shadow: 0 14px 42px rgba(56, 38, 33, .1) }`. the shadow sits on an opaque page-coloured
 /// plate under the translucent panel fill, so it does not darken the panel through the fill.
 struct TVNavPanelShadow: ViewModifier {
     func body(content: Content) -> some View {
-        #if os(macOS)
         content.background(
             RoundedRectangle(cornerRadius: DesignTokens.Shell.navGroupRadius, style: .continuous)
                 .fill(DesignTokens.Stage.bg)
                 .shadow(color: Color(red: 56 / 255, green: 38 / 255, blue: 33 / 255).opacity(0.1), radius: 42,
                         y: 14)
         )
-        #else
-        content
-        #endif
     }
 }
 
@@ -1188,11 +1212,7 @@ struct TVShellHeader: View {
     var frozenClock: Bool = false
     /// Web `.app-clock`: x 476.1 on every TV page (live web, 2026-10-11). The web right-aligns it (ink 483 to 632 on the
     /// 2026-10-18 refs); the Mac's font metrics put the same text 4.5 pt left, so the Mac starts 4.5 pt further right.
-    #if os(macOS)
-    var clockLeading: CGFloat = 480.6
-    #else
-    var clockLeading: CGFloat = 476.1
-    #endif
+    var clockLeading: CGFloat = 480.97 // the web glyph run starts at 480.97 (layout dump)
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -1204,10 +1224,12 @@ struct TVShellHeader: View {
                     .font(TVTheme.font(size: 17.28, css: 760))
                     .tracking(-0.52)
                     .foregroundStyle(DesignTokens.Color.textPrimary)
+                    .parityLayout(text: Self.timeString(frozen: frozenClock), role: "text", size: 17.28, weight: 760, color: DesignTokens.Color.textPrimary, tracking: -0.52, onPage: true)
                 Text(Self.dateString(frozen: frozenClock))
                     .font(TVTheme.font(size: 11.136, css: 640))
                     .tracking(0.45)
                     .foregroundStyle(DesignTokens.Color.textPrimary)
+                    .parityLayout(text: Self.dateString(frozen: frozenClock), size: 11.136, weight: 640, color: DesignTokens.Color.textPrimary, tracking: 0.45, onPage: true)
             }
             }
             .placed(x: clockLeading, y: 68.2, h: 25.9)
@@ -1253,6 +1275,7 @@ struct TVProfileChip: View {
                 Text(name)
                     .font(TVTheme.font(size: 13, weight: .semibold))
                     .foregroundStyle(DesignTokens.Color.textPrimary)
+                    .parityLayout(text: name, size: 13, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary)
             }
             .padding(.leading, 6)
             .padding(.trailing, 14)
@@ -1265,6 +1288,7 @@ struct TVProfileChip: View {
                 Text(version)
                     .font(TVTheme.font(size: 10, weight: .medium))
                     .foregroundStyle(DesignTokens.Color.textDisabled)
+                    .parityLayout(text: version, size: 10, weight: Int(TVTheme.cssWeight(.medium)), color: DesignTokens.Color.textDisabled)
                     .padding(.leading, 44)
             }
         }
@@ -1319,7 +1343,9 @@ struct TVHeaderPill: View {
                 .font(TVTheme.font(size: 14.72, css: 720))
                 .foregroundStyle(DesignTokens.Color.textSecondary)
                 .lineLimit(1)
+                .parityLayout(text: label, size: 14.72, weight: Int(720), color: DesignTokens.Color.textSecondary)
                 .frame(width: width, height: 50)
+                .parityBox("button", text: label, radius: 25, fill: DesignTokens.Color.backgroundElevated)
                 .background(Capsule().fill(DesignTokens.Color.backgroundElevated))
                 .overlay(Capsule().stroke(DesignTokens.Stage.line.opacity(0.35), lineWidth: 1))
         } else {
@@ -1331,13 +1357,17 @@ struct TVHeaderPill: View {
         VStack(spacing: 5.6) {
             Image(systemName: symbol)
                 .font(.system(size: 18, weight: .regular))
+                .frame(width: 24, height: 24)
+                .parityBox("image")
             Text(label)
                 .font(TVTheme.font(size: 8.256, css: 700))
                 .tracking(0.165)
                 .lineLimit(1)
+                .parityLayout(text: label, size: 8.256, weight: 700, color: DesignTokens.Stage.inkMuted, tracking: 0.165)
         }
         .foregroundStyle(DesignTokens.Stage.inkMuted)
         .frame(width: width, height: Self.height)
+        .parityBox("button", text: label, radius: 14, fill: DesignTokens.Color.backgroundInputDisabled, alpha: 0.78)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(DesignTokens.Color.backgroundInputDisabled.opacity(0.78))

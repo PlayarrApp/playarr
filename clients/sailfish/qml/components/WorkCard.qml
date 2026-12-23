@@ -16,12 +16,15 @@ MouseArea {
     property bool poster: false
     property bool compact: false        // library grids: title only
     property bool showUnwatched: true
+    Accessible.role: Accessible.Link
+    Accessible.name: compact && work ? qsTr("Open %1").arg(titleLbl.text) : titleLbl.text + (subLbl.text !== "" ? " " + subLbl.text : "")
+    property bool firstInk: false
     property bool ring: false           // web focuses the first library card at rest and draws its ring
     readonly property var prog: work ? Progress.byWork[work.id] : undefined
     signal opened(var work)
     signal held(var work)
     width: cardWidth
-    height: art.height + caption.height + (compact ? 12 : 8) * Tokens.u
+    height: art.height + 24.7 * Tokens.u   // the card link: the art and a fixed caption slot
     function navigationActivate() { opened(work) }
     function navigationLongPress() { held(work) }
     onClicked: opened(work)
@@ -60,9 +63,11 @@ MouseArea {
         work: root.work
         override: work && work.deckFile ? Api.url("/api/v1/media/" + work.deckFile + "/thumbnail") : ""
         width: parent.width
+        radius: 8 * Tokens.u
         kinds: root.poster ? ["poster", "backdrop"] : ["backdrop", "thumb", "poster"]
         height: Math.round(width * (root.poster ? 3 / 2 : 9 / 16) + (root.poster ? 0 : 0.2))
         opacity: root.pressed ? 0.7 : 1
+        prog: root.prog
     }
     // Web's focused card (page-layout.css --card-shadow-focus): 0 24px 48px .3 and 0 10px 20px .2 of the ink tone, then the
     // ring's own glow, 0 0 20px 4px at 45 %. The ring colour is what the web captures measure (141,37,60 light, 197,138,151 dark).
@@ -91,14 +96,6 @@ MouseArea {
         radius: Tokens.radius + 3 * Tokens.u; color: "transparent"
         border.width: 3 * Tokens.u; border.color: root.ringColor
     }
-    // Watch state: a progress bar for part-watched, a ringed dot for unseen (web WatchStateOverlay).
-    Rectangle {
-        visible: !!root.prog && root.prog.state === "part_watched" && root.prog.duration_ms > 0
-        anchors { left: art.left; bottom: art.bottom; leftMargin: 0 }
-        height: 3 * Tokens.u
-        width: visible ? art.width * Math.min(1, root.prog.position_ms / root.prog.duration_ms) : 0
-        color: Tokens.brandPink
-    }
     UnseenDot {
         visible: root.showUnwatched && (!root.prog || root.prog.state === "unseen")
         anchors { top: art.top; right: art.right; topMargin: 7 * Tokens.u; rightMargin: 7 * Tokens.u }
@@ -106,24 +103,24 @@ MouseArea {
     Column {
         id: caption
         anchors { top: art.bottom; topMargin: (compact ? 11 : 11.7) * Tokens.u; left: parent.left; right: parent.right; leftMargin: 1.7 * Tokens.u }
-        spacing: 3 * Tokens.u
-        Label { renderType: Text.NativeRendering;
+        spacing: 2.5 * Tokens.u + 2
+        FitText { id: titleLbl
             width: parent.width
             text: work ? (work.deckTitle || work.title) : ""
             elide: Text.ElideRight
-            color: Tokens.ink
+            color: root.firstInk ? (Tokens.dark ? "#ffffff" : "#000000") : Tokens.ink
             font.family: Tokens.family610   // web --card-title-weight: 610
-            font.letterSpacing: -0.015 * 8.9 * Tokens.u
-            font.pixelSize: 8.9 * Tokens.u
+            font.letterSpacing: -0.12
+            font.pixelSize: Tokens.fs(8.8)
         }
-        Label { renderType: Text.NativeRendering;
+        FitText { id: subLbl
             visible: !root.compact
             width: parent.width
             text: work && work.deckSub ? work.deckSub : work ? kindLabel(work.kind) + (work.release_date ? " · " + work.release_date.substr(0, 4) : "") : ""
             elide: Text.ElideRight
-            color: Tokens.inkMuted
-            font.family: Tokens.family
-            font.pixelSize: 6.9 * Tokens.u
+            color: root.firstInk ? (Tokens.dark ? "#ffffff" : "#000000") : Tokens.inkMuted
+            font.family: Tokens.family400; font.letterSpacing: 0.2
+            font.pixelSize: Tokens.fsDown(6.88)
         }
     }
 }

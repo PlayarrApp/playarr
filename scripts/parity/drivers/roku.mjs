@@ -9,6 +9,7 @@ import net from "node:net";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assetOpacityMap, buildLayoutDocument, httpAssetEvidence } from "../roku/layout-export.mjs";
 import { artReadiness, createArtReadinessState, intersectingSlots, parseArtEvent, reduceArtEvent, resetArtReadinessState } from "../roku/art-readiness.mjs";
 
 const SAFE_SCREENS = new Set([
@@ -35,6 +36,24 @@ const ROUTE_TRACE_BROWSE = new Set(["movie", "movies", "series", "artist", "musi
 const ROUTE_TRACE_DRAWERS = new Set(["filters", "actions"]);
 const ROUTE_TRACE_KEYS = new Set(["up", "down", "left", "right", "select", "back", "info"]);
 const MAX_ROUTE_TRACE = 32;
+
+/** The headers the channel sends for artwork (ClientHeaders in Config.brs): the client identity and a bearer token of the static account. */
+export async function artHeaders(env = process.env, fetchImpl = fetch) {
+  const headers = { Accept: "application/json", "X-Playarr-Client-Platform": "roku", "X-Playarr-Client-Version": "0.1.0" };
+  const server = env.PARITY_SERVER_URL, name = env.PARITY_ACCOUNT_NAME;
+  let password = env.PLAYARR_PARITY_STATIC_PASSWORD;
+  if (!password) { try { password = /^PLAYARR_PARITY_STATIC_PASSWORD=["']?(.+?)["']?$/m.exec(readFileSync(`${process.env.HOME}/.secrets`, "utf8"))?.[1]; } catch {} }
+  if (!server || !name || !password) return headers; // unknown stays unknown: the image checks then fail and report no opacity
+  try {
+    const res = await fetchImpl(`${server}/api/v1/auth/login`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: name, password, device_id: crypto.randomUUID(), device_name: "parity-roku-export", client_platform: "roku", client_version: "0.1.0" }),
+    });
+    const token = res.ok ? (await res.json()).access_token : null;
+    if (token) headers.Authorization = `Bearer ${token}`;
+  } catch {}
+  return headers;
+}
 
 export function spawnSyncBinary(command, args, options = {}) {
   return spawnSync(command, args, { ...options, encoding: null });
@@ -408,10 +427,13 @@ export function calendarReadinessSnapshot(state, expectedView, baseline = {}) {
 export function calendarCellLeftEdgeAction(focus) {
   if (!focus || focus.action !== "cell" || !Number.isFinite(focus.rect?.x)) return "unknown";
   if (focus.rect.x < CALENDAR_CONTENT_LEFT_EDGE) return "unknown";
-  if (focus.rect.x <= CALENDAR_CONTENT_LEFT_EDGE + 1) return "edge";
+  // A first-column whole-cell stop starts at the grid edge; its chip stop sits 5.8 px in.
+  if (focus.rect.x <= CALENDAR_CONTENT_LEFT_EDGE + 7) return "edge";
   return "left";
 }
 
+// Same grid row: a whole-cell stop (centre 75 px down) and a chip stop (centre 22 px down) of one row are at most 53 px apart; the next row is 150 px away.
+const CALENDAR_SAME_ROW_DY = 60;
 export function calendarFocusTransitionError(from, key, to) {
   if (!from || !to || !CALENDAR_ACTIONS.has(from.action) || !CALENDAR_ACTIONS.has(to.action)) return null;
   const fromX = from.rect.x + from.rect.w / 2;
@@ -419,11 +441,11 @@ export function calendarFocusTransitionError(from, key, to) {
   const toX = to.rect.x + to.rect.w / 2;
   const toY = to.rect.y + to.rect.h / 2;
   if (from.action === "cell" && key === "right" &&
-      (to.action !== "cell" || Math.abs(toY - fromY) > 2 || toX <= fromX + 1)) {
+      (to.action !== "cell" || Math.abs(toY - fromY) > CALENDAR_SAME_ROW_DY || toX <= fromX + 1)) {
     return "calendar-right-did-not-move-to-a-later-cell-in-the-same-row";
   }
   if (from.action === "cell" && key === "left" &&
-      (to.action !== "cell" || Math.abs(toY - fromY) > 2 || toX >= fromX - 1)) {
+      (to.action !== "cell" || Math.abs(toY - fromY) > CALENDAR_SAME_ROW_DY || toX >= fromX - 1)) {
     return "calendar-left-did-not-move-to-an-earlier-cell-in-the-same-row";
   }
   if (from.action === "cell" && key === "up") {
@@ -606,7 +628,12 @@ export function createDriver({ out, args = [] } = {}) {
     return response;
   };
 
+  // The firmware's own tree of rendered nodes (bounds, colour, text, visibility): the source of the layout document.
+  const fetchAppUi = async () => (await sendEcp("query/app-ui", "GET")).text();
+  let seekAt = -1;
   const ingest = (line) => {
+    const at = /PARITY\|seekat\|(\d+)/.exec(line);
+    if (at) seekAt = Number(at[1]); // the channel's own Video position once it holds the seek, in ms
     if (!applyParityLine(parityState, line)) return;
     screen = parityState.screen;
     screenSeq = parityState.screenSeq;
@@ -689,7 +716,6 @@ export function createDriver({ out, args = [] } = {}) {
       parityState.artMarkers = { home: 0, movies: 0, series: 0, music: 0, calendar: 0 };
     }
     const beforeScreenSeq = screenSeq;
-    const beforeFocusSeq = focusSeq;
     resetObservedState();
     await sendEcp(`launch/dev${artEnabled ? `?parityArtReady=1${pinArg}` : ""}`);
     await connectDebug();
@@ -706,9 +732,21 @@ export function createDriver({ out, args = [] } = {}) {
       await sendEcp(`keypress/${KEY_NAMES[key]}`);
       await sleep(650);
     }
-    await waitFor(() => focusSeq > beforeFocusSeq && focusSeq > focusFloorAtScreen && focusScreenSeq === screenSeq, "fresh profile focus", 5000);
-    if (!hasFreshScreenFocus({ screen, screenSeq, focus, focusSeq, focusScreenSeq }, "profiles", process.env.ROKU_PROFILE_NAME ?? "Device Test", beforeScreenSeq, beforeFocusSeq)) {
-      throw new Error(`Roku did not report fresh ${process.env.ROKU_PROFILE_NAME ?? "Device Test"} profile focus; refusing to select another profile`);
+    // The focused profile is read from the screen itself (the focused ProfileAvatar item and the name of its button), not from a focus
+    // event: the keys above may leave focus where it already was, which sends no event.
+    const wanted = process.env.ROKU_PROFILE_NAME ?? "Device Test";
+    const focusedProfile = (xml) => {
+      const at = xml.search(/<ProfileAvatar\b[^>]*\bfocused="true"/);
+      if (at < 0) return "";
+      return /name="hit\|button\|0\|([^"]*)"/.exec(xml.slice(at))?.[1] ?? "";
+    };
+    let seen = "none";
+    const profileDeadline = Date.now() + 10000;
+    for (;;) {
+      seen = focusedProfile(await fetchAppUi());
+      if (seen.startsWith(`${wanted},`)) break;
+      if (Date.now() > profileDeadline) throw new Error(`Roku did not focus the ${wanted} profile (focused: ${seen || "none"}); refusing to select another profile`);
+      await sleep(400);
     }
   };
 
@@ -726,7 +764,7 @@ export function createDriver({ out, args = [] } = {}) {
       throw new Error(`Roku did not reach fresh Home content focus (screen=${screen || "none"}, newScreenEvents=${screenSeq - beforeHomeScreenSeq})`);
     }
     lastRoute = "/";
-    await sleep(1500);
+    await sleep(4000); // rails still load art for a moment; an early Down key is dropped
   };
 
   const setThemeFromProfiles = async (theme) => {
@@ -852,10 +890,32 @@ export function createDriver({ out, args = [] } = {}) {
       if (/<player\b[^>]*\bstate="play"/i.test(xml) && ms >= 1900) break;
       await sleep(100);
     }
-    await sendEcp("keypress/Play");
-    await sleep(700);
-    await sendEcp("keypress/Down");
-    await sleep(1500);
+    // Exactly 2.000 s, paused: seek through the channel's parity input, then wait until the player reports 2000 ms twice in a row.
+    let hits = 0;
+    let lastSeen = "none";
+    let sent = false;
+    const seekDeadline = Date.now() + 30000;
+    const seekTrail = [];
+    while (hits < 2) {
+      if (Date.now() > seekDeadline) throw new Error(`Roku player did not settle at 2.000 s (last ${lastSeen}; trail ${seekTrail.join(" ")})`);
+      // The seek input is sent once, after the player has been playing past 1.9 s; the channel acknowledges it with seekat 2000.
+      if (!sent) { seekAt = -1; await sendEcp(`input?paritySeek=2000`); sent = true; }
+      await sleep(900);
+      const xml = await (await sendEcp("query/media-player", "GET")).text();
+      const ms = Number(/<position>(\d+) ms/.exec(xml)?.[1] ?? "0");
+      const paused = /<player\b[^>]*\bstate="pause"/i.test(xml);
+      lastSeen = `${paused ? "pause" : "other"} ${ms} ms`;
+      seekTrail.push(`${paused ? "P" : "o"}${ms}@${seekAt}`);
+      // ECP's own state and position are the pipeline's and lag behind the channel (it kept reporting the pre-seek 8.0 s in a state other than pause
+      // after the channel held 2000 ms), so they are only logged. The exact position is the channel's Video node, reported once held.
+      hits = seekAt === 2000 ? hits + 1 : 0;
+    }
+    // The controls may already be up after the seek; a key on up controls moves focus to Play and draws its ring (web's frame has none).
+    // So Down is sent only when the seek slider is not in the tree (it then just raises the controls).
+    if (!/name="a11y\|slider\|0\|Seek"/.test(await fetchAppUi())) {
+      await sendEcp("keypress/Down");
+      await sleep(1500);
+    }
     playerShot = true;
   };
 
@@ -1027,7 +1087,11 @@ export function createDriver({ out, args = [] } = {}) {
             throw new Error(traceFailure(`Calendar Back-to-range path left the expected cell route at step ${step + 1}: ${JSON.stringify({ from, to: next })}`));
           }
         }
-        const selector = viaToday ? currentCalendarFocus() : await observeCalendarKey("up");
+        let selector = viaToday ? currentCalendarFocus() : await observeCalendarKey("up");
+        // With real day cells and chip stops the fifth Right can sit under Today; Left twice is the range selector from there.
+        if (selector.action === "calToday") {
+          for (let i = 0; i < 2; i += 1) selector = await observeCalendarKey("left");
+        }
         if (selector.action !== "calView") {
           throw new Error(traceFailure(`Calendar measured Back + Right x5 + Up path did not focus the range selector: ${JSON.stringify(selector)}`));
         }
@@ -1129,7 +1193,47 @@ export function createDriver({ out, args = [] } = {}) {
       if (artEnabled && screen === "browse" && browse === "series") await waitForArt("series");
       if (artEnabled && screen === "browse" && ["artist", "music"].includes(browse)) await waitForArt("music");
       if (artEnabled && screen === "page" && page === "calendar" && ["week", "agenda"].includes(parityState.calendarView)) await waitForArt("calendar");
-      const { jpeg, generation } = captureFrame();
+      // A title page fetches its Similar Titles last: wait until the rail is on the page (up to 30 s) before the frame is taken.
+      if (screen === "detail" && artEnabled && process.env.ROKU_PARITY_LAYOUT !== "0") {
+        for (let i = 0; i < 10; i += 1) {
+          if (/text="Titles"/.test(await fetchAppUi())) break; // the heading is set one Label per word
+          await sleep(3000);
+        }
+      }
+      // The player frame is taken only with the controls up and the progress fill at 2 s of 60 (59.33 px): the controls hide on their own
+      // and a seek that did not land leaves another fill, so the measured tree is checked first and the state restored until it holds.
+      const playerHeld = (xml) => /name="a11y\|slider\|0\|Seek"/.test(xml) && /name="playerProgressFill"[^>]*bounds="\{70, 933, 59\.\d+, 6\}"|bounds="\{70, 933, 59\.\d+, 6\}"[^>]*name="playerProgressFill"/.test(xml);
+      // A key press moves focus from the seek stop to Play and draws its ring (web's frame has no ring), so Down is sent only while the
+      // controls are down (no seek slider in the tree); a wrong fill is fixed with the seek input alone.
+      const sliderUp = (xml) => /name="a11y\|slider\|0\|Seek"/.test(xml);
+      const focusRingUp = (xml) => /<Poster\b(?![^>]*visible="false")[^>]*uri="pkg:\/images\/round-outline-r25\.9\.png"[^>]*bounds="\{[\d.]+, 9\d\d/.test(xml) || /<Poster\b(?![^>]*visible="false")[^>]*bounds="\{[\d.]+, 9\d\d[^>]*uri="pkg:\/images\/round-outline-r25\.9\.png"/.test(xml);
+      if (playerShot) {
+        let held = false;
+        for (let i = 0; i < 8 && !held; i += 1) {
+          const xml = await fetchAppUi();
+          if (playerHeld(xml)) { held = true; break; }
+          if (!sliderUp(xml)) {
+            await sendEcp("keypress/Down");
+            await sleep(1500);
+            if (playerHeld(await fetchAppUi())) { held = true; break; }
+          }
+          seekAt = -1;
+          await sendEcp("input?paritySeek=2000");
+          await sleep(3000);
+        }
+        if (held && focusRingUp(await fetchAppUi())) throw new Error("Roku player shows a focus ring; the web frame has none");
+        if (!held) throw new Error("Roku player controls were not up at 2.000 s");
+      }
+      // Settle: take the frame only when two consecutive frames are identical (animations, focus glide and art loads finished).
+      let { jpeg, generation } = captureFrame();
+      // Three identical frames over 2.1 s: a focus glide or caption animation that is still moving shows up as a difference.
+      let steady = 0;
+      for (let i = 0; i < 14 && steady < 3; i += 1) {
+        await sleep(700);
+        const next = captureFrame();
+        steady = next.jpeg.equals(jpeg) ? steady + 1 : 0;
+        jpeg = next.jpeg; generation = next.generation;
+      }
       mkdirSync(dirname(resolve(file)), { recursive: true });
       const png = pngFromJpeg(jpeg);
       if (png.length < 24 || png.readUInt32BE(16) !== 1920 || png.readUInt32BE(20) !== 1080) {
@@ -1147,6 +1251,22 @@ export function createDriver({ out, args = [] } = {}) {
         route: routeForState(screen, page, browse, drawerSource, parityState.calendarView, parityState.detailKind),
         focus,
       }, null, 2));
+      // The layout document (docs/parity/LAYOUT.md) of the screen just captured: same state as the screenshot.
+      if (artEnabled && process.env.ROKU_PARITY_LAYOUT !== "0") {
+        const appUi = await fetchAppUi();
+        if (playerShot && !playerHeld(appUi)) throw new Error("Roku player controls changed during the capture");
+        writeFileSync(`${file}.appui.xml`, appUi); // the measured tree, kept so the export can be redone offline
+        const themeDir = dirname(resolve(file));
+        const id = resolve(file).split("/").pop().replace(/\.png$/, "");
+        // The artwork is fetched the way the app loads it (its client headers plus a bearer token), so the asset alpha is measured, not
+        // guessed; what was observed is kept next to the tree (no secret in it) so the decision can be replayed.
+        const evidence = await httpAssetEvidence(appUi, fetch, await artHeaders());
+        writeFileSync(`${file}.assets.json`, JSON.stringify(evidence, null, 1));
+        const doc = buildLayoutDocument(appUi, { screen: id, theme: themeDir.split("/").pop(), clockPinned: pinArg !== "", assetOpacity: assetOpacityMap(evidence) });
+        const layoutDir = resolve(themeDir, "..", "layout", themeDir.split("/").pop());
+        mkdirSync(layoutDir, { recursive: true });
+        writeFileSync(resolve(layoutDir, `${id}.json`), JSON.stringify(doc, null, 1));
+      }
       if (playerShot) { // leave the player so the next screen starts from the channel's own screens
         playerShot = false;
         await sendEcp("keypress/Back");

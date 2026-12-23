@@ -1,5 +1,9 @@
 package io.playarr.mobile.ui
 
+import io.playarr.shared.designsystem.page.parityBackground
+import io.playarr.shared.designsystem.page.parityShape
+import io.playarr.shared.designsystem.page.parityBox
+import io.playarr.shared.designsystem.page.parityPainted
 import io.playarr.shared.designsystem.page.PlayarrBack
 import io.playarr.shared.designsystem.page.PlayarrEmptySpec
 import io.playarr.shared.designsystem.page.PlayarrErrorSpec
@@ -19,7 +23,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
+import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -57,8 +61,8 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import io.playarr.shared.designsystem.page.Surface
+import io.playarr.shared.designsystem.page.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +82,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -86,7 +91,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -118,10 +125,13 @@ internal fun playarrPageHeader(
     backActive: Boolean = false,
     /** Web phone: the subtitle is a count line under the title (library headers). */
     countLine: Boolean = false,
+    /** The Back button's accessible name (web: `Back to Home`, `Back to Movies`); defaults to plain Back. */
+    backLabel: String? = null,
+    backAsButton: Boolean = false,
 ): PlayarrPageHeaderSpec = PlayarrPageHeaderSpec(
     title = title,
     detail = subtitle,
-    back = PlayarrBack(playarrString(PlayarrString.CommonBack), onBack),
+    back = PlayarrBack(backLabel ?: playarrString(PlayarrString.CommonBack), onBack).also { it.asButton = backAsButton },
     actions = buildList {
         addAll(actions)
         if (filters != null) {
@@ -261,6 +271,7 @@ private fun PlayarrSheetFrame(
                 footer = currentFooter.value,
                 initialFocus = currentInitialFocus.value,
                 blurUnderlay = android.os.Build.VERSION.SDK_INT >= 31,
+                paneTitle = paneTitle,
                 content = { currentContent.value(this) },
             )
         }
@@ -298,7 +309,7 @@ private fun PlayarrSheetFrame(
                 if (parityNoInsets) androidx.core.view.WindowCompat.getInsetsController(w, view).hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
             }
         }
-        PhoneDrawerPanel(titleContent, kicker, closeLabel, onClose, dismissible, footer, initialFocus, blurUnderlay = false, content = content)
+        PhoneDrawerPanel(titleContent, kicker, closeLabel, onClose, dismissible, footer, initialFocus, blurUnderlay = false, paneTitle = paneTitle, content = content)
     }
 }
 
@@ -312,6 +323,7 @@ private fun PhoneDrawerPanel(
     footer: (@Composable RowScope.() -> Unit)?,
     initialFocus: FocusRequester?,
     blurUnderlay: Boolean,
+    paneTitle: String?,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val focus = remember { FocusRequester() }
@@ -323,15 +335,18 @@ private fun PhoneDrawerPanel(
     Box(
         Modifier.fillMaxSize()
             .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }
-            .background(WebSurfaceStrong.copy(alpha = if (blurUnderlay) 0.94f else 0.985f)),
+            // The pane title sits on the node that paints the drawer surface, so the dialog is exported with that fill.
+            .then(if (paneTitle != null) Modifier.semantics { this.paneTitle = paneTitle } else Modifier)
+            .parityBackground("container", WebSurfaceStrong.copy(alpha = if (blurUnderlay) 0.94f else 0.985f))
     ) {
+        androidx.compose.material3.ProvideTextStyle(androidx.compose.material3.LocalTextStyle.current.copy(lineHeightStyle = io.playarr.shared.designsystem.page.WebLineBox)) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         ) {
-            Row(verticalAlignment = Alignment.Top) {
+            Row(Modifier.height(rememberWebSpan(20f, 20f + 47.36f)), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     if (kicker != null) {
-                        Text(kicker.uppercase(), color = WebInkSoft, fontSize = 7.04.sp, lineHeight = 10.56.sp, fontWeight = FontWeight(720), letterSpacing = 0.493.sp)
+                        Text(kicker.uppercase(), color = WebInkMuted, modifier = Modifier, fontSize = 7.04.sp, lineHeight = 10.56.sp, fontWeight = FontWeight(720), letterSpacing = 0.493.sp)
                     }
                     Box(Modifier.padding(top = if (kicker != null) 3.2.dp else 0.dp)) { titleContent?.invoke() }
                 }
@@ -342,21 +357,23 @@ private fun PhoneDrawerPanel(
                         contentDescription = closeLabel,
                         modifier = Modifier
                             .focusRequester(focus)
-                            .border(1.dp, LocalPlayarrWebPalette.current.pillBorder, CircleShape),
+                            .border(1.dp, LocalPlayarrWebPalette.current.pillBorder, CircleShape)
+                            .parityShape(999f),
                         variant = PlayarrButtonVariant.Secondary,
                         containerColor = WebSurfaceSoft,
                     ) {
-                        Text("\u00D7", fontSize = 16.sp, fontWeight = FontWeight(720))
+                        Text("\u00D7", fontSize = 16.sp, fontWeight = FontWeight(720), modifier = Modifier)
                     }
                 }
             }
-            Spacer(Modifier.height(26.6.dp))
+            Spacer(Modifier.height(with(androidx.compose.ui.platform.LocalDensity.current) { webSpan(20f + 47.36f, PHONE_DRAWER_BODY_TOP_CSS) }))
             Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 content()
                 if (footer != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = footer)
                 }
             }
+        }
         }
     }
     LaunchedEffect(initialFocus, focus, inputMode) {
@@ -412,12 +429,13 @@ private fun PlayarrTvDrawer(
         val padX = if (tablet) webVw(26f, 2.5f, 46f) else 46.dp
         val padTop = if (tablet) webVu(38f, 5f, 62f) else 54.dp
         val titleSize = if (tablet) webVw(22.4f, 2f, 38.4f).value else 38.4f
-        val gap = if (tablet) webVu(22f, 2.8f, 34f) else 30.dp
+        val gap = if (tablet) webVu(22f, 2.8f, 34f) else 28.57.dp
         Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = dismiss)) {
             val shadow = Color(0x3D281A18)
             Box(
                 Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(drawerWidth)
                     .parityCaptureSurface(captureToken, captureSurface)
+                    
                     .drawBehind {
                         drawRect(
                             androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(Color.Transparent, shadow), startX = -122.dp.toPx(), endX = 0f),
@@ -425,7 +443,8 @@ private fun PlayarrTvDrawer(
                             size = androidx.compose.ui.geometry.Size(122.dp.toPx(), size.height),
                         )
                     }
-                    .background(WebSurfaceStrong.copy(alpha = 0.94f))
+                    .parityBackground("container", WebSurfaceStrong.copy(alpha = 0.94f))
+                    .semantics { paneTitle = kicker ?: closeLabel }
                     .clickable(interactionSource = null, indication = null, enabled = false) {},
             ) {
                 Column(
@@ -435,11 +454,11 @@ private fun PlayarrTvDrawer(
                         Column(Modifier.weight(1f).padding(end = 12.dp)) {
                             if (kicker != null) {
                                 val kickerSize = if (tablet) webVw(7.04f, 0.5f, 9.92f).value else 9.6f
-                                Text(kicker.uppercase(), color = if (tablet) WebInkMuted else WebInkSoft, fontSize = kickerSize.sp, lineHeight = (kickerSize * 1.5f).sp, fontWeight = FontWeight(720), letterSpacing = (0.07f * kickerSize).sp)
+                                Text(kicker.uppercase(), color = WebInkMuted, fontSize = kickerSize.sp, lineHeight = (kickerSize * 1.5f).sp, fontWeight = FontWeight(720), letterSpacing = (0.07f * kickerSize).sp)
                             }
                             androidx.compose.material3.ProvideTextStyle(
                                 androidx.compose.ui.text.TextStyle(color = WebInk, fontSize = titleSize.sp, lineHeight = (titleSize * 1.5f).sp, fontWeight = FontWeight(590), letterSpacing = (-0.055f * titleSize).sp),
-                            ) { Box(Modifier.padding(top = if (kicker != null) 4.dp else 0.dp)) { titleContent?.invoke() } }
+                            ) { Box(Modifier.padding(top = if (kicker != null) 2.6.dp else 0.dp)) { titleContent?.invoke() } }
                         }
                         if (dismissible) {
                             val source = remember { MutableInteractionSource() }
@@ -452,9 +471,10 @@ private fun PlayarrTvDrawer(
                                 contentColor = WebInk,
                                 border = BorderStroke(1.dp, io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.pillBorder),
                                 modifier = (if (tablet) Modifier.size(webVw(44f, 2.7f, 48f)) else Modifier.size(48.dp, 50.dp)).focusRequester(focus).webFocusRing(focused, offset = 2.dp)
+                                    .parityShape(999f)
                                     .semantics { contentDescription = closeLabel },
                             ) {
-                                Box(contentAlignment = Alignment.Center) { Text("\u00D7", fontSize = 26.88.sp, fontWeight = FontWeight(720)) }
+                                Box(contentAlignment = Alignment.Center) { Text("\u00D7", fontSize = 26.88.sp, fontWeight = FontWeight(720), modifier = Modifier) }
                             }
                         }
                     }
@@ -482,35 +502,42 @@ internal fun PlayarrFilterSection(title: String, content: @Composable () -> Unit
 }
 
 @Composable
-internal fun PlayarrChoice(label: String, selected: Boolean, modifier: Modifier = Modifier, icon: (@Composable (Color) -> Unit)? = null, onClick: () -> Unit) {
+internal fun PlayarrChoice(label: String, selected: Boolean, modifier: Modifier = Modifier, icon: (@Composable (Color) -> Unit)? = null, activeScale: Float = 1.025f, weight: Int = 680, lowercaseExport: Boolean = true, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     if (playarrTvDrawer()) {
+        // Layout export: web draws icon choices and the settings segments as a button around a lower-case run; plain sort and order choices are the run itself.
+        val boxed = icon != null || weight == 900
         // Web drawer segment: 56 dp, 12 dp radius, hairline border, `--surface-soft` at 64%; the active one is ink.
         Surface(
             onClick = onClick,
             interactionSource = source,
             color = if (selected) WebInk else WebSurfaceSoft.copy(alpha = 0.64f),
-            contentColor = if (selected) WebBackground else WebInkSoft,
+            contentColor = if (selected) WebBackground else WebInkMuted,
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.hairline(0.10f, 0.12f)),
             // Web `.tv-filter-choice-grid button`: min-height clamp(44, 3.6 vw, 56) and font clamp(7.68, 0.55 vw, 10.88) css px (56 / 10.56 at 1920).
-            modifier = modifier.height(webVw(44f, 3.6f, 56f)).webFocusRing(focused, radius = 12.dp, offset = 2.dp),
+            modifier = modifier.height(webVw(44f, 3.6f, 56f)).graphicsLayer { scaleX = if (selected) activeScale else 1f; scaleY = scaleX }
+                .parityBox("container", radius = 12f)
+                .then(if (boxed) Modifier.parityShape(12f) else Modifier)
+                .webFocusRing(focused, radius = 12.dp, offset = 2.dp),
         ) {
             Column(
                 Modifier.fillMaxHeight().padding(horizontal = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(if (icon == null) 0.dp else 4.dp, Alignment.CenterVertically),
+                verticalArrangement = Arrangement.spacedBy(if (icon == null) 0.dp else 6.4.dp, Alignment.CenterVertically),
             ) {
                 icon?.invoke(if (selected) WebBackground else WebInkSoft)
-                Text(if (LocalTabletDrawerCssPx.current) label.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } } else label.replaceFirstChar { it.titlecase() }, fontSize = webVw(7.68f, 0.55f, 10.88f).value.sp, lineHeight = (webVw(7.68f, 0.55f, 10.88f).value * 1.5f).sp, fontWeight = FontWeight(680), maxLines = 1)
+                Text(if (LocalTabletDrawerCssPx.current) label.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } } else label.replaceFirstChar { it.titlecase() }, fontSize = webVw(7.68f, 0.55f, 10.88f).value.sp, lineHeight = (webVw(7.68f, 0.55f, 10.88f).value * 1.5f).sp, fontWeight = FontWeight(if (icon != null) 900 else weight), maxLines = 1, modifier = if (boxed) Modifier else Modifier)
             }
         }
         return
     }
     // Web phone `.tv-segment` button: 48 px, 12 px radius, hairline border, 11.52 px / 680 capitalised; the active one is ink and 1.025x.
     val shape = RoundedCornerShape(12.dp)
-    val content = if (selected) WebSurface else WebInkSoft
+    val content = if (selected) WebBackground else WebInkMuted
+    // Layout export: icon choices and the settings segments are a button around a lower-case run; plain choices are the run itself.
+    val boxed = icon != null || weight == 900
     Surface(
         onClick = onClick,
         interactionSource = source,
@@ -519,11 +546,13 @@ internal fun PlayarrChoice(label: String, selected: Boolean, modifier: Modifier 
         shape = shape,
         border = BorderStroke(1.dp, io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.hairline(0.10f, 0.12f)),
         modifier = modifier.height(48.dp).graphicsLayer { scaleX = if (selected) 1.025f else 1f; scaleY = scaleX }
+            .parityBox("container", radius = 12f)
+            .then(if (boxed) Modifier.parityShape(12f) else Modifier)
             .webFocusRing(focused, radius = 12.dp, offset = 0.dp),
     ) {
         Column(Modifier.fillMaxHeight().padding(horizontal = 9.6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.8.dp, Alignment.CenterVertically)) {
             icon?.invoke(content)
-            Text(label.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.titlecase() } }, fontSize = 11.52.sp, lineHeight = if (icon != null) 12.7.sp else 17.28.sp, fontWeight = FontWeight(if (icon != null) 900 else 680), maxLines = 1)
+            Text(label.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } }, fontSize = 11.52.sp, lineHeight = if (icon != null) 12.7.sp else 17.28.sp, fontWeight = FontWeight(if (icon != null) 900 else 680), maxLines = 1, modifier = if (boxed) Modifier else Modifier)
         }
     }
 }
@@ -624,6 +653,9 @@ internal fun resetParityClockConsumptionMarker() {
 /** Debug builds: the route the app opens on (`parity_route` launch extra), for D-pad-only parity captures. */
 internal var parityRoute: String? = null
 
+/** Debug builds: the navigation route the app is on right now (query stripped); the layout export names it so the capture driver can check it describes the screen it asked for. */
+@Volatile internal var parityCurrentRoute: String = ""
+
 /** Debug builds with `parity_route`: state the device-parity suite driver reads back with `logcat -s PlayarrParity` (where the app is, in web terms). */
 internal fun parityLog(message: String) {
     if (parityRoute != null) android.util.Log.i("PlayarrParity", message)
@@ -668,5 +700,5 @@ internal fun PlayarrTvDrawerHeading(title: String) {
         Text(title.uppercase(), color = WebInkMuted, fontSize = size.sp, lineHeight = (size * 1.5f).sp, fontWeight = FontWeight(720), letterSpacing = (0.07f * size).sp, modifier = Modifier.semantics { heading() })
         return
     }
-    Text(title.uppercase(), color = WebInkSoft, fontSize = 9.6.sp, lineHeight = 14.4.sp, fontWeight = FontWeight(720), letterSpacing = 0.672.sp, modifier = Modifier.semantics { heading() })
+    Text(title.uppercase(), color = WebInkMuted, fontSize = 9.6.sp, lineHeight = 14.4.sp, fontWeight = FontWeight(720), letterSpacing = 0.672.sp, modifier = Modifier.semantics { heading() })
 }

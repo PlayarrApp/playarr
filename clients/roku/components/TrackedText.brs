@@ -15,8 +15,11 @@ sub onSpecChange()
     weight = spec.weight
     tracking = 0.0
     if spec.tracking <> invalid then tracking = spec.tracking
-    font = PlayarrMakeFont(weight, size)
+    m.mono = (spec.mono = true)
+    font = PlayarrMakeFont(weight, size, m.mono)
     m.measure.font = font
+    m.size = size
+    m.weight = weight
     wrapWidth = 0.0
     if spec.width <> invalid then wrapWidth = spec.width
     maxLines = 1
@@ -34,8 +37,8 @@ sub onSpecChange()
     m.used = 0
     ' Untracked text is set a whole line per Label; a clamped last line ends in an ellipsis at a word boundary, like
     ' -webkit-line-clamp.
-    wholeLines = tracking = 0
-    if wholeLines and m.overflow = true and lines.Count() > 0
+    wholeLines = false
+    if tracking = 0 and m.overflow = true and lines.Count() > 0
         last = lines[lines.Count() - 1]
         while Len(last) > 0 and lineWidth(last + "…", 0) > wrapWidth
             cut = 0
@@ -58,29 +61,88 @@ sub onSpecChange()
         else if wrapWidth > 0 and spec.horizAlign = "right"
             lineOffset = wrapWidth - lineWidth(line, tracking)
         end if
-        if wholeLines
-            glyph = nextGlyph()
-            glyph.font = font
-            glyph.text = line
-            glyph.color = ThemeColor(spec.role)
-            ThemeSetRole(glyph, spec.role)
-            glyph.translation = [lineOffset, lineIndex * lineHeight]
-            glyph.visible = true
-            line = ""
-        end if
-        for i = 1 to Len(line)
+        ' Untracked text is one Label per word, tracked text one per character, each at the web's own position.
+        i = 1
+        total = Len(line)
+        while i <= total
             ch = Mid(line, i, 1)
-            if ch <> " "
-                x = advanceOf(Left(line, i - 1)) + tracking * (i - 1)
+            if ch = " "
+                i = i + 1
+            else
+                j = i
+                if tracking = 0
+                    while j < total and Mid(line, j + 1, 1) <> " "
+                        j = j + 1
+                    end while
+                end if
+                word = Mid(line, i, j - i + 1)
+                ' Roku rounds every advance, so a word's Label ends short of or past the web's word. The last character is a Label of its
+                ' own at its web position (suffix ~t, joined to the word before it), so the run ends where the web's does.
+                parts = [{ text: word, x: advanceOf(Left(line, j)) - advanceOf(word) + tracking * (i - 1), tail: false }]
+                if tracking = 0 and spec.symbol <> true and Len(word) > 1
+                    last = Right(word, 1)
+                    parts = [{ text: Left(word, Len(word) - 1), x: parts[0].x, tail: false }, { text: last, x: advanceOf(Left(line, j)) - advanceOf(last), tail: true }]
+                end if
+                for each pp in parts
+                    pp.last = false
+                end for
+                parts[parts.Count() - 1].last = true
+                for each part in parts
+                piece = part.text
+                x = part.x
                 glyph = nextGlyph()
                 glyph.font = font
-                glyph.text = ch
-                glyph.color = ThemeColor(spec.role)
-                ThemeSetRole(glyph, spec.role)
+                glyph.width = 0
+                glyph.height = 0
+                ' The Label keeps the height the firmware lays out for its glyph run; nothing here prescribes a box, the export reads what is drawn.
+                ' The Font node is a whole pixel size: scale the Label to the web's fractional size about its top-left corner.
+                glyph.scaleRotateCenter = [0, 0]
+                glyph.scale = [PlayarrScaleFor(size), PlayarrScaleFor(size)]
+                if spec.symbol = true
+                    glyph.font = PlayarrSymbolFont(piece, size, weight)
+                end if
+                ' The font actually drawn (the bundled instance's weight, the integer pixel size the Font node takes), readable through ECP query/app-ui (node names are printed; fonts are not).
+                drawnWeight = PlayarrDrawnWeight(weight, Int(size + 0.5))
+                if m.mono then drawnWeight = 400
+                if m.mono and weight >= 600 then drawnWeight = 700
+                if spec.symbol = true then drawnWeight = PlayarrSymbolWeight(piece, weight)
+                glyph.id = "f" + Str(drawnWeight).Trim() + "s" + Str(Int(size + 0.5)).Trim()
+                ' Untracked text is set a word per Label, tracked text a character per Label: the export joins words with a space and characters directly.
+                if part.tail then
+                    glyph.id = glyph.id + "~t"
+                else if tracking = 0 then
+                    glyph.id = glyph.id + "~w"
+                else
+                    glyph.id = glyph.id + "~c"
+                end if
+                ' A space in the app's own string before this Label is stamped (`_`): the Labels hold no spaces, so the export cannot recover them from gaps.
+                if i > 1 and not part.tail and Mid(line, i - 1, 1) = " " then glyph.id = glyph.id + "_"
+                role = "text"
+                if spec.aria <> invalid and spec.aria <> "" then role = spec.aria
+                if role <> "text" then glyph.id = glyph.id + "|" + role
+                glyph.text = piece
+                ' The Label keeps the box Roku lays out for its glyph run (width and height of the font as the firmware reports them).
+                if spec.color <> invalid
+                    glyph.color = spec.color
+                    ' An explicit colour belongs to the owner (a WebLabel re-themes itself): keep the scene's theme pass off this glyph.
+                    if not glyph.hasField("themeRole") then glyph.addFields({ themeRole: "" })
+                    glyph.themeRole = "-"
+                else
+                    glyph.color = ThemeColor(spec.role)
+                    ThemeSetRole(glyph, spec.role)
+                end if
                 glyph.translation = [lineOffset + x, lineIndex * lineHeight]
+                ' The last Label of a line ends where the web's run ends: the box the firmware lays out for it (its real bounding rect, at the
+                ' web's fractional scale) is set so that its right edge is the web's advance end of the line.
+                if j = total and spec.symbol <> true and part.last = true
+                    boxWidth = glyph.boundingRect().width * PlayarrScaleFor(size)
+                    glyph.translation = [lineOffset + x + advanceOf(piece) - boxWidth, lineIndex * lineHeight]
+                end if
                 glyph.visible = true
+                end for
+                i = j + 1
             end if
-        end for
+        end while
     end for
     widest = 0.0
     for each line in lines
@@ -103,18 +165,13 @@ function nextGlyph() as Object
     return glyph
 end function
 
-' Width of `prefix` as drawn by the font (kerning included). A trailing "|" keeps trailing spaces from being trimmed.
+' Width of `prefix` as the web sets it (web advances at the real size, kerning included; fonts/NunitoSans-<w>.json).
 function advanceOf(prefix as String) as Float
-    if prefix = "" then return 0
-    m.measure.text = prefix + "|"
-    full = m.measure.boundingRect().width
-    m.measure.text = "|"
-    bar = m.measure.boundingRect().width
-    return full - bar
+    return PlayarrTextWidth(prefix, m.size, m.weight, 0, m.mono)
 end function
 
 function lineWidth(line as String, tracking as Float) as Float
-    return advanceOf(line) + tracking * Len(line)
+    return PlayarrTextWidth(line, m.size, m.weight, tracking, m.mono)
 end function
 
 ' Greedy word wrap into `width`; with `balance`, the narrowest width that keeps the same number of lines (CSS text-wrap: balance).

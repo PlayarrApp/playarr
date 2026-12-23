@@ -1,6 +1,7 @@
 sub init()
-    PlayarrFontifyTree(m.top)
-    ThemeSetRole(m.top.findNode("posterBg"), "surfaceSoft")
+    PlayarrFontifyTree(m.top, "PosterCard")
+    m.posterBg = m.top.findNode("posterBg")
+    ThemeSetRole(m.posterBg, "surfaceSoft")
     for each id in ["cornerTL", "cornerTR", "cornerBL", "cornerBR"]
         ThemeSetRole(m.top.findNode(id), "surface")
     end for
@@ -12,18 +13,19 @@ sub init()
     m.focusRingInset = 0
     m.cardContentInsetX = 0
     m.cardContentInsetY = 0
+    m.cardBody = m.top.findNode("cardBody")
     m.focusRing = m.top.findNode("focusRing")
     m.focusGlow = m.top.findNode("focusGlow")
     m.poster = m.top.findNode("poster")
     m.title = m.top.findNode("title")
     m.overlayNumber = m.top.findNode("overlayNumber")
     m.captionPrefix = m.top.findNode("captionPrefix")
-    m.overlayNumber.font = PlayarrMakeFont(600, 21)
-    m.captionPrefix.font = PlayarrMakeFont(700, 10)
     m.kind = m.top.findNode("kind")
     m.titleFont0 = m.title.font
     m.kindFont0 = m.kind.font
     m.unwatchedBadge = m.top.findNode("unwatchedBadge")
+    ThemeSetRole(m.unwatchedBadge, "brand")
+    m.unwatchedBadge.blendColor = ThemeColor("brand")
     m.progressTrack = m.top.findNode("progressTrack")
     m.progressFill = m.top.findNode("progressFill")
     m.cardRoot = m.top.findNode("cardRoot")
@@ -84,7 +86,11 @@ sub onContentChanged()
         m.cardContentInsetX = 8
         m.cardContentInsetY = 15
     end if
+    if content.colShift <> invalid then m.cardContentInsetX = m.cardContentInsetX + content.colShift
     m.cardRoot.translation = [m.cardContentInsetX, m.padTop + m.cardContentInsetY]
+    ' Numbered cards (chapters, episodes) round their art a little more than the library cards (web 13.44 px against 12).
+    m.cornerR = WebCardRadius()
+    if content.overlayNumber <> invalid and content.overlayNumber <> "" then m.cornerR = 13.44
     layoutCard(cardScale, artW, artH, listMode)
     ' A recycled grid card keeps its laid-out title position (layoutCard returns early for an unchanged scale).
     m.titleY = m.cardTitleY
@@ -112,12 +118,17 @@ sub onContentChanged()
     hasPrefix = content.captionPrefix <> invalid and content.captionPrefix <> ""
     m.captionPrefix.visible = hasPrefix
     if hasPrefix
+        m.title.setFields({ size: 11.52, tracking: -0.015 * 11.52 })
+        m.captionPrefix.tracking = 0
         m.captionPrefix.text = content.captionPrefix
-        m.title.translation = [m.captionPrefix.boundingRect().width + 8, m.titleY]
+        m.title.translation = [m.captionPrefix.textWidth + 8.8, m.titleY]
     else
+        m.title.setFields({ size: 11.9, tracking: -0.015 * 11.9 })
         m.title.translation = [m.cardTitleX, m.titleY]
     end if
     clampCardTitle(content.title, hasPrefix)
+    nameCard(content, circle, hasNumber)
+    applyCaptionFocus()
     watchState = ""
     if content.watchState <> invalid then watchState = content.watchState
     m.unwatchedBadge.visible = watchState = "unseen"
@@ -125,7 +136,7 @@ sub onContentChanged()
     if watchState = "part"
         pct = 0
         if content.progressPct <> invalid then pct = content.progressPct
-        fill = 220 * pct / 100
+        fill = m.progressTrack.width * pct / 100
         if fill < 3 then fill = 3
         m.progressFill.width = fill
     end if
@@ -143,7 +154,8 @@ sub onContentChanged()
     m.poster.SetHttpAgent(agent)
     ' Library art is 4K: ask for a bitmap decoded at 2x the card (4K textures overflow the GPU budget and some fail to load).
     m.top.findNode("circleMask").visible = circle
-    for each id in ["posterBg", "poster", "cornerTL", "cornerTR", "cornerBL", "cornerBR"]
+    m.posterBg.visible = not circle
+    for each id in ["poster", "cornerTL", "cornerTR", "cornerBL", "cornerBR"]
         m.top.findNode(id).visible = not circle
     end for
     if circle
@@ -215,11 +227,25 @@ end sub
 sub onFocusChanged()
     effective = m.top.focusPercent * m.top.activeRailFactor
     ' A drawer over the page owns focus: the cards behind it draw no focus (web keeps the ring on the drawer's control).
+    ' Caption ink follows the card's own focus, which an open drawer does not take away (web keeps the text colour).
+    inkFocus = effective
     if m.global.cardFocusOff = true then effective = 0
     shadowOpacity = effective
     if shadowOpacity > 1 then shadowOpacity = 1
     if shadowOpacity < 0 then shadowOpacity = 0
     m.focusShadow.opacity = shadowOpacity
+    applyCaptionFocus()
+    ' A focused card's caption is white (web .is-focused).
+    chapterCard = m.captionPrefix.visible and Left(m.captionPrefix.text, 2) <> "S "
+    if (inkFocus > 0.5 or chapterCard) and not m.cardListMode and not m.top.findNode("circleMask").visible
+        m.title.color = ThemeColor("cardFocusInk")
+        m.kind.color = ThemeColor("cardFocusInk")
+        m.captionPrefix.color = ThemeColor("cardFocusInk")
+    else
+        m.title.color = ThemeColor("ink")
+        m.kind.color = ThemeColor("inkMuted")
+        m.captionPrefix.color = ThemeColor("inkMuted")
+    end if
     m.restShadow.opacity = 1 - shadowOpacity
     ' Web --card-glow: a brand ring and soft glow on the focused media card (not the round cast headshots).
     ringOn = shadowOpacity > 0.5 and not m.top.findNode("circleMask").visible
@@ -230,9 +256,11 @@ sub onFocusChanged()
     artScale = 1 + (effective * cardFocusScale())
     m.liftInterp.key = [0, 1]
     m.liftInterp.keyValue = [m.cardRoot.translation, [m.cardContentInsetX, m.padTop + m.cardContentInsetY + liftY]]
-    ' Web grid cards: the art rises a further 5 px beyond the card (measured: ring box 5 px higher than the card lift alone gives).
+    ' Web grid cards: the whole card is translateY(-5px) scale(1.015) about its centre (cardRoot carries the 5 px lift), then the art scales
+    ' 1.025 about its own centre. The card scale moves the art centre by (1.015 - 1) x (art centre - card centre) = 0.015 x -29.38 / 2, where
+    ' 29.38 px is the caption block under the art (the same pivot the caption uses below).
     artExtra = 0
-    if not m.homeCardFocusStyle and m.cardScaleValue > 1 then artExtra = -5 * effective
+    if not m.homeCardFocusStyle and m.cardScaleValue > 1 then artExtra = 0.015 * (-29.38 / 2) * effective
     m.artLiftInterp.key = [0, 1]
     m.artLiftInterp.keyValue = [m.artGroup.translation, [0, artExtra]]
     m.scaleInterp.key = [0, 1]
@@ -253,14 +281,14 @@ end function
 ' so identify their focus style explicitly instead of inferring it from cardScale. The shadow bitmaps carry the web shadows.
 function cardFocusLift() as Float
     if m.homeCardFocusStyle then return 6
-    if m.cardScaleValue > 1 then return 7
+    if m.cardScaleValue > 1 then return 5
     return 6
 end function
 
 function cardFocusScale() as Float
     if m.homeCardFocusStyle then return 0.025
-    ' Web grid card: the card scales 1.015 and its art a further 1.025 (1.015 x 1.025 = 1.0402); measured ring 344 px wide on the live Movies ref.
-    if m.cardScaleValue > 1 then return 0.0402
+    ' Web grid card: the card scales 1.015 and its art a further 1.025 (1.015 x 1.025 = 1.040375).
+    if m.cardScaleValue > 1 then return 0.015 + 0.025 + 0.015 * 0.025
     return 0.025
 end function
 
@@ -309,27 +337,33 @@ end sub
 ' card has a 330 px art but still 12 px text and a 13 px dot), so nothing is scaled as a whole.
 sub layoutCard(cardScale as Float, ovW = 0.0 as Float, ovH = 0.0 as Float, listMode = false as Boolean)
     artW = 220 * cardScale
-    artH = 124 * cardScale
+    artH = artW * 9 / 16
     if ovW > 0
         artW = ovW
         artH = ovH
     end if
-    key = artW.ToStr() + ":" + artH.ToStr() + ":" + listMode.ToStr()
+    key = artW.ToStr() + ":" + artH.ToStr() + ":" + listMode.ToStr() + ":" + m.cornerR.ToStr()
     if m.laidOutScale = key then return
     m.laidOutScale = key
     m.cardListMode = listMode
-    m.top.findNode("posterBg").width = artW
-    m.top.findNode("posterBg").height = artH
+    m.posterBg.width = artW
+    m.posterBg.height = artH
     m.poster.width = artW
     m.poster.height = artH
     m.top.findNode("chapterWash").width = artW
     m.top.findNode("chapterWash").height = artH
     m.artGroup.scaleRotateCenter = [artW / 2, artH / 2]
+    cr = m.cornerR
+    for each id in ["cornerTL", "cornerTR", "cornerBL", "cornerBR"]
+        corner = m.top.findNode(id)
+        corner.width = cr
+        corner.height = cr
+    end for
     m.top.findNode("cornerTL").translation = [0, 0]
-    m.top.findNode("cornerTR").translation = [artW - 12, 0]
-    m.top.findNode("cornerBL").translation = [0, artH - 12]
-    m.top.findNode("cornerBR").translation = [artW - 12, artH - 12]
-    m.unwatchedBadge.translation = [artW - 23.5, 9.5]
+    m.top.findNode("cornerTR").translation = [artW - cr, 0]
+    m.top.findNode("cornerBL").translation = [0, artH - cr]
+    m.top.findNode("cornerBR").translation = [artW - cr, artH - cr]
+    m.unwatchedBadge.translation = [artW - 23.5, 10.56]
     m.progressTrack.translation = [0, artH - 3]
     m.progressTrack.width = artW
     ' Home RowList items reserve a 3 px inset around the art so this outer ring stays inside the item viewport.
@@ -342,7 +376,7 @@ sub layoutCard(cardScale as Float, ovW = 0.0 as Float, ovH = 0.0 as Float, listM
     gy = artH / 124.0
     if m.homeCardFocusStyle and ovW = 0
         ' card-glow.png has a 220x124 mask centred in a 400x304 canvas with
-        ' 90px margins. Home artwork is laid out at the 1.4864 card scale, so
+        ' 90px margins. Home artwork is laid out at the web card scale (--card-w / 220), so
         ' scale the full glow bitmap and its margins together to keep that mask
         ' aligned to the artwork with the generated blur proportions intact.
         glowScale = cardScale
@@ -376,14 +410,20 @@ sub layoutCard(cardScale as Float, ovW = 0.0 as Float, ovH = 0.0 as Float, listM
         m.focusShadow.height = 304 * gy
     end if
     titleGap = 9.9
-    if cardScale > 1 then titleGap = 11.5
+    kindGap = 19.5
+    ' Web-sized cards (Home rails, library grids): the copy gap and the kind line follow the card CSS.
+    if cardScale > 1
+        titleGap = WebCardCopyGap()
+        kindGap = WebCardKindOffset()
+    end if
+    m.cardKindGap = kindGap
     m.titleY = artH + titleGap
     m.cardTitleY = m.titleY
-    m.cardTitleX = 0
+    m.cardTitleX = 1.94
     m.cardArtW = artW
-    m.title.translation = [0, m.titleY]
-    m.title.width = artW
-    m.kind.translation = [0, artH + titleGap + 19.5]
+    m.title.translation = [1.94, m.titleY]
+    m.title.width = artW - 3.9
+    m.kind.translation = [1.94, artH + titleGap + kindGap]
     m.kind.width = artW
     if listMode
         ' Web list row: the art on the left, the title and the genre line centred beside it.
@@ -399,8 +439,8 @@ sub layoutCard(cardScale as Float, ovW = 0.0 as Float, ovH = 0.0 as Float, listM
         m.title.font = m.titleFont0
         m.kind.font = m.kindFont0
     end if
-    m.overlayNumber.translation = [artW - 70, artH - 39]
-    m.captionPrefix.translation = [0, artH + 12]
+    m.overlayNumber.translation = [artW - 70 - 0.6, artH - 36.6]
+    m.captionPrefix.translation = [0, artH + 14.5]
 end sub
 
 ' Web .tv-title-card-copy strong: one line, text-overflow ellipsis at the card's width.
@@ -421,4 +461,56 @@ sub clampCardTitle(text as String, hasPrefix as Boolean)
         end while
     end if
     m.title.width = fixedWidth
+end sub
+
+
+' A focused grid card is scaled 1.015 as a whole and lifted 5 px: its caption follows (web .tv-title-card:focus).
+sub applyCaptionFocus()
+    effective = m.top.focusPercent * m.top.activeRailFactor
+    if m.global.cardFocusOff = true then effective = 0
+    if effective > 1 then effective = 1
+    if effective < 0 then effective = 0
+    ' The first and last 10 % of the focus transition (0.5 px of lift) are invisible; snapping it keeps the caption box from depending on when the capture lands.
+    if effective < 0.1 then effective = 0
+    if effective > 0.9 then effective = 1
+    m.title.scale = [1, 1]
+    m.kind.scale = [1, 1]
+    ' A caption that was lifted returns to its rest position when focus ends (the lifted translation must not outlive the focus).
+    if m.captionLifted = true and effective = 0
+        m.title.translation = [m.cardTitleX, m.titleY]
+        m.kind.translation = [m.cardTitleX, m.titleY + m.cardKindGap]
+        m.captionLifted = false
+    end if
+    if m.cardScaleValue > 1 and m.homeCardFocusStyle <> true and m.cardListMode <> true and m.cardArtW <> invalid and m.cardArtW > 0 and effective > 0
+        m.captionLifted = true
+        k = 1 + 0.015 * effective
+        cx = m.cardArtW / 2
+        cy = (m.posterBg.height + 29.38) / 2
+        lift = 0
+        m.title.scale = [k, k]
+        m.title.translation = [cx + (m.cardTitleX - cx) * k, cy + (m.titleY - cy) * k + lift]
+        m.kind.scale = [k, k]
+        m.kind.translation = [cx + (m.cardTitleX - cx) * k, cy + (m.titleY + m.cardKindGap - cy) * k + lift]
+    end if
+end sub
+
+' What the card is for assistive tech: the link over art and caption, the art container (corner radius of the drawn masks), the
+' unwatched dot and the progress track. ECP query/app-ui prints a node's id, so the semantics ride on it as `a11y|role|radius|name`.
+sub nameCard(content as Object, circle as Boolean, hasNumber as Boolean)
+    if circle then return
+    linkName = ""
+    if content.linkName <> invalid and content.linkName <> ""
+        linkName = content.linkName
+    else if m.homeCardFocusStyle and m.kind.visible
+        linkName = content.title + " " + m.kind.text
+    else
+        linkName = "Open " + content.title
+    end if
+    ' The link is a Group around the art and caption: it paints no corner of its own, so it declares none (the art container carries the mask).
+    linkRadius = 0
+    m.cardBody.id = "a11y|link|" + linkRadius.ToStr() + "|" + linkName
+    m.posterBg.id = "a11y|container|" + m.top.findNode("cornerTL").width.ToStr() + "|"
+    m.unwatchedBadge.id = "a11y|img|6.5|Unwatched"
+    A11yStamp(m.unwatchedBadge, true)
+    m.progressTrack.id = "a11y|img|0|"
 end sub

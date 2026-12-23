@@ -26,10 +26,12 @@ internal sealed class ProfilesScreen : IPage
     {
         _env = env; _t = env.Theme;
         _root.Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight);
-        _root.BackgroundColor = Ui.C(_t.Bg);
+        // .profiles-page background (global.css 7427-7512: brand glow over the 145deg surface-to-bg wash, plus the two ::before edge fades) as the one opaque
+        // 1920x1080 image evaluated from that CSS (the web's own generate-gradient-assets profilesImage), drawn 1:1 behind everything
+        _root.Add(Sem.Tag(Sem.Overlay(new ImageView(Ui.ResPath($"gradients/profiles-bg-{_t.Name}-1920x1080.png")) { PositionX = 0, PositionY = 0, Size = new Size(TizenClient.DesignWidth, TizenClient.DesignHeight), SynchronousLoading = true }), "container"));
         _root.Add(new ImageView(Ui.ResPath("logo.png")) { PositionX = 60.6f, PositionY = 60.2f, Size = new Size(42, 42) });
-        _root.Add(Ui.Text("Profiles", 0, 162, 10.368f, 800, _t.BrandInk, 1920, 15.552f, HorizontalAlignment.Center, upper: true, spacing: 1.35f));
-        _root.Add(Ui.Text("Who’s watching?", 0, 184.8f, 80.64f, 500, _t.Ink, 1920, 76.6f, HorizontalAlignment.Center, spacing: -5.8f));
+        _root.Add(Ui.Text("Profiles", 0, 162, 10.368f, 800, _t.BrandInk, 1920, 15.552f, HorizontalAlignment.Center, upper: true, spacing: 0.13f * 10.368f));
+        _root.Add(Sem.Tag(Ui.Text("Who’s watching?", 0, 184.8f, 80.64f, 500, _t.Ink, 1920, 76.6f, HorizontalAlignment.Center, spacing: -0.072f * 80.64f), "heading"));
         _root.Add(_body);
         AddDropdown(1551.8f, 144, _t.Name == "dark" ? "Dark" : "Light", "theme", () => _env.SetTheme(_t.Name == "dark" ? "light" : "dark"));
         AddDropdown(1709.8f, 168, "Auto", "language", () => { });
@@ -67,8 +69,6 @@ internal sealed class ProfilesScreen : IPage
             }
         }
         AddAdd(left + profiles.Count * Pitch);
-        AddPill(48, 1003.6f, 123, "Check for updates", null, "check for updates", () => { });
-        AddPill(1784.5f, 1003.6f, 87.5f, "Clients  →", null, "clients", () => { });
         _focus.Set(Math.Max(0, currentIndex));
     }
 
@@ -77,6 +77,7 @@ internal sealed class ProfilesScreen : IPage
     {
         var box = Ui.Box(x, 49.7f, w, 48, _t.Bg, 0);
         box.BorderlineWidth = 1; box.BorderlineColor = Ui.LineA(_t, 0.23f);
+        Sem.Tag(box, "button", label == "theme" ? $"Theme: {text}" : text);
         box.Add(Ui.Icon(label == "theme" ? "sun" : "sites", 19.4f, 16, 16, _t.InkMuted));
         box.Add(Ui.Text(text, 45, 15.3f, 11.52f, 700, _t.Ink, w - 80, 17.3f));
         box.Add(Ui.Icon("chevron-down", w - 32, 18, 12, _t.InkMuted));
@@ -87,62 +88,74 @@ internal sealed class ProfilesScreen : IPage
 
     private void AddAvatar(float x, string name, string sub, string preset, string label, bool selectable, Action select)
     {
-        var holder = new View { PositionX = x, PositionY = CircleY, Size = new Size(Circle, Circle + 120) };
-        var art = new ImageView(Ui.ResPath($"avatars/{preset}.png")) { Size = new Size(Circle, Circle), CornerRadius = Circle / 2 };
-        art.BorderlineWidth = 1; art.BorderlineColor = Ui.LineA(_t, 0.15f);
-        var ring = Ring.Make(Circle, Circle, Circle / 2, new Rgba(1, 1, 1)); ring.Show(false);
+        var holder = new View { PositionX = x, PositionY = CircleY, Size = new Size(Circle, 301.63f) }; // web: the card is the circle and its two caption lines
+        // web .profile-avatar: the circle carries the gradient plate and the border, the artwork sits inside it at 86 %
+        var artSize = (Circle - 2f) * 0.86f; // the artwork group is 86 % of the 100-unit plate (shared avatar SVG scale 0.86) inside the 1 px border
+        var art = new ImageView(Ui.ResPath($"avatars/art-{preset}.png")) { PositionX = (Circle - artSize) / 2, PositionY = (Circle - artSize) / 2, Size = new Size(artSize, artSize) };
+        var cardFocused = false;
+        float nameBase = 0, subBase = 0;
+        var (ring, glow) = Widgets.RailRing(_t, Circle, Circle, Circle / 2);
         var nameL = Ui.Text(name, 0, Circle + 8.4f, 17.28f, 700, _t.Ink, Circle, 25.92f, HorizontalAlignment.Center);
-        var subL = Ui.Text(sub, 0, Circle + 42.3f, 9.408f, 600, _t.InkMuted, Circle, 14.112f, HorizontalAlignment.Center, upper: true, spacing: 0.42f);
-        var disc = new View { Size = new Size(Circle, Circle) };
+        var subL = Ui.Text(sub, 0, Circle + 42.3f, 9.408f, 690, _t.InkMuted, Circle, 14.112f, HorizontalAlignment.Center, upper: true, spacing: 0.42f);
+        var disc = new View { Size = new Size(Circle, Circle), CornerRadius = Circle / 2, BorderlineWidth = 1, BorderlineColor = Ui.LineA(_t, 0.15f), BackgroundImage = Ui.ResPath($"avatars/plate-{preset}.png") };
+        Sem.Tag(disc, "container");
         disc.Add(art); disc.Add(ring);
-        holder.Add(disc); holder.Add(nameL); holder.Add(subL);
+        nameBase = nameL.PositionY; subBase = subL.PositionY;
+        holder.Add(glow); holder.Add(disc); holder.Add(nameL); holder.Add(subL);
+        Sem.Tag(holder, "button", label);
         if (!selectable) holder.Opacity = 0.55f;
         _body.Add(holder);
         if (!selectable) return;
         _focus.Items.Add(new Focusable
         {
             Rect = () => new Box(x, CircleY, Circle, Circle), Label = label.ToLowerInvariant(), Select = select,
-            Style = f => { disc.Scale = f ? new Vector3(1.08f, 1.08f, 1) : new Vector3(1, 1, 1); disc.PositionY = f ? -9.4f : 0; ring.Show(f); },
+            Style = f =>
+            {
+                cardFocused = f;
+                // web: the whole card scales 1.045 about its centre and lifts 8 px; the circle grows a further 3.5 % inside it
+                holder.Scale = f ? new Vector3(1.045f, 1.045f, 1) : new Vector3(1, 1, 1); holder.PositionY = CircleY + (f ? -8 : 0);
+                disc.Scale = glow.Scale = f ? new Vector3(1.035f, 1.035f, 1) : new Vector3(1, 1, 1);
+                ring.Show(f); glow.Show(f); },
         });
     }
 
     private void AddAdd(float x)
     {
-        var holder = new View { PositionX = x, PositionY = CircleY, Size = new Size(Circle, Circle + 120) };
-        // web .profile-card-add: the brand wash, sampled from the web capture (top to bottom); the soft top-left highlight is not drawn
-        var wash = _t.Name == "dark"
-            ? Ui.Gradient(0, 0, Circle, Circle, false, (0f, Rgba.Of(84, 36, 52, 1f)), (1f, Rgba.Of(145, 40, 76, 1f)))
-            : Ui.Gradient(0, 0, Circle, Circle, false, (0f, Rgba.Of(234, 188, 198, 1f)), (1f, Rgba.Of(188, 82, 113, 1f)));
-        wash.CornerRadius = Circle / 2;
-        wash.BorderlineWidth = 1; wash.BorderlineColor = Ui.LineA(_t, 0.15f);
-        var disc = new View { Size = new Size(Circle, Circle) };
-        disc.Add(wash);
-        disc.Add(Ui.Text("+", 0, 64.4f, 76.8f, 400, _t.InkSoft, Circle, 115.2f, HorizontalAlignment.Center));
-        var ring = Ring.Make(Circle, Circle, Circle / 2, new Rgba(1, 1, 1)); ring.Show(false);
+        var holder = new View { PositionX = x, PositionY = CircleY, Size = new Size(Circle, 301.63f) };
+        // web .profile-add: --profile-colour-start is color-mix(in srgb, var(--surface-strong) 84%, var(--brand)); the end is the .profile-avatar fallback #a82655;
+        // the plate is linear-gradient(145deg, start, end). The soft top-left radial highlight is not drawn.
+        Rgba Mix(Rgba a, Rgba b, float wa) => new(a.R * wa + b.R * (1 - wa), a.G * wa + b.G * (1 - wa), a.B * wa + b.B * (1 - wa), 1f);
+        var wash = Ui.DiagonalGradient(0, 0, Circle, Circle, 145f, (0f, Mix(_t.SurfaceStrong, _t.Brand, 0.84f)), (1f, Rgba.Hex(0xa82655)));
+        var disc = new View { Size = new Size(Circle, Circle), CornerRadius = Circle / 2, BorderlineWidth = 1, BorderlineColor = Ui.LineA(_t, 0.15f), BackgroundImage = ((ImageView)wash).ResourceUrl }; // web: a painted circle, the wash is its background
+        Sem.Tag(disc, "container");
+        disc.Add(Ui.Text("+", 0, 64.4f, 76.8f, 300, _t.InkSoft, Circle, 115.2f, HorizontalAlignment.Center));
+        var (ring, glow) = Widgets.RailRing(_t, Circle, Circle, Circle / 2);
         disc.Add(ring);
-        holder.Add(disc);
+        holder.Add(glow); holder.Add(disc); // the glow sits behind the painted circle (the circle is opaque, so it only shows outside)
+        Sem.Tag(holder, "button", "Sign in Add another profile");
         holder.Add(Ui.Text("Sign in", 0, Circle + 8.4f, 17.28f, 700, _t.InkSoft, Circle, 25.92f, HorizontalAlignment.Center));
-        holder.Add(Ui.Text("Add another profile", 0, Circle + 42.3f, 9.408f, 600, _t.InkMuted, Circle, 14.112f, HorizontalAlignment.Center, upper: true, spacing: 0.42f));
+        holder.Add(Ui.Text("Add another profile", 0, Circle + 42.3f, 9.408f, 690, _t.InkMuted, Circle, 14.112f, HorizontalAlignment.Center, upper: true, spacing: 0.42f));
         _body.Add(holder);
         _focus.Items.Add(new Focusable
         {
             Rect = () => new Box(x, CircleY, Circle, Circle), Label = "sign in, add another profile",
             Select = () => _env.SignOut(),
-            Style = f => { disc.Scale = f ? new Vector3(1.08f, 1.08f, 1) : new Vector3(1, 1, 1); ring.Show(f); },
+            Style = f => { holder.Scale = f ? new Vector3(1.045f, 1.045f, 1) : new Vector3(1, 1, 1); holder.PositionY = CircleY + (f ? -8 : 0); disc.Scale = glow.Scale = f ? new Vector3(1.035f, 1.035f, 1) : new Vector3(1, 1, 1); ring.Show(f); glow.Show(f); },
         });
     }
 
     private void AddPill(float x, float y, float w, string text, string? icon, string label, Action select, bool round = false)
     {
-        var box = Ui.Box(x, y, w, 44, new Rgba(_t.SurfaceStrong.R, _t.SurfaceStrong.G, _t.SurfaceStrong.B, 0.78f), 22);
+        var box = Ui.Box(x, y, w, 44, _t.SurfaceStrong.Mixed(0.78f), 22);
         box.BorderlineWidth = 1; box.BorderlineColor = Ui.LineA(_t, 0.075f);
+        if (y < 900) Sem.Tag(box, "button", icon == "signout" ? "Sign out " + label[..^" sign out".Length] : label);
         if (icon == "signout")
         {
-            box.Add(Ui.Icon("log-out", 18, 15, 14, _t.InkSoft));
+            box.Add(Ui.Icon("log-out", 17, 13, 18, _t.InkSoft));
             box.Add(Ui.Text(text, 42, 13.9f, 10.752f, 700, _t.InkSoft, w - 42, 16.128f));
         }
-        else if (text.Length > 0) box.Add(Ui.Text(text, 0, 13.9f, 10.752f, 700, _t.InkSoft, w, 16.128f, HorizontalAlignment.Center));
-        else box.Add(Ui.Icon("settings", 14, 14, 16, _t.Brand));
+        else if (text.Length > 0) { var tl = Ui.Text(text, 0, 13.9f, 10.752f, 700, _t.InkSoft, w, 16.128f, HorizontalAlignment.Center); box.Add(tl); }
+        else box.Add(Ui.Icon("settings", 13, 13, 18, _t.Brand));
         var ring = Ring.Make(w, 44, 22, new Rgba(1, 1, 1)); ring.Show(false);
         box.Add(ring);
         _body.Add(box);

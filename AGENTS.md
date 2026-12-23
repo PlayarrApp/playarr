@@ -82,8 +82,7 @@ This repository is public: every workflow job runs on a GitHub-hosted runner (`u
 
 ## Merging
 
-PRs target `integration/parity`; the coordinator batches `integration/parity` into `main` with a merge commit
-once `ci-required` is green. Agents do not merge, and there is no `ready` label.
+PRs target `main` directly. The `ci-required` ruleset protects `main` and must pass before a merge. The `integration/parity` branch is retired. Agents do not merge PRs, and this repository uses no `ready` label.
 
 ## Changelog
 

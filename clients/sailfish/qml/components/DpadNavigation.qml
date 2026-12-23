@@ -238,11 +238,12 @@ Item {
         else if (route === "main") route = page.section === "home" ? "/" : page.section === "calendar" ? "/calendar?view=" + Api.setting("cal.mode", "agenda") : "/" + (page.section || "")
         else if (route === "player") route = "/player/" + page.mediaFileId
         else if (route === "filters") route = "/movies?panel=filters"
+        else if (route === "calendar-link") route = "/calendar?panel=link"
         else if (route === "link" || route === "") route = "__unknown__"
         else route = "/" + route
         console.log("PARITY|screen|" + route)
         if (!focus) return
-        var label = focus.parityLabel || (focus.work && (focus.work.deckTitle || focus.work.title)) || focus.text || focus.objectName || focus.accessibleName || focus.title || ""
+        var label = focus.Accessible.name || (focus.work && (focus.work.deckTitle || focus.work.title)) || focus.text || focus.objectName || focus.accessibleName || focus.title || ""
         if (focus.objectName.indexOf("parity-nav-") === 0) label = focus.objectName.slice("parity-nav-".length)
         if (focus.objectName === "parity-player-play") label = page.engine.playbackState === 1 ? "pause" : "play"
         if (focus.objectName === "parity-player-seek") label = "seek"

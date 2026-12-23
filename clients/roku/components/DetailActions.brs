@@ -53,49 +53,77 @@ sub buildTiles()
             ThemeSetRole(fill, "surfaceStrong", 199)
         end if
         m.tilesGroup.AppendChild(fill)
-        x = t.x
+        fill.id = tileSemantics(t)
+        A11yStamp(fill, true)
         ic = invalid
         plus = invalid
+        ' Web (global.css .tv-detail-play / .tv-detail-playback-settings): a glyph, the CSS gap, then the label, centred as a group in the
+        ' pill. The glyph advance is the symbol font's own (hmtx units over unitsPerEm 2048: play 1575, sliders mark 1836) or Nunito Sans's
+        ' plus; the gap is 0.65rem on the play pill and 0.55rem on the others.
+        ' Font sizes are the CSS values: the pill's clamp(0.54rem, 0.62 * --vw, 0.78rem) and clamp(0.5rem, 0.58 * --vw, 0.72rem), the glyph span 0.85em (play) or 1.15em.
+        playFont = WebClamp(8.64, 0.62 * WebVw(), 12.48)
+        settingsFont = WebClamp(8.0, 0.58 * WebVw(), 11.52)
+        glyphSize = 1.15 * settingsFont
+        gw = PlayarrTextWidth("+", glyphSize, 400, 0)
+        if t.icon = "nav-playlists.png" then gw = 1836 * glyphSize / 2048
+        if t.icon = "player-play.png"
+            glyphSize = 0.85 * playFont
+            gw = 1575 * glyphSize / 2048
+        end if
+        labelSize = settingsFont
+        if t.primary or t.ink = true then labelSize = playFont
+        lw = PlayarrTextWidth(t.text, labelSize, 700, 0)
+        gap = 0.55 * 16.0
+        if t.ink = true then gap = 0.65 * 16.0
+        startX = t.x + (t.w - (gw + gap + lw)) / 2
+        centreY = t.y + t.h / 2
+        glyphRole = "brandInk"
+        labelRole = "ink"
+        if t.primary
+            glyphRole = "playerInk"
+            labelRole = "playerInk"
+        end if
+        if t.ink = true
+            glyphRole = "bg"
+            labelRole = "bg"
+        end if
         if t.icon <> ""
-            ic = CreateObject("roSGNode", "Poster")
-            ic.uri = "pkg:/images/" + t.icon
-            ic.width = 16
-            ic.height = 16
-            ic.translation = [t.x + 34, t.y + t.h / 2 - 8]
-            roleName = "brandInk"
-            if t.primary then roleName = "playerInk"
-            if t.ink = true then roleName = "bg"
-            ic.blendColor = ThemeColor(roleName)
-            ThemeSetRole(ic, roleName)
+            ' The web draws these glyphs as text: play from the symbol font, the sliders mark for Playback.
+            ch = "☷"
+            if t.icon = "player-play.png" then ch = "▶"
+            ' The glyph's span is a flex item one Nunito Sans line (PlayarrContentHeight) tall, centred on the pill; the web baseline falls
+            ' Int(1.011 em + 0.5) below its top. The native symbol Label's baseline is its integer-size font ascent (hhea 1901 / 2048) below its top.
+            rectH = PlayarrContentHeight(glyphSize)
+            nativeAscent = (1901 * Int(glyphSize + 0.5) + 2047) \ 2048
+            ic = CreateObject("roSGNode", "WebLabel")
+            ic.setFields({ size: glyphSize, weight: 400, symbol: true })
+            ic.text = ch
+            ic.color = ThemeColor(glyphRole)
+            ThemeSetRole(ic, glyphRole)
+            ic.translation = [startX, centreY - rectH / 2 + Int(1.011 * glyphSize + 0.5) - nativeAscent]
             m.tilesGroup.AppendChild(ic)
         else
-            plus = CreateObject("roSGNode", "Label")
+            plus = CreateObject("roSGNode", "WebLabel")
+            plus.setFields({ size: glyphSize, weight: 400 })
             plus.text = "+"
-            plus.font = PlayarrMakeFont(400, 13)
             plus.color = ThemeColor("brandInk")
             ThemeSetRole(plus, "brandInk")
-            plus.translation = [t.x + 20, t.y + t.h / 2 - 11]
+            plus.translation = [startX, centreY - PlayarrContentHeight(glyphSize) / 2]
             m.tilesGroup.AppendChild(plus)
         end if
-        label = CreateObject("roSGNode", "Label")
+        label = CreateObject("roSGNode", "WebLabel")
+        label.setFields({ size: labelSize, weight: 700, height: 16 })
         label.text = t.text
-        label.font = PlayarrMakeFont(700, 12)
-        roleName = "ink"
-        if t.primary then roleName = "playerInk"
-        if t.ink = true then roleName = "bg"
-        label.color = ThemeColor(roleName)
-        ThemeSetRole(label, roleName)
-        ' Web centres the glyph and label in the pill: the glyph sits 18 px (icon) or 17 px (plus) before the label.
-        lead = 17
-        if t.icon <> "" then lead = 18
-        startX = t.x + (t.w - (lead + label.boundingRect().width)) / 2
-        label.translation = [startX + lead, t.y + t.h / 2 - 9]
-        if ic <> invalid
-            ic.translation = [startX, t.y + t.h / 2 - 8]
-        else
-            plus.translation = [startX, t.y + t.h / 2 - 11]
-        end if
+        label.color = ThemeColor(labelRole)
+        ThemeSetRole(label, labelRole)
+        label.translation = [startX + gw + gap, centreY - PlayarrContentHeight(labelSize) / 2]
         m.tilesGroup.AppendChild(label)
+        t.gw = gw
+        t.gap = gap
+        t.startX = startX
+        t.glyphSize = glyphSize
+        t.labelSize = labelSize
+        t.lw = lw
         ring = CreateObject("roSGNode", "Poster")
         ring.uri = "pkg:/images/round-ring-r32.9.png"
         ring.translation = [t.x - 3, t.y - 3]
@@ -131,6 +159,7 @@ sub applyFocus()
         t = specFor(key.toInt())
         if t <> invalid and t.ink = true
             hot = on and key = m.focusIdx.ToStr()
+            t.hot = hot
             fillRole = "ink"
             textRole = "bg"
             if hot
@@ -140,10 +169,11 @@ sub applyFocus()
             part = m.parts[key]
             part.fill.blendColor = ThemeColor(fillRole)
             ThemeSetRole(part.fill, fillRole)
+            A11yStamp(part.fill, true)
             part.label.color = ThemeColor(textRole)
             ThemeSetRole(part.label, textRole)
             if part.icon <> invalid
-                part.icon.blendColor = ThemeColor(textRole)
+                part.icon.color = ThemeColor(textRole)
                 ThemeSetRole(part.icon, textRole)
             end if
         end if
@@ -205,3 +235,26 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     end if
     return false
 end function
+
+
+' What the tile is for assistive tech, as `a11y|role|radius|name` on the drawn pill (ECP prints ids).
+function tileSemantics(t as Object) as String
+    title = m.top.workTitle
+    if t.icon = "nav-playlists.png" then return "a11y|button|999|Playback settings for " + title
+    if t.primary or t.ink = true
+        if m.top.layoutKind = "series" then return "a11y|button|999|" + t.text + " " + title
+        return "a11y|link|999|Play " + title
+    end if
+    return "a11y|button|999|" + t.text
+end function
+
+sub onWorkTitle()
+    if m.parts = invalid then return
+    for each key in m.parts
+        t = specFor(key.toInt())
+        if t <> invalid
+            m.parts[key].fill.id = tileSemantics(t)
+            A11yStamp(m.parts[key].fill, true)
+        end if
+    end for
+end sub

@@ -24,11 +24,14 @@ fn rail_row(children: impl IntoIterator<Item = gtk4::Button>, selected: bool) ->
     let row = gtk4::Box::new(gtk4::Orientation::Horizontal, 12);
     row.set_margin_start(16);
     row.set_margin_end(16);
+    // The captions hang below the cards, as the web's do; the scroller keeps room for them.
+    row.set_margin_bottom(12);
     let mut cards = Vec::new();
     let mut selected_card = None;
     for c in children {
         if selected && cards.is_empty() {
             selected_card = Some(c.clone());
+            super::cards::mark_lead(&c);
         }
         row.append(&c);
         cards.push(c);
@@ -77,6 +80,7 @@ fn section(title: &str, row: RailRow) -> FocusSection {
     content.append(
         &gtk4::Label::builder()
             .label(title)
+            .accessible_role(gtk4::AccessibleRole::Heading)
             .css_classes(["pa-rail-title"])
             .xalign(0.0)
             .margin_start(16)
@@ -282,6 +286,12 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images) -> gtk4::Widget {
         .valign(gtk4::Align::Start)
         .build();
     edge.set_size_request(-1, 340);
+    // The web's rail surface: a frosted gradient under the rails, from below the header to the bottom.
+    let frost = gtk4::Box::builder()
+        .css_classes(["pa-rail-frost"])
+        .margin_top(72)
+        .can_target(false)
+        .build();
     let scroll = gtk4::ScrolledWindow::builder()
         .child(&page)
         .hscrollbar_policy(gtk4::PolicyType::Never)
@@ -290,6 +300,7 @@ pub fn build(app: Rc<App>, client: Client, imgs: Images) -> gtk4::Widget {
     let overlay = gtk4::Overlay::builder().child(&backdrop).build();
     overlay.add_overlay(&edge);
     overlay.add_overlay(&wash);
+    overlay.add_overlay(&frost);
     overlay.add_overlay(&scroll);
     scroll.add_css_class("pa-transparent");
     let reload = Rc::new(move |app: Rc<App>| load(&page, &backdrop, app, client.clone(), imgs.clone()));
@@ -356,7 +367,7 @@ fn load(page: &gtk4::Box, backdrop: &gtk4::Picture, app: Rc<App>, client: Client
             };
             // Touch parity: the web touch refs show no resting ring; the halo follows real focus only.
             let mut initial_selection = false;
-            let mut focus_sections = Vec::new();
+            let mut focus_sections: Vec<FocusSection> = Vec::new();
             let mut art_set = false;
             let mut set_art = |w: &Work| {
                 if !art_set {
@@ -426,10 +437,18 @@ fn load(page: &gtk4::Box, backdrop: &gtk4::Picture, app: Rc<App>, client: Client
                             })
                             .collect();
                         let section = section(&title, rail_row(cards, selected));
+                        // The web's rail pitch is 217.56 css px; whole px give 217, so the second rail takes one more.
+                        if focus_sections.len() == 1 {
+                            section.widget.set_margin_top(1);
+                        }
                         page.append(&section.widget);
                         focus_sections.push(section);
                     }
                 }
+            }
+            // The web draws the first card focused (white caption); a touch screen shows no ring.
+            if let Some(first) = focus_sections.first().and_then(|s| s.cards.first()) {
+                super::cards::mark_lead(first);
             }
             // Capture hook `rail-end:<n>`: focus the last card of rail n (0 = the first), so a capture sees its ring at the edge.
             let last_cards: Vec<_> = focus_sections

@@ -28,6 +28,8 @@ namespace Playarr.Xbox.Views
         private readonly Grid _root;
         private readonly Grid _content = new Grid();
         private readonly Button _rangeButton;
+        private readonly Button _todayButton;
+        private bool _todayFocused;
         private readonly HashSet<string> _types = new HashSet<string>(StringComparer.Ordinal);
         private readonly HashSet<string> _statuses = new HashSet<string>(StringComparer.Ordinal);
         private bool _monitoredOnly;
@@ -35,70 +37,48 @@ namespace Playarr.Xbox.Views
 
         /// <summary>The open view; read by the parity trace.</summary>
         internal CalendarView View => _view;
-        private DateTime _anchor = DateTime.Today;
+        private DateTime _anchor = ParityClock.Today;
         private IList<CalendarEntry> _entries = new List<CalendarEntry>();
         private int _loadVersion;
 
         public CalendarPage()
         {
             InitializeComponent();
+            Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
             _root = RootGrid;
             _root.Children.Add(_content);
-            Ui.PageHeader(_root, "Calendar", null, () => App.Navigation.GoBack());
+            var header = Ui.PageHeader(_root, "Calendar", null, () => App.Navigation.GoBack());
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(header.Back, "Back to home"); // the web names it with a lower-case home here
 
             var controls = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
-                Spacing = 10,
+                Spacing = 15.6,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, 51, 80, 0),
+                Margin = new Thickness(0, 56.16, 76.8, 0),
             };
-            _rangeButton = Ui.Pill(string.Empty, null);
+            _rangeButton = HeaderPill(string.Empty, null, 0);
             var picker = new MenuFlyout();
             foreach (var (label, view) in new[] { ("Agenda", CalendarView.Agenda), ("Week", CalendarView.Week), ("Month", CalendarView.Month) })
             {
                 var item = new MenuFlyoutItem { Text = label };
-                item.Click += (s, e) => { _view = view; _anchor = DateTime.Today; Load(); };
+                item.Click += (s, e) => { _view = view; _anchor = ParityClock.Today; Load(); };
                 picker.Items.Add(item);
             }
 
             _rangeButton.Flyout = picker;
             controls.Children.Add(_rangeButton);
-            controls.Children.Add(Ui.RoundButton("", () => { _anchor = CalendarRules.Step(_view, _anchor, -1); Load(); }));
-            controls.Children.Add(Ui.Pill("Today", () => { _anchor = DateTime.Today; Load(); }, 90));
-            controls.Children.Add(Ui.RoundButton("", () => { _anchor = CalendarRules.Step(_view, _anchor, 1); Load(); }));
+            controls.Children.Add(ArrowButton("\u2190", () => { _anchor = CalendarRules.Step(_view, _anchor, -1); Load(); }));
+            _todayButton = HeaderPill("Today", () => { _anchor = ParityClock.Today; Load(); }, 90);
+            controls.Children.Add(_todayButton);
+            controls.Children.Add(ArrowButton("\u2192", () => { _anchor = CalendarRules.Step(_view, _anchor, 1); Load(); }));
             _root.Children.Add(controls);
 
-            var linkButton = new Button
-            {
-                Width = 58,
-                Height = 70,
-                Margin = new Thickness(0, 151, 14, 0),
-                Padding = new Thickness(0),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                CornerRadius = new CornerRadius(12),
-                Background = Ui.Res("PlayarrSurface"),
-                BorderBrush = Ui.Res("PlayarrLine"),
-                BorderThickness = new Thickness(1),
-                Content = new StackPanel
-                {
-                    Spacing = 8,
-                    Children =
-                    {
-                        new FontIcon { Glyph = "\uE734", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15 },
-                        new TextBlock { Text = "Calendar link", FontSize = 8.5, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.WrapWholeWords, TextAlignment = TextAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center },
-                    },
-                },
-                FocusVisualPrimaryBrush = Theme.FocusRing,
-                FocusVisualPrimaryThickness = new Thickness(3),
-                FocusVisualSecondaryThickness = new Thickness(0),
-            };
-            linkButton.Click += (s, e) => CalendarLinkPanel.Open(_root);
+            var linkButton = Ui.ActionTile(BellIcon(), "Calendar link", 151.19, () => CalendarLinkPanel.Open(_root));
             _root.Children.Add(linkButton);
 
-            var filtersButton = Ui.ActionTile(Ui.FiltersIcon(), "Filters", 237, OpenFilters);
+            var filtersButton = Ui.ActionTile(Ui.FiltersIcon(), "Filters", 236.14, OpenFilters);
             _root.Children.Add(filtersButton);
         }
 
@@ -111,6 +91,42 @@ namespace Playarr.Xbox.Views
             }
 
             Load();
+        }
+
+        /// <summary>The web's header pill: bold muted text on the strong surface.</summary>
+        private static Button HeaderPill(string text, Action? onClick, double minWidth)
+        {
+            var pill = Ui.Pill(text, onClick, minWidth);
+            pill.Padding = new Thickness(21, 0, 21, 0);
+            pill.Background = new SolidColorBrush(Colors.Transparent);
+            pill.Content = Ui.Text(text, 14.72, new FontWeight { Weight = 720 }, "PlayarrInkSoft");
+            return pill;
+        }
+
+        /// <summary>The web's round period arrow: the text arrow in the muted ink.</summary>
+        private static Button ArrowButton(string arrow, Action onClick)
+        {
+            var button = Ui.RoundButton(string.Empty, onClick);
+            button.Background = new SolidColorBrush(Colors.Transparent);
+            LayoutExport.Named(button, arrow == "\u2190" ? "Previous" : "Next");
+            button.Content = new TextBlock { Text = arrow, FontSize = 14.72, FontFamily = WebFont.Face(720), FontWeight = WebFont.Weight(720), Foreground = Ui.Res("PlayarrInkSoft"), CharacterSpacing = 135, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = arrow == "\u2192" ? new Thickness(0, 0, 15.6, 0) : new Thickness(0) };
+            return button;
+        }
+
+        /// <summary>The web's bell icon (icons.tsx "bell", 24 unit viewBox, 1.5 stroke).</summary>
+        private static FrameworkElement BellIcon()
+        {
+            var canvas = new Canvas { Width = 24, Height = 24, HorizontalAlignment = HorizontalAlignment.Center };
+            canvas.Children.Add(new Windows.UI.Xaml.Shapes.Path
+            {
+                Stroke = Ui.Res("PlayarrInkMuted"),
+                StrokeThickness = 1.5,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                Data = (Geometry)Windows.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(typeof(Geometry), "M6,9 A6,6 0 0 1 18,9 C18,15 20,16 20,16 L4,16 C4,16 6,15 6,9 M10,20 A2,2 0 0 0 14,20"),
+            });
+            return canvas;
         }
 
         private async void Load()
@@ -147,7 +163,7 @@ namespace Playarr.Xbox.Views
 
         private string RangeLabel(DateTime start, DateTime end) => _view == CalendarView.Month
             ? _anchor.ToString("MMM yyyy", Uk)
-            : $"{start.Day} – {end.ToString(start.Month == end.Month ? "d MMM" : "d MMM", Uk)}";
+            : $"{(start.Month == end.Month ? start.Day.ToString(CultureInfo.InvariantCulture) : start.ToString("d MMM", Uk))} – {end.ToString("d MMM", Uk)}";
 
         private void Render()
         {
@@ -180,7 +196,7 @@ namespace Playarr.Xbox.Views
             body.Children.Add(Drawer.Segmented("View", new[] { "Agenda", "Week", "Month" }, ViewOptionIndex(_view), i =>
             {
                 _view = ViewFromOptionIndex(i);
-                _anchor = DateTime.Today;
+                _anchor = ParityClock.Today;
                 Load();
                 Drawer.TryCloseCurrent();
             }));
@@ -287,7 +303,7 @@ namespace Playarr.Xbox.Views
             var day = CalendarRules.LocalDay(entry);
             bool MatchesStatus(bool hasFile, bool monitored)
             {
-                var aired = day <= DateTime.Today;
+                var aired = day <= ParityClock.Today;
                 var matchesStatus = _statuses.Count == 0
                     || (_statuses.Contains("aired") && aired)
                     || (_statuses.Contains("upcoming") && !aired)
@@ -350,19 +366,26 @@ namespace Playarr.Xbox.Views
 
         private UIElement Month(DateTime start, DateTime end, Dictionary<DateTime, List<CalendarEntry>> byDay)
         {
-            const double left = 154, top = 205, width = 1662, rowHeight = 150;
-            var colWidth = width / 7;
+            // Web month grid: 7 columns of 237.59 x 151.28 px from (153.59, 204.78), day names centred above, a "Month Year" line over it.
+            const double left = 153.59, top = 204.78, colWidth = 237.59, rowHeight = 151.28;
             var weeks = (int)((end - start).TotalDays + 1) / 7;
             var canvas = new Canvas();
+            var status = Ui.Text(_anchor.ToString("MMMM yyyy", Uk), 19.2, FontWeights.Normal, "PlayarrInk");
+            status.LineHeight = 26;
+            status.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            Canvas.SetLeft(status, left);
+            Canvas.SetTop(status, 163);
+            canvas.Children.Add(status);
             for (var c = 0; c < 7; c++)
             {
-                var name = start.AddDays(c).ToString("ddd", Uk).ToUpperInvariant();
-                var header = Ui.Text(name, 10, FontWeights.SemiBold, "PlayarrInkSoft");
+                var header = Ui.Text(start.AddDays(c).ToString("ddd", Uk).ToUpperInvariant(), 12, FontWeights.Normal, "PlayarrInkMuted");
                 header.CharacterSpacing = 80;
+                header.LineHeight = 16;
+                header.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
                 header.Width = colWidth;
                 header.TextAlignment = TextAlignment.Center;
                 Canvas.SetLeft(header, left + c * colWidth);
-                Canvas.SetTop(header, 181);
+                Canvas.SetTop(header, 181.39);
                 canvas.Children.Add(header);
             }
 
@@ -384,49 +407,65 @@ namespace Playarr.Xbox.Views
 
         private FrameworkElement MonthCell(DateTime day, List<CalendarEntry> entries, double width, double height)
         {
-            var isToday = day == DateTime.Today;
-            var cell = new Grid
+            var isToday = day == ParityClock.Today;
+            var inMonth = day.Month == _anchor.Month;
+            var cell = new Canvas { Width = width, Height = height };
+            var frame = new Border
             {
                 Width = width,
                 Height = height,
-                BorderBrush = isToday ? Theme.FocusRing : (Brush)Application.Current.Resources["PlayarrLine"],
-                BorderThickness = new Thickness(isToday ? 2 : 0.5),
-                // Web's month cells: a faint surface in the month, a stronger one outside it.
-                Background = new SolidColorBrush(day.Month == _anchor.Month
+                Child = cell,
+                Background = new SolidColorBrush(inMonth
                     ? (Theme.IsLight ? Color.FromArgb(255, 251, 250, 249) : Color.FromArgb(255, 27, 24, 27))
                     : (Theme.IsLight ? Color.FromArgb(255, 239, 238, 237) : Color.FromArgb(255, 36, 31, 35))),
-                Padding = new Thickness(10, 8, 10, 8),
+                BorderBrush = isToday ? Theme.FocusRing : (Brush)Application.Current.Resources["PlayarrLine"],
+                BorderThickness = new Thickness(isToday ? 2 : 0.5),
             };
-            var lines = new StackPanel { Spacing = 7 };
-            foreach (var entry in entries.Take(4))
+            if (isToday)
             {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-                row.Children.Add(new Border
-                {
-                    Width = 6,
-                    Height = 6,
-                    CornerRadius = new CornerRadius(3),
-                    Background = new SolidColorBrush(entry.HasFile ? Available : Absent),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
+                cell.Margin = new Thickness(-1.5); // the thicker ring must not move the cell's contents
+            }
+
+            var row = 0;
+            foreach (var entry in entries.Take(3))
+            {
                 var grouped = entry.Members != null && entry.Members.Count > 1;
-                var text = Ui.Text(grouped ? $"{entry.Title} · {entry.Members!.Count}×" : entry.Title, 10.5, grouped ? FontWeights.Bold : FontWeights.Normal, "PlayarrInk");
+                var title = grouped ? $"{entry.Title} \u00b7 {entry.Members!.Count}\u00d7" : entry.Title;
+                var button = new Border { Width = 226, Height = 44, CornerRadius = new CornerRadius(4) };
+                LayoutExport.Named(button, $"{title}, {TonePillLabel(entry)}, {day.ToString("dddd d MMMM", Uk)}");
+                Canvas.SetLeft(button, 5.8);
+                Canvas.SetTop(button, 1.8 + row * 45);
+                cell.Children.Add(button);
+                var dot = new Border { Width = 8.8, Height = 8.8, CornerRadius = new CornerRadius(4.4), Background = new SolidColorBrush(DotColour(entry)) };
+                Canvas.SetLeft(dot, 11.4);
+                Canvas.SetTop(dot, 19.4 + row * 45);
+                cell.Children.Add(dot);
+                var text = Ui.Text(title, 12.48, grouped ? FontWeights.Bold : FontWeights.Normal, "PlayarrInk");
                 text.MaxWidth = width - 36;
                 text.TextTrimming = TextTrimming.CharacterEllipsis;
-                row.Children.Add(text);
-                lines.Children.Add(row);
+                text.LineHeight = 17;
+                text.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+                Canvas.SetLeft(text, 27.4);
+                Canvas.SetTop(text, 14.3 + row * 45);
+                cell.Children.Add(text);
+                row++;
             }
 
-            cell.Children.Add(lines);
-            var footer = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, VerticalAlignment = VerticalAlignment.Bottom };
-            footer.Children.Add(Ui.Text(day.Day.ToString(CultureInfo.InvariantCulture), 10, FontWeights.SemiBold, "PlayarrInk"));
-            if (entries.Count > 4)
+            var number = Ui.Text(day.Day.ToString(CultureInfo.InvariantCulture), 12.8, new FontWeight { Weight = 640 }, inMonth ? "PlayarrInk" : "PlayarrInkMuted");
+            number.LineHeight = 18;
+            number.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
+            Canvas.SetLeft(number, 8.8);
+            Canvas.SetTop(number, 117.9);
+            cell.Children.Add(number);
+            if (entries.Count > 3)
             {
-                footer.Children.Add(Ui.Text($"+{entries.Count - 4} more", 9, FontWeights.SemiBold, "PlayarrInkSoft"));
+                var more = Ui.Text($"+{entries.Count - 3} more", 9, FontWeights.SemiBold, "PlayarrInkSoft");
+                Canvas.SetLeft(more, 40);
+                Canvas.SetTop(more, 120);
+                cell.Children.Add(more);
             }
 
-            cell.Children.Add(footer);
-            return cell;
+            return frame;
         }
 
         // ---- week --------------------------------------------------------------------------------------------------
@@ -434,16 +473,16 @@ namespace Playarr.Xbox.Views
         private UIElement Week(DateTime start, Dictionary<DateTime, List<CalendarEntry>> byDay)
         {
             // Web week: 440 px day columns 20 px apart; cards 106 px tall on a 121 px pitch; day heading 16.6 px.
-            var columns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20, Margin = new Thickness(154, 170, 48, 0) };
+            var columns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20, Margin = new Thickness(154, 175, 48, 0) };
             for (var d = 0; d < 7; d++)
             {
                 var day = start.AddDays(d);
-                var column = new StackPanel { Width = 440, Spacing = 15 };
-                var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                heading.Children.Add(Ui.Text(day.ToString("dddd d MMMM", Uk), 16.6, FontWeights.SemiBold, "PlayarrInk"));
-                if (day == DateTime.Today)
+                var column = new StackPanel { Width = 440, Spacing = 8 };
+                var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Height = 25 };
+                heading.Children.Add(DayTitle(day));
+                if (day == ParityClock.Today)
                 {
-                    heading.Children.Add(Ui.StatusPill("TODAY", ((SolidColorBrush)Theme.FocusRing).Color));
+                    heading.Children.Add(TodayPill());
                 }
 
                 column.Children.Add(heading);
@@ -453,6 +492,10 @@ namespace Playarr.Xbox.Views
                     {
                         column.Children.Add(EntryCard(entry, 440, null, web: true));
                     }
+                }
+                else
+                {
+                    column.Children.Add(Ui.Text("Nothing scheduled", 19.2, FontWeights.Normal, "PlayarrInkMuted", new Thickness(0, 0.4, 0, 0)));
                 }
 
                 columns.Children.Add(column);
@@ -469,13 +512,30 @@ namespace Playarr.Xbox.Views
 
         // ---- agenda ------------------------------------------------------------------------------------------------
 
+        private static TextBlock DayTitle(DateTime day)
+        {
+            var title = Ui.Text(day.ToString("dddd d MMMM", Uk), 18.4, new FontWeight { Weight = 640 }, day == ParityClock.Today ? "PlayarrPillFill" : "PlayarrInk");
+            return title;
+        }
+
+        /// <summary>The web's TODAY chip: small caps in the soft ink inside a hairline pill.</summary>
+        private static Border TodayPill() => new Border
+        {
+            Padding = new Thickness(8.6, 1, 8.6, 2),
+            CornerRadius = new CornerRadius(10.99),
+            BorderBrush = Ui.Res("PlayarrLineStrong"),
+            BorderThickness = new Thickness(1),
+            Child = new TextBlock { Text = "TODAY", FontSize = 11.2, FontFamily = WebFont.Face(640), FontWeight = WebFont.Weight(640), Foreground = Ui.Res("PlayarrPillFill") },
+        };
+
         private UIElement Agenda(DateTime start, DateTime end, Dictionary<DateTime, List<CalendarEntry>> byDay)
         {
             var root = new Grid();
-            var detail = new StackPanel { Width = 380, Margin = new Thickness(154, 425, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            // The web's shared details panel: same left column as a library page's focused title.
+            var detail = new StackPanel { Width = 380, Margin = new Thickness(153.59, 264.2, 0, 0), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
             root.Children.Add(detail);
 
-            var list = new StackPanel { Width = 1033, Margin = new Thickness(783, 168, 0, 48), Spacing = 10 };
+            var list = new StackPanel { Width = 1033.38, HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(783.36, 162, 0, 48), Spacing = 0 };
             CalendarEntry? first = null;
             for (var day = start; day <= end; day = day.AddDays(1))
             {
@@ -484,18 +544,24 @@ namespace Playarr.Xbox.Views
                     continue;
                 }
 
-                var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, list.Children.Count == 0 ? 0 : 22, 0, 6) };
-                heading.Children.Add(Ui.Text(day.ToString("dddd d MMMM", Uk), 14, FontWeights.SemiBold, "PlayarrInk"));
-                if (day == DateTime.Today)
+                // The web's sticky day heading: a 44 px row on the page ground, 32 px clear above and below.
+                var heading = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Height = 44, Width = 1033.38, Margin = new Thickness(0, list.Children.Count == 0 ? 0 : 32, 0, 32), Background = Ui.Res(Theme.IsLight ? "PlayarrSurface" : "PlayarrBg") };
+                LayoutExport.Heading(heading);
+                var dayTitle = DayTitle(day);
+                dayTitle.VerticalAlignment = VerticalAlignment.Center;
+                heading.Children.Add(dayTitle);
+                if (day == ParityClock.Today)
                 {
-                    heading.Children.Add(Ui.StatusPill("TODAY", ((SolidColorBrush)Theme.FocusRing).Color));
+                    var today = TodayPill();
+                    today.VerticalAlignment = VerticalAlignment.Center;
+                    heading.Children.Add(today);
                 }
 
                 list.Children.Add(heading);
                 foreach (var entry in entries)
                 {
                     first ??= entry;
-                    list.Children.Add(EntryCard(entry, 1033, () => ShowAgendaDetail(detail, entry)));
+                    list.Children.Add(EntryCard(entry, 1033.38, () => ShowAgendaDetail(detail, entry), web: true, autoHeight: true));
                 }
             }
 
@@ -505,54 +571,124 @@ namespace Playarr.Xbox.Views
             }
 
             root.Children.Add(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
+            // The web opens the agenda with the Today control focused.
+            if (!_todayFocused)
+            {
+                _todayFocused = true;
+                _todayButton.Loaded += (s, e) => _todayButton.Focus(FocusState.Keyboard);
+                _todayButton.Focus(FocusState.Keyboard);
+            }
+
             return root;
         }
 
         /// <summary>The agenda's left panel follows focus (owner rule: no SELECT needed).</summary>
+        private static readonly TextBlock TitleTemplate = new TextBlock { FontSize = 69.12, FontFamily = WebFont.Face(560), FontWeight = WebFont.Weight(560), CharacterSpacing = -72, TextWrapping = TextWrapping.NoWrap };
+
         private void ShowAgendaDetail(StackPanel detail, CalendarEntry entry)
         {
             detail.Children.Clear();
-            var eyebrow = Ui.Text($"{KindLabel(entry).ToUpperInvariant()} · {ReleaseLabel(entry).ToUpperInvariant()}", 10, FontWeights.Bold, "PlayarrBrandInk");
-            eyebrow.CharacterSpacing = 120;
+            // The same left column as a library page's focused title, four pixels lower (measured on the web).
+            var eyebrow = Ui.Text($"{KindLabel(entry).ToUpperInvariant()} · {ReleaseLabel(entry).ToUpperInvariant()}", 12.29, new FontWeight { Weight = 860 }, "PlayarrBrandInk");
+            eyebrow.CharacterSpacing = 100;
             detail.Children.Add(eyebrow);
-            var title = Ui.Text(entry.Title, 56, FontWeights.SemiBold, "PlayarrInk");
-            title.TextWrapping = TextWrapping.WrapWholeWords;
-            title.LineHeight = 58;
-            title.CharacterSpacing = -30;
-            title.MaxLines = 3;
-            title.Margin = new Thickness(0, 22, 0, 0);
-            detail.Children.Add(title);
+            var titleLines = new StackPanel { Margin = new Thickness(0, 9.83, 0, 0) };
+            TitleLayout.Build(titleLines, entry.Title, TitleTemplate, "text");
+            detail.Children.Add(titleLines);
             var when = CalendarRules.LocalDay(entry).ToString("dddd, d MMMM yyyy", Uk) + (TimeLabel(entry) is var t && t != "All day" ? " at " + t : string.Empty);
-            detail.Children.Add(Ui.Text(Join(Code(entry), when), 10.5, FontWeights.SemiBold, "PlayarrInkSoft", new Thickness(0, 20, 0, 10)));
-            detail.Children.Add(TonePill(entry));
+            var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 13.1, Margin = new Thickness(0, 11.2, 0, 0), Height = 18 };
+            if (Join(Code(entry), entry.Subtitle ?? string.Empty) is { Length: > 0 } codeLine)
+            {
+                metaRow.Children.Add(Ui.Text(codeLine, 13.06, new FontWeight { Weight = 600 }, "PlayarrInkHero"));
+            }
+
+            metaRow.Children.Add(Ui.Text(when, 13.06, new FontWeight { Weight = 600 }, "PlayarrInkHero"));
+            detail.Children.Add(metaRow);
+            var pill = TonePill(entry, true);
+            pill.Margin = new Thickness(0, 21.74, 0, 0);
+            if (pill is Border pillBorder)
+            {
+                pillBorder.Height = 19;
+            }
+
+            detail.Children.Add(pill);
+            var overviewBottom = 0.0;
             if (!string.IsNullOrEmpty(entry.Overview))
             {
-                var overview = Ui.Text(entry.Overview!, 12.5, FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 20, 0, 0));
+                var overview = Ui.Text(entry.Overview!, 13.82, new FontWeight { Weight = 600 }, "PlayarrInkHero", new Thickness(0, 27.28, 0, 0));
+                overview.Width = 328;
+                overview.HorizontalAlignment = HorizontalAlignment.Left;
                 overview.TextWrapping = TextWrapping.WrapWholeWords;
-                overview.LineHeight = 20.5;
-                overview.MaxLines = 6;
+                overview.LineHeight = 21.84;
+                overview.LineStackingStrategy = LineStackingStrategy.BaselineToBaseline;
+                overview.MaxLines = 5;
                 overview.TextTrimming = TextTrimming.WordEllipsis;
                 detail.Children.Add(overview);
+                overviewBottom = 1;
             }
 
             if (entry.WorkId is { } workId)
             {
-                var open = Ui.Pill(entry.MediaKind == "movie" ? "Open movie" : "Open series", () => App.Navigation.Navigate(typeof(WorkDetailPage), workId), 150);
-                open.Margin = new Thickness(0, 26, 0, 0);
-                detail.Children.Add(open);
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9.6, Margin = new Thickness(0, overviewBottom > 0 ? 24.65 : 40, 0, 0) };
+                var open = new Button
+                {
+                    Height = 58,
+                    Padding = new Thickness(21, 0, 21, 0),
+                    CornerRadius = new CornerRadius(29),
+                    Background = Ui.Res("PlayarrPillFill"),
+                    BorderThickness = new Thickness(0),
+                    Content = Ui.Text(entry.MediaKind == "movie" ? "Open movie" : "Open series", 14.72, new FontWeight { Weight = 720 }, "PlayarrPillInk"),
+                    FocusVisualPrimaryBrush = Theme.FocusRing,
+                    FocusVisualPrimaryThickness = new Thickness(3),
+                    FocusVisualSecondaryThickness = new Thickness(0),
+                };
+                open.Click += (s, e) => App.Navigation.Navigate(typeof(WorkDetailPage), workId);
+                LayoutExport.Named(open, entry.MediaKind == "movie" ? "Open movie" : "Open series");
+                actions.Children.Add(open);
+                var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9.6 };
+                label.Children.Add(Ui.Text("+", 14.72, new FontWeight { Weight = 720 }, "PlayarrInkSoft"));
+                label.Children.Add(Ui.Text("Add to watchlist", 14.72, new FontWeight { Weight = 900 }, "PlayarrInkSoft"));
+                var watch = new Button
+                {
+                    Height = 58,
+                    Padding = new Thickness(20, 0, 20, 0),
+                    CornerRadius = new CornerRadius(29),
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderBrush = Ui.Res("PlayarrLineStrong"),
+                    BorderThickness = new Thickness(1),
+                    Content = label,
+                    FocusVisualPrimaryBrush = Theme.FocusRing,
+                    FocusVisualPrimaryThickness = new Thickness(3),
+                    FocusVisualSecondaryThickness = new Thickness(0),
+                };
+                LayoutExport.Named(watch, "+ Add to watchlist");
+                watch.Click += async (s, e) =>
+                {
+                    try
+                    {
+                        await App.Environment.ApiClient.AddToWatchlistAsync((await App.Environment.ApiClient.GetWorkAsync(workId)).Work);
+                    }
+                    catch (Exception)
+                    {
+                        // Left as it was: the pill only adds.
+                    }
+                };
+                actions.Children.Add(watch);
+                detail.Children.Add(actions);
             }
         }
 
         // ---- shared entry card -------------------------------------------------------------------------------------
 
         /// <param name="web">The week view's card at the web's sizes (19 px title and line, 12.7 px meta, 40x60 poster, 106 px tall).</param>
-        private FrameworkElement EntryCard(CalendarEntry entry, double width, Action? onFocus, bool web = false)
+        private FrameworkElement EntryCard(CalendarEntry entry, double width, Action? onFocus, bool web = false, bool autoHeight = false)
         {
             var card = new Button
             {
                 Width = width,
-                Height = web ? 106 : 100,
-                Padding = web ? new Thickness(16, 8, 12, 8) : new Thickness(16, 10, 16, 10),
+                Height = autoHeight ? double.NaN : web ? 106 : 100,
+                Padding = web ? new Thickness(16, autoHeight ? 6.5 : 8, 12, autoHeight ? 6.5 : 8) : new Thickness(16, 10, 16, 10),
+                MinHeight = autoHeight ? 78 : 0,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 VerticalContentAlignment = VerticalAlignment.Center,
                 CornerRadius = new CornerRadius(web ? 12 : 10),
@@ -573,6 +709,57 @@ namespace Playarr.Xbox.Views
                 card.GotFocus += (s, e) => onFocus();
             }
 
+            if (web)
+            {
+                // Every position below is the web card's, measured against its top left corner (agenda 1033 px wide, week 440).
+                var webLine2Text = Join(Code(entry), entry.Subtitle ?? string.Empty);
+                var hasLine2 = webLine2Text.Length > 0;
+                var pad = width > 600 ? 16.0 : 15.6;
+                var textX = pad + 54.39;
+                var canvas = new Canvas { Width = width, Height = hasLine2 ? 106.94 : 78 };
+                card.Padding = new Thickness(0);
+                card.Height = canvas.Height;
+                card.HorizontalContentAlignment = HorizontalAlignment.Left;
+                card.VerticalContentAlignment = VerticalAlignment.Top;
+                var thumb = new Border { Width = 40, Height = 60, CornerRadius = new CornerRadius(6), Background = (Brush)Application.Current.Resources["PlayarrSurfaceSoft"] };
+                if (Uri.TryCreate(entry.PosterUrl, UriKind.Absolute, out var thumbUri))
+                {
+                    thumb.Child = new Image { Source = new BitmapImage(thumbUri) { DecodePixelWidth = 80 }, Stretch = Stretch.UniformToFill };
+                }
+
+                Canvas.SetLeft(thumb, pad);
+                Canvas.SetTop(thumb, hasLine2 ? 23.47 : 9);
+                canvas.Children.Add(thumb);
+                var title = Ui.Text(entry.Title, 19.2, new FontWeight { Weight = 640 }, "PlayarrInk");
+                Canvas.SetLeft(title, textX);
+                Canvas.SetTop(title, (hasLine2 ? 10 : 11.1) - 0.6);
+                canvas.Children.Add(title);
+                if (hasLine2)
+                {
+                    var webLine2 = Ui.Text(webLine2Text, 19.2, FontWeights.Normal, "PlayarrInkSoft");
+                    Canvas.SetLeft(webLine2, textX);
+                    Canvas.SetTop(webLine2, 41.19 - 0.6);
+                    canvas.Children.Add(webLine2);
+                }
+
+                var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+                foreach (var part in new[] { TimeLabel(entry), ReleaseLabel(entry), KindLabel(entry) })
+                {
+                    metaRow.Children.Add(Ui.Text(part, 12.8, FontWeights.Normal, "PlayarrInkMuted"));
+                }
+
+                var statusPill = TonePill(entry, true);
+                statusPill.Margin = new Thickness(0, 2.27, 0, 0);
+                metaRow.Children.Add(statusPill);
+                Canvas.SetLeft(metaRow, textX);
+                Canvas.SetTop(metaRow, (hasLine2 ? 71.38 : 41.31) - 0.6);
+                canvas.Children.Add(metaRow);
+                canvas.Margin = new Thickness(-1, 0, 0, 0); // the card's 1 px border must not move its contents
+                card.Content = canvas;
+                LayoutExport.Named(card, string.Join(" ", new[] { entry.Title, webLine2Text, TimeLabel(entry), ReleaseLabel(entry), KindLabel(entry), TonePillLabel(entry) }.Where(x => x.Length > 0)));
+                return card;
+            }
+
             var row = new Grid { ColumnSpacing = 14 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -585,14 +772,18 @@ namespace Playarr.Xbox.Views
 
             row.Children.Add(poster);
             var text = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
-            text.Children.Add(Ui.Text(entry.Title, web ? 19 : 15, FontWeights.SemiBold, "PlayarrInk"));
-            var line2 = Ui.Text(Join(Code(entry), entry.Subtitle ?? string.Empty), web ? 19 : 14, FontWeights.Normal, "PlayarrInkSoft");
-            line2.TextTrimming = TextTrimming.CharacterEllipsis;
-            text.Children.Add(line2);
-            var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(0, 3, 0, 0) };
+            text.Children.Add(Ui.Text(entry.Title, web ? 19.2 : 15, web ? new FontWeight { Weight = 640 } : FontWeights.SemiBold, "PlayarrInk"));
+            var line2Text = Join(Code(entry), entry.Subtitle ?? string.Empty);
+            if (!autoHeight || line2Text.Length > 0)
+            {
+                var line2 = Ui.Text(line2Text, web ? 19.2 : 14, FontWeights.Normal, "PlayarrInkSoft");
+                line2.TextTrimming = TextTrimming.CharacterEllipsis;
+                text.Children.Add(line2);
+            }
+            var meta = new StackPanel { Orientation = Orientation.Horizontal, Spacing = web ? 13 : 10, Margin = new Thickness(0, autoHeight ? 5 : 3, 0, 0) };
             foreach (var part in new[] { TimeLabel(entry), ReleaseLabel(entry), KindLabel(entry) })
             {
-                meta.Children.Add(Ui.Text(part, web ? 12.7 : 9, FontWeights.SemiBold, "PlayarrInkSoft"));
+                meta.Children.Add(Ui.Text(part, web ? 12.8 : 9, web ? FontWeights.Normal : FontWeights.SemiBold, web ? "PlayarrInkMuted" : "PlayarrInkSoft"));
             }
 
             meta.Children.Add(TonePill(entry, web));
@@ -600,6 +791,11 @@ namespace Playarr.Xbox.Views
             Grid.SetColumn(text, 1);
             row.Children.Add(text);
             card.Content = row;
+            if (web)
+            {
+                LayoutExport.Named(card, string.Join(" ", new[] { entry.Title, Join(Code(entry), entry.Subtitle ?? string.Empty), TimeLabel(entry), ReleaseLabel(entry), KindLabel(entry), TonePillLabel(entry) }.Where(x => x.Length > 0)));
+            }
+
 
             var accent = new Grid();
             accent.Children.Add(card);
@@ -615,13 +811,50 @@ namespace Playarr.Xbox.Views
             return accent;
         }
 
-        private static FrameworkElement TonePill(CalendarEntry entry, bool web = false) => CalendarRules.Tone(entry, DateTime.Today) switch
+        private static FrameworkElement TonePill(CalendarEntry entry, bool web = false)
         {
-            CalendarTone.Available => Ui.StatusPill("Available", Available, web),
-            CalendarTone.Upcoming => Ui.StatusPill("Upcoming", Theme.BrandInk, web),
-            CalendarTone.Missing => Ui.StatusPill("Missing", Theme.BrandInk, web),
-            _ => Ui.StatusPill("Not tracked", Theme.InkMuted, web),
+            var tone = CalendarRules.Tone(entry, ParityClock.Today);
+            if (!web)
+            {
+                return tone switch
+                {
+                    CalendarTone.Available => Ui.StatusPill("Available", Available),
+                    CalendarTone.Upcoming => Ui.StatusPill("Upcoming", Theme.BrandInk),
+                    CalendarTone.Missing => Ui.StatusPill("Missing", Theme.BrandInk),
+                    _ => Ui.StatusPill("Not tracked", Theme.InkMuted),
+                };
+            }
+
+            // The web's status chip: the label in the page ink on a tinted fill (measured on the refs), rounded at 13.28.
+            var light = Theme.IsLight;
+            var (label, fill) = tone switch
+            {
+                CalendarTone.Available => ("Available", light ? "#D6EADF" : "#1E3B2E"),
+                CalendarTone.Upcoming => ("Upcoming", light ? "#F5DEE2" : "#341B23"),
+                CalendarTone.Missing => ("Missing", light ? "#E8DEDD" : "#392C2F"),
+                _ => ("Not tracked", light ? "#E8E4E5" : "#2A262A"),
+            };
+            return new Border
+            {
+                Padding = new Thickness(11.39, 0, 11.39, 0),
+                CornerRadius = new CornerRadius(13.28),
+                Background = new SolidColorBrush(ParseColour(fill)),
+                VerticalAlignment = VerticalAlignment.Top,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Child = new TextBlock { Text = label, FontSize = 13.44, FontFamily = WebFont.Face(750), FontWeight = WebFont.Weight(750), Foreground = Ui.Res("PlayarrInk") },
+            };
+        }
+
+        /// <summary>The month grid's status dot: brand red for upcoming, a pale rose (dark) or deep rose (light) when missing, green when available.</summary>
+        private static Color DotColour(CalendarEntry entry) => CalendarRules.Tone(entry, ParityClock.Today) switch
+        {
+            CalendarTone.Available => Available,
+            CalendarTone.Missing => ParseColour(Theme.IsLight ? "#722F34" : "#F1A4A8"),
+            _ => Absent,
         };
+
+        private static Color ParseColour(string hex) =>
+            Color.FromArgb(255, Convert.ToByte(hex.Substring(1, 2), 16), Convert.ToByte(hex.Substring(3, 2), 16), Convert.ToByte(hex.Substring(5, 2), 16));
 
         private static string Code(CalendarEntry entry)
         {
@@ -632,6 +865,14 @@ namespace Playarr.Xbox.Views
 
             return CalendarRules.EpisodeCode(entry.SeasonNumber, entry.EpisodeNumber);
         }
+
+        private static string TonePillLabel(CalendarEntry entry) => CalendarRules.Tone(entry, ParityClock.Today) switch
+        {
+            CalendarTone.Available => "Available",
+            CalendarTone.Upcoming => "Upcoming",
+            CalendarTone.Missing => "Missing",
+            _ => "Not tracked",
+        };
 
         private static string Join(string a, string b) =>
             string.IsNullOrEmpty(a) ? b : string.IsNullOrEmpty(b) ? a : $"{a} · {b}";

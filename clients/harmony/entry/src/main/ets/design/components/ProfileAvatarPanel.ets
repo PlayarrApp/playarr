@@ -4,7 +4,7 @@
  * Custom photo upload needs a picker and cropper and is left out; the panel says so, as web does where upload is missing.
  */
 
-import { nunito } from '../Typography';
+import { nunito, nunitoAt, webLineHeight } from '../Typography';
 import { activeColors, toResourceColor } from '../Theme';
 import { tv } from '../Metrics';
 import { BRAND_PINK } from '../../core/Tokens';
@@ -64,8 +64,8 @@ export struct ProfileAvatarPanel {
         }, (preset: string): string => `${preset}:${preset === this.activePreset()}`)
       }
       .width(tv(GRID_WIDTH + GRID_GAP))
-      Text(this.note.length > 0 ? this.note : 'Custom photos are not available on this device; choose one of the built-in avatars.').fontFamily(nunito(400))
-        .fontSize(tv(13.824))
+      Text(this.note.length > 0 ? this.note : 'Custom photos are not available on this device; choose one of the built-in avatars.').fontFamily(nunitoAt(400, tv(13.824)))
+        .fontSize(tv(13.824)).lineHeight(webLineHeight(tv(13.824))).halfLeading(true)
         .fontColor(toResourceColor(activeColors().inkSoft))
     }
     .alignItems(HorizontalAlign.Start)
