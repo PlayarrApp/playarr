@@ -1,1 +1,0 @@
-- Helm chart `playarr-dev`: `gatewayApi.enabled` and `gatewayApi.parentRefs` render an Envoy Gateway HTTPRoute next to every ingress Mapping. The default renders none.

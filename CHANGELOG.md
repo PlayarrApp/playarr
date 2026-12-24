@@ -1001,6 +1001,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Helm chart `playarr-dev`: `gatewayApi.enabled` and `gatewayApi.parentRefs` render an Envoy Gateway HTTPRoute next to every ingress Mapping. The default renders none.
 - Nura (Linux phone) gains the calendar link panel behind the header bell, writes its layout export atomically, and records the real PR in its parity build.json.
 - The web player (web, TV web, webOS and Tizen web) now offers audio-track selection in direct play too, whenever the file has two or more audio tracks. Safari switches the track natively; other browsers renegotiate playback with `audioStreamIndex` and resume at the same position, keeping play state and subtitles, as the Android TV app does.
 - Added Roku (`roku-check`) and Sailfish (`sailfish-check`) PR checks, a tvOS simulator build (`tvos-build`) in `ios-tests.yml`, and wired Apple (`apple-check`), Roku, and Sailfish into `ci-required` (mo-rmtmfv, 70.10951).
