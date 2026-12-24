@@ -9,7 +9,7 @@ import {getSharedVegaPlaybackEngine} from '../platform/media/VegaPlaybackEngine'
 import type {PlayerScreenHandle} from '../screens/PlayerScreen';
 import {useTheme} from '../theme/ThemeProvider';
 import {exportLayout, LayoutProbe, setCover} from './layoutExport';
-import {currentQuery, installParityControl, PARITY_CONTROL, setPendingQuery} from './parityControl';
+import {currentFocus, currentQuery, installParityControl, PARITY_CONTROL, setPendingQuery} from './parityControl';
 
 /** The slice of the navigation container ref this host uses (the typed ref's route-name union is narrower than the strings it is given). */
 export interface NavRefLike {
@@ -34,6 +34,22 @@ const WEB_TO_ROUTE: Record<string, string> = {
   '/requests': ROUTES.requests,
   '/calendar': ROUTES.calendar,
   '/settings': ROUTES.settings,
+  '/sites': ROUTES.sites,
+};
+
+/** Routes outside the rail: the design-report capture reaches each of these screens by its web path. */
+const SETTINGS_ROUTES: Record<string, string> = {
+  '/settings/appearance': ROUTES.settingsAppearance,
+  '/settings/profile-avatar': ROUTES.settingsAvatar,
+  '/settings/language': ROUTES.settingsLanguage,
+  '/settings/player': ROUTES.settingsPlayer,
+  '/settings/server': ROUTES.settingsServer,
+  '/settings/profile-lock': ROUTES.settingsProfileLock,
+  '/settings/invite': ROUTES.settingsInvite,
+  '/settings/request-latency': ROUTES.settingsLatency,
+  '/settings/remote': ROUTES.settingsRemote,
+  '/settings/your-data': ROUTES.settingsYourData,
+  '/settings/home': ROUTES.settingsCustomiseHome,
 };
 
 const ROUTE_TO_WEB: Record<string, string> = Object.fromEntries(Object.entries(WEB_TO_ROUTE).filter(([path]) => path !== '/home').map(([path, name]) => [name, path]));
@@ -66,6 +82,11 @@ export function ParityControlHost({navRef, playerRef}: {navRef: NavRefLike; play
       route: (path) => {
         const base = path.split('?')[0] ?? '/';
         if (base === '/profiles') navRef.navigate(ROUTES.profiles);
+        else if (base === '/link') navRef.navigate(ROUTES.link);
+        else if (SETTINGS_ROUTES[base]) navRef.navigate(APP_SHELL_ROUTE, {screen: SETTINGS_ROUTES[base]});
+        else if (base.startsWith('/music/')) navRef.navigate(APP_SHELL_ROUTE, {screen: ROUTES.musicDetail, params: {workId: base.slice('/music/'.length), backTo: ROUTES.music}});
+        else if (base.startsWith('/playlists/')) navRef.navigate(APP_SHELL_ROUTE, {screen: ROUTES.playlists, params: {playlistId: base.slice('/playlists/'.length), backTo: ROUTES.playlists}});
+        else if (base === '/does-not-exist') navRef.navigate(APP_SHELL_ROUTE, {screen: ROUTES.notFound});
         else if (WEB_TO_ROUTE[base]) {
           // A screen that is already up keeps its state, so leave through Home first and let the target mount with the query.
           navRef.navigate(APP_SHELL_ROUTE, {screen: ROUTES.home});
@@ -88,13 +109,14 @@ export function ParityControlHost({navRef, playerRef}: {navRef: NavRefLike; play
         playerRef.current?.show(file);
       },
       stop: () => void playerRef.current?.stop(),
-      armPause: (ms) => {
+      armPause: (ms, atMs) => {
         armedPause = ms;
+        armedPauseAt = atMs ?? null;
       },
       setTheme: (name) => setPreferenceRef.current(name),
       player: () => {
         const state = engine.getState();
-        return {state: state.state, positionSeconds: state.currentTimeSeconds, durationSeconds: state.durationSeconds, error: state.error?.message};
+        return {state: state.state, positionSeconds: state.currentTimeSeconds, durationSeconds: state.durationSeconds, bufferedSeconds: state.bufferedSeconds, error: state.error?.message};
       },
       theme: () => schemeRef.current,
       cover: setCover,
@@ -117,13 +139,19 @@ export function ParityControlHost({navRef, playerRef}: {navRef: NavRefLike; play
       if (state.state === 'playing' && state.currentTimeSeconds * 1000 >= armedPause) {
         armedPause = null;
         // Paused on the player's own reported position (no seek: a seek while paused leaves the video plane black on Vega).
-        void engine.pause();
+        // The pause lands a variable few frames after the armed position, and the controls draw that position (label, bar fill):
+        // put it on the requested one so every run shows the same controls. The video frame under the controls is a listed
+        // exclusion (the video plane), so it may differ.
+        const at = armedPauseAt;
+        // Seek first, pause straight after: the player then decodes the target frame and holds it (a seek while already paused
+        // leaves the video plane on the old frame).
+        void (at === null ? Promise.resolve() : engine.seek(at / 1000)).then(() => engine.pause());
       }
     }, 10);
     const timer = setInterval(() => {
       if (!playerRef.current?.isVisible()) return;
       const state = engine.getState();
-      console.log('PARITY ' + JSON.stringify({cmd: 'tick', t: Date.now(), route: `/player/${lastPlayed}`, player: {state: state.state, positionSeconds: state.currentTimeSeconds, durationSeconds: state.durationSeconds, error: state.error?.message}}));
+      console.log('PARITY ' + JSON.stringify({cmd: 'tick', t: Date.now(), route: `/player/${lastPlayed}`, focus: currentFocus(), player: {state: state.state, positionSeconds: state.currentTimeSeconds, durationSeconds: state.durationSeconds, bufferedSeconds: state.bufferedSeconds, error: state.error?.message}}));
     }, 2000);
     return () => {
       clearInterval(timer);
@@ -137,3 +165,5 @@ export function ParityControlHost({navRef, playerRef}: {navRef: NavRefLike; play
 let lastPlayed = '';
 /** A position (ms) at which the player pauses itself, set by cmd=armPause. */
 let armedPause: number | null = null;
+/** The position (ms) to put the paused player on, set by cmd=armPause&at. */
+let armedPauseAt: number | null = null;

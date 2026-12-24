@@ -20,6 +20,7 @@ THEME = sys.argv[4] if len(sys.argv) > 4 else "dark"  # phone: the Previewer sta
 TV_SCREENS_RAW = os.environ.get("TV_SCREENS", "all").strip()
 SKIP_PLAYER_REQUESTED = os.environ.get("SKIP_PLAYER", "false").lower() == "true"
 PHONE_CORE_ONLY_REQUESTED = os.environ.get("PHONE_CORE_ONLY", "false").lower() == "true"
+DESIGN_REPORT = os.environ.get("DESIGN_REPORT", "false").lower() == "true"  # design report: also capture the screens beyond the parity set
 PLAYER_FIXTURE_OVERRIDE = os.environ.get("HARMONY_PLAYER_FIXTURE_ID", "")
 PLAYER_FIXTURE_SOURCE = None
 CTL = "http://127.0.0.1:" + ("40117" if device == "phone" else "40017")
@@ -503,6 +504,105 @@ route("home", 20)
 SCREENS_TV = None
 
 
+def design_snap(name, folder):
+    """Design report frame: the screen as drawn (empty states included), without the parity plausibility guards."""
+    settle()
+    if b"[JsEngine Crash]" in open(log, "rb").read():
+        raise RuntimeError("the Previewer's JS engine crashed: every later frame would be the frozen last one")
+    img = png()
+    debug('snap-' + name, img)
+    os.makedirs(folder, exist_ok=True)
+    img.save(os.path.join(folder, name + ".png"))
+    print("design capture", name, flush=True)
+
+
+def seed_design_playlist():
+    """Design report fixture the frozen seed lacks: one playlist of pinned titles (as the web refs create it), through the API. Skipped when one exists."""
+    import urllib.request  # noqa: PLC0415
+    server = os.environ["SERVER_URL"].strip().rstrip("/")
+    suite = json.load(open(os.path.join(HERE, "..", "parity", "suite.json")))
+    headers = {"User-Agent": "playarr-parity-harmony", "content-type": "application/json"}  # Cloudflare refuses the default urllib agent
+    def call(path, body=None, token=None):
+        h = dict(headers, **({"authorization": "Bearer " + token} if token else {}))
+        req = urllib.request.Request(server + path, data=json.dumps(body).encode() if body is not None else None, headers=h)
+        with urllib.request.urlopen(req, timeout=30) as response:
+            return json.load(response)
+    token = call("/api/v1/auth/login", {"client_platform": "web", "client_version": "parity", "device_id": "00000000-0000-4000-8000-000000000043",
+                                        "device_name": "parity-harmony-playlist", "username": os.environ["TEST_USERNAME"], "password": os.environ["TEST_PASSWORD"]})["access_token"]
+    existing = call("/api/v1/playlists", token=token)
+    if (existing if isinstance(existing, list) else existing.get("items") or existing.get("playlists") or []):
+        return
+    playlist = call("/api/v1/playlists", {"name": "Parity Watch Night", "media_type": "video"}, token)
+    opens = {x.get("id"): x.get("open") for x in suite["screens"]}
+    for work in [opens["film-detail"].rsplit("/", 1)[-1], opens["series-detail"].rsplit("/", 1)[-1], "4ec39b80-28c3-4d83-9f83-f07872e5f4c0"]:
+        call("/api/v1/playlists/%s/items" % playlist["id"], {"work_id": work}, token)
+    print("design playlist seeded", flush=True)
+
+
+def design_routes(folder, floor):
+    """Design report: the app's other route-reached pages (each guarded; a failure lists the screen as missing, never stops the run)."""
+    try:
+        seed_design_playlist()
+    except Exception as e:  # noqa: BLE001 - the playlist screens then show the empty state; say so in the log
+        print("design playlist NOT seeded:", type(e).__name__, e, flush=True)
+    if device == "tv":
+        guarded("playlist-detail", lambda: (route("playlists", 15), click(1815, 270), time.sleep(6), design_snap("playlist-detail", folder)))
+        guarded("search-results", lambda: (route("search", 12), click(960, 150), time.sleep(1), get("/type", text="the"), time.sleep(12), design_snap("search-results", folder)))
+    for name, r in (("watchlist", "watchlist"), ("requests", "requests"), ("playlists", "playlists"),
+                    ("downloads", "downloads"), ("sites", "library:site")):
+        guarded(name, lambda name=name, r=r: (route(r, 15), design_snap(name, folder)))
+    first_artist = (946, 254) if device == "tv" else (258, 366)  # the first card of the Music grid (the walk's focus coordinates; the phone's first column)
+
+    def music_detail():
+        route("library:artist", 15); settle()
+        click(*first_artist); time.sleep(12)
+        state = json.loads(get("/state"))
+        if state.get("route") != "Detail":
+            debug("music-detail-route-timeout")
+            raise SystemExit("the first Music card did not open a Detail page: " + str(state.get("route")))
+        design_snap("music-detail", folder)
+
+    guarded("music-detail", music_detail)
+    if not SKIP_PLAYER:  # the Previewer mocks AVPlayer: whatever the video area shows is what the app draws; the chrome has auto-hidden after 3.5 s
+        def player_hidden():
+            route(configured_player_route(), 20); settle()
+            def strip(im):  # the bottom quarter holds the transport controls; the centre spinner is excluded on purpose
+                return im.crop((0, im.height * 3 // 4, im.width, im.height)).tobytes()
+            before = strip(png())
+            route("autohide:on", 1)  # preview-only: the mock player never plays, so let the chrome run its own 3.5 s countdown
+            click(*((960, 540) if device == "tv" else (540, 1000)))
+            hidden = False
+            for _ in range(5):  # re-check the controls strip every 6 s; a late countdown restart is waited out, never faked
+                time.sleep(6)
+                if strip(png()) != before:
+                    hidden = True
+                    break
+            print("player controls hidden:", hidden, flush=True)
+            design_snap("player", folder)
+        guarded("player", player_hidden)
+
+    # The Pairing page is opened directly (the session is signed in, which only hides it from the normal flow). It holds the QR and the
+    # device code, so link and login-qr are two frames of the one page. It runs last; leaving the page cancels its poll.
+    def pairing():
+        route("pairing", 15); settle(); design_snap("link", folder); design_snap("login-qr", folder)
+    guarded("link", pairing)
+
+
+def design_settings(folder, first_x, first_y, pitch, floor, done=()):
+    """Design report: each Settings section panel, opened by tapping its row in the section list (Settings.ets SECTION_ORDER)."""
+    order = ("settings-appearance", "settings-profile-avatar", "settings-language", "settings-player", "settings-server",
+             "settings-profile-lock", "settings-invite", "settings-remote", "settings-your-data", "settings-home")
+    for i, name in enumerate(order):
+        if name in done:
+            continue
+        def one(name=name, y=first_y + pitch * i):
+            route("profiles", 8); route("settings", 12); scroll = 0
+            if y > 2300:  # below the first screen: scroll the list up first, the row moves up by the same distance
+                scroll = 1200; get("/swipe", x1=540, y1=2000, x2=540, y2=2000 - scroll, steps=12, ms=300); time.sleep(2)
+            click(first_x, int(y - scroll)); time.sleep(5); design_snap(name, folder)
+        guarded(name, one)
+
+
 def extra_screens(folder):
     """Screens a click cannot reach in one step: the actions drawer (long press on a card) and the player controls."""
     try:
@@ -674,6 +774,9 @@ def walk(folder, suffix):
         open_detail("movies", (946, 254), 12); snap(n("film-detail"), folder); leave_detail()
         open_detail("series", (946, 254), 12); focus_first_card(); snap(n("series-detail"), folder); leave_detail()
     extra_screens(folder)
+    if DESIGN_REPORT and device == "tv":
+        design_routes(folder, 150000)
+        design_settings(folder, 394, 208, 91.89, 100000)
     if os.environ.get("MOTION") == "true" and device == "tv":
         motion_walk(os.path.join(out, "motion", "dark" if folder.endswith("dark") else "light"))
     if os.environ.get("POSTER_MODE") == "true" and device == "tv":
@@ -1072,6 +1175,10 @@ else:
     for nm, yy in (("settings-appearance", 347), ("settings-player", 1139), ("settings-server", 1403)):
         guarded(nm, lambda nm=nm, yy=yy: settings_panel(nm, yy))
 
+    if DESIGN_REPORT:
+        design_routes(folder, 40000)
+        design_settings(folder, 540, 347, 264, 40000, done=("settings-appearance", "settings-player", "settings-server"))
+
     # Round 3 poster mode: Settings > Appearance > Home screen artwork = Covers, then each artwork size, and Home in each (the setting
     # lives in the Previewer's in-memory preferences, so it takes effect for the Home routes that follow in this run). Buttons at 3 px per vp.
     # The panel now starts with the Colour theme row, so its buttons sit lower than the 3 px per vp positions of the first round (read off the snapshot).
@@ -1165,5 +1272,5 @@ settle_preview_telemetry()
 json.dump(manifest, open(os.path.join(out, "build.json"), "w"))
 if MISSING:
     print("INCOMPLETE: missing required screens: " + ", ".join(MISSING), flush=True)
-    sys.exit(2)
+    sys.exit(0 if DESIGN_REPORT else 2)  # the design report keeps what it captured; the missing list is in the log
 print("done")

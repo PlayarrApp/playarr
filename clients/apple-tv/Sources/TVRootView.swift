@@ -85,7 +85,7 @@ struct TVRootView: View {
                 TVPlayerView(mediaFileID: file, title: "Parity playback", apiClient: environment.apiClient)
             } else if TVParityLaunch.livePlayer != nil {
                 TVParityLivePlayerView()
-            } else if TVParityLaunch.route == "profiles" {
+            } else if TVParityLaunch.route == "profiles" || TVParityLaunch.profilesAdd {
                 TVProfilesView(onLinkTV: {}, onManual: {})
             } else if TVParityLaunch.isLive {
                 signedInShell
@@ -241,6 +241,8 @@ struct TVRootView: View {
     private func stageContent(tab: TVNavTab, detailWork: Work?) -> some View {
         if environment.householdBlocked {
             TVHouseholdBlockedView()
+        } else if TVParityLaunch.route == "playlist-detail" {
+            TVParityLivePlaylistView()
         } else if TVParityLaunch.liveDetail != nil {
             TVParityLiveDetailView()
         } else if let detailWork {
@@ -409,6 +411,7 @@ private struct TVProductionShell<Stage: View>: View {
                     // Web restores the card that opened a detail: remember it on the push, hand it back on the pop.
                     if newPath.count > oldPath.count, case .work(let opened) = newPath.last {
                         MacFocusEngine.shared.returnWorkID = openedByLaunchArgument ? nil : opened.id
+                        MacFocusEngine.shared.returnToFirst = openedByLaunchArgument
                         openedByLaunchArgument = false
                         MacFocusEngine.shared.returnReady = false
                     } else if newPath.count < oldPath.count, newPath.isEmpty {
@@ -936,7 +939,7 @@ struct TVProfilesView: View {
                     // over the plate looked like a broken focus ornament.
                     profileRow(scale: s, avatarSize: size)
                         .padding(.top, 121.33 * s)
-                        .opacity(isLoading && profiles.isEmpty ? 0.92 : 1)
+                        .parityOpacity(isLoading && profiles.isEmpty ? 0.92 : 1)
 
                     if let loadError {
                         Text(loadError)
@@ -1072,7 +1075,7 @@ struct TVProfilesView: View {
                             presetName: profile.isCurrent ? environment.currentAvatarPreset : nil,
                             customImage: profile.isCurrent ? environment.currentAvatarImage : nil
                         )
-                        .parityBox("image", fill: palette.bg)
+                        .parityBox("image") // the avatar paints a gradient: no flat fill is declared for it
                         if busy {
                             ProgressView().tint(.white)
                         }
@@ -1087,7 +1090,7 @@ struct TVProfilesView: View {
                     }
                     .frame(width: size, height: size)
                     // Reported inside the scale, so the box is the one drawn.
-                    .parityBox("container", radius: 999, fill: palette.bg)
+                    .parityBox("container", radius: 999) // a gradient circle: no flat fill declared
                     // Web: the button scales 1.045 and lifts 8 (the button style), the avatar adds 1.035 (263.9 wide).
                     .scaleEffect(active ? 1.035 : 1)
                     .overlay(
@@ -1187,7 +1190,7 @@ struct TVProfilesView: View {
             .focusEffectDisabled(true)
             .focused($focusedTarget, equals: .settings)
             .accessibilityLabel("\(profile.displayName) settings")
-            .parityBox("button", text: "\(profile.displayName) settings", radius: 999, fill: palette.surface)
+            .parityBox("button", text: "\(profile.displayName) settings", radius: 999) // the pill paints a style-dependent material: no flat fill declared
             #if os(macOS)
             .environment(\.macFocusName, "profile-gear")
             .environment(\.macParityTag, MacParityTag(title: "Settings", id: "profile-settings", rail: 1, index: 0, gridPosition: nil))
@@ -1207,7 +1210,7 @@ struct TVProfilesView: View {
             .buttonStyle(TVProfileActionButtonStyle())
             .focusEffectDisabled(true)
             .accessibilityLabel("Sign out \(profile.displayName)")
-            .parityBox("button", text: "Sign out \(profile.displayName)", radius: 999, fill: palette.surface)
+            .parityBox("button", text: "Sign out \(profile.displayName)", radius: 999)
             #if os(macOS)
             .environment(\.macParityTag, MacParityTag(title: "Sign out", id: "profile-sign-out", rail: 1, index: 1, gridPosition: nil))
             #endif
@@ -1304,6 +1307,7 @@ struct TVProfilesView: View {
         let list = await environment.loadProfiles()
         profiles = list
         isLoading = false
+        if TVParityLaunch.profilesAdd { selectedID = "add"; focusedTarget = .add; return }
         if list.isEmpty {
             selectedID = "add"
             focusedTarget = .add

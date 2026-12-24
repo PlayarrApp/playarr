@@ -33,6 +33,7 @@ build() {
   python3 "$HERE/patch_route.py" entry/src/main/ets/pages/Index.ets "$CTL"
   python3 "$HERE/patch_state.py" entry/src/main/ets
   python3 "$HERE/patch_caret.py" entry/src/main/ets/pages/Search.ets # no blinking caret in the pinned frame
+  python3 "$HERE/patch_player_autohide.py" entry/src/main/ets/player/PlayerChrome.ets
   [ "${RAIL_PATCH:-yes}" = no ] || python3 "$HERE/patch_rail.py" entry/src/main/ets/design/components/MediaRail.ets
   python3 "$HERE/patch_artwork.py" entry/src/main/ets/data/ArtworkRepository.ets "$CTL"
   python3 "$HERE/patch_player.py" entry/src/main/ets/player/AvPlayerController.ets entry/src/main/ets/pages/Player.ets # the Previewer AVPlayer raises no events: a stand-in that honours the 2.000 s pin

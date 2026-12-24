@@ -225,11 +225,13 @@ if (only.includes("screens")) {
         await waitReady(s.id, "capture");
         const path = join(out, theme, `${s.id}.png`);
         await driver.screenshot(path);
+        let layoutPath = null;
         // Layout score document of the same screen state (docs/parity/LAYOUT.md), for drivers that export one.
         if (typeof driver.layoutDump === "function" && !reference) {
           const layout = await driver.layoutDump({ screen: s.id, theme });
           mkdirSync(join(out, "layout", theme), { recursive: true });
-          writeFileSync(join(out, "layout", theme, `${s.id}.json`), `${JSON.stringify(layout, null, 1)}\n`);
+          layoutPath = join(out, "layout", theme, `${s.id}.json`);
+          writeFileSync(layoutPath, `${JSON.stringify(layout, null, 1)}\n`);
         }
         assertNotInterrupted();
         if (preflightHomeFixture && s.id === "home") {
@@ -239,7 +241,7 @@ if (only.includes("screens")) {
           }
           console.log("Home fixture preflight passed after capture: one canonical part_watched row");
         }
-        captureRows.push({ id: s.id, theme, path: `${theme}/${s.id}.png`, bytes: readFileSync(path), capturedAt: new Date().toISOString() });
+        captureRows.push({ id: s.id, theme, path: `${theme}/${s.id}.png`, bytes: readFileSync(path), ...(layoutPath ? { layoutPath: `layout/${theme}/${s.id}.json`, layoutBytes: readFileSync(layoutPath) } : {}), capturedAt: new Date().toISOString() });
         summary.screens += 1;
         const flaps = driver.takeNetworkFlaps?.() ?? 0;
         if (flaps && attempt < 3) { // a flap mid-capture can leave images missing: retake
@@ -342,7 +344,7 @@ if (only.includes("dpad")) {
         await reach(from);
         // The player needs a known state before the first key: playing, controls up, focus on play/pause (driver.playerReady), else a fixed wait.
         if (d.wait) {
-          if (driver.playerReady) await driver.playerReady(); else if (strict) throw new Error("stable capture unsupported: driver lacks playerReady"); else await sleep(d.wait);
+          if (driver.playerReady) await driver.playerReady(d.id); else if (strict) throw new Error("stable capture unsupported: driver lacks playerReady"); else await sleep(d.wait);
           assertNotInterrupted();
           // Every driver: the playhead must be past 1 s before the first key (a slow player eats keys and shows the wrong state).
           if (driver.playhead) { const t0 = Date.now(); while (Date.now() - t0 < 45000) { assertNotInterrupted(); const head = await driver.playhead(); assertNotInterrupted(); if (head > 1) break; await sleep(500); } if (!((await driver.playhead()) > 1)) throw new Error("player did not start playing within 45 s"); assertNotInterrupted(); }

@@ -192,6 +192,40 @@ enum WMFormat {
     }()
 }
 
+/// Items on one line that wrap onto further lines, as the web's `.tv-detail-meta` (flex-wrap, gap 4px 10px).
+struct WMWrapLayout: Layout {
+    var horizontalSpacing: CGFloat
+    var verticalSpacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        Self.place(subviews.map { $0.sizeThatFits(.unspecified) }, width: proposal.width ?? .infinity, gap: horizontalSpacing, lineGap: verticalSpacing).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        let placed = Self.place(subviews.map { $0.sizeThatFits(.unspecified) }, width: bounds.width, gap: horizontalSpacing, lineGap: verticalSpacing)
+        for (subview, origin) in zip(subviews, placed.origins) {
+            subview.place(at: CGPoint(x: bounds.minX + origin.x, y: bounds.minY + origin.y), proposal: .unspecified)
+        }
+    }
+
+    static func place(_ sizes: [CGSize], width: CGFloat, gap: CGFloat, lineGap: CGFloat) -> (origins: [CGPoint], size: CGSize) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, usedWidth: CGFloat = 0
+        for size in sizes {
+            if x > 0, x + size.width > width + 0.01 {
+                y += lineHeight + lineGap
+                x = 0
+                lineHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            usedWidth = max(usedWidth, x + size.width)
+            x += size.width + gap
+            lineHeight = max(lineHeight, size.height)
+        }
+        return (origins, CGSize(width: usedWidth, height: y + lineHeight))
+    }
+}
+
 /// Web mobile title page for a film or a series (numbers from the web layout dump).
 struct WMDetailPage: View {
     let detail: WorkDetail
@@ -384,13 +418,13 @@ struct WMDetailPage: View {
                 .frame(width: 358, alignment: .leading)
                 .padding(.top, 8.34)
             }
-            HStack(spacing: 10) {
+            WMWrapLayout(horizontalSpacing: 10, verticalSpacing: 4) {
                 ForEach(Array(metaItems.enumerated()), id: \.offset) { _, item in
                     WMText(item.0, 10.24, item.1 ? 680 : 400, color: item.1 ? WM.detailInkSoft : WM.detailMuted, lh: 15.36)
                         .fixedSize()
                 }
             }
-            .frame(width: 358, height: 15.36, alignment: .leading)
+            .frame(width: 358, alignment: .leading)
             .padding(.top, isSeries ? 11.44 : 11.34)
             if isSeries, let lagLine = model.lag?.primaryLine {
                 WMText(lagLine, 16, 640, lh: 24)

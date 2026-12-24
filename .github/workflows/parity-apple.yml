@@ -48,6 +48,10 @@ on:
         description: Query for the isolated Search smoke; kept out of workflow logs
         type: string
         default: the
+      design:
+        description: Design report capture - also capture every route-reachable screen of the app (both themes)
+        type: boolean
+        default: false
       chain:
         description: While streaming, start the next run before this one ends
         type: boolean
@@ -403,8 +407,9 @@ jobs:
         id: capture
         if: github.event_name != 'workflow_dispatch' || inputs.capture
         continue-on-error: true # a rejected capture must not stop the stream
-        timeout-minutes: 30
+        timeout-minutes: 50
         env:
+          DESIGN_CAPTURE: ${{ inputs.design && '1' || '' }}
           SERVER_URL: ${{ env.PARITY_SERVER_URL }}
           TEST_USERNAME: ${{ env.PARITY_USERNAME }}
           DEVICE_TEST_USERNAME: ${{ env.PARITY_USERNAME }}
@@ -529,6 +534,14 @@ jobs:
           curl -fsS "http://127.0.0.1:$port/" | tee "$RUNNER_TEMP/vnc-health.txt"
           grep -Eq 'frames=[1-9]|device ' "$RUNNER_TEMP/vnc-health.txt"
           wait $pid
+
+      # The captures and the suite are allowed to fail so their evidence uploads; the job must still end red, so no run that
+      # failed either is read as a result.
+      - name: Fail the job when the captures or the suite failed
+        if: always() && (steps.capture.outcome == 'failure' || steps.suite.outcome == 'failure')
+        run: |
+          echo "::error::capture=${{ steps.capture.outcome }} suite=${{ steps.suite.outcome }}"
+          exit 1
 
       - name: Join the tailnet (ephemeral, tagged node)
         id: ts
