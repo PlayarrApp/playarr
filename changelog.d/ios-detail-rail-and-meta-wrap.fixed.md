@@ -1,2 +1,0 @@
-- iPad: a film, series or artist page highlights its library in the navigation rail, as on the web.
-- iPhone: the facts line on a detail page wraps onto a second line instead of running off the screen.

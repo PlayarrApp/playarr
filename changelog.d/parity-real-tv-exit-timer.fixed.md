@@ -1,1 +1,0 @@
-- Parity runs on a real webOS or Tizen TV wait up to 90 s, not 2 s, before the exit timer ends the process, so the restore of the test account's watch progress finishes.

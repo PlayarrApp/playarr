@@ -1,2 +1,0 @@
-- Apple TV: a quick second press on the remote no longer sends focus back to the earlier player control, and the cast button stays disabled because casting is not available there.
-- Fire TV: the player audio list says when a track must be chosen in the title's playback settings, and the cast panel says that casting is not available.
