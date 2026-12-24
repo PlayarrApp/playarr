@@ -31,3 +31,9 @@ namespace:
   create: false
   labels: {}
   annotations: {}
+
+# Optionally render an Envoy Gateway HTTPRoute next to every ingress Mapping.
+# Off by default. `parentRefs` names the Gateway that the routes attach to.
+gatewayApi:
+  enabled: false
+  parentRefs: []

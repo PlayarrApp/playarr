@@ -202,3 +202,21 @@ if helm template playarr-dev "$chart_dir" --namespace playarr --set regionalInst
   echo "chart accepted externalIP together with hostExposure" >&2
   exit 1
 fi
+
+# Gateway API routes are opt-in: the default renders none.
+test "$(grep -c '^kind: HTTPRoute$' "$rendered")" -eq 0
+gateway_args=(--set gatewayApi.enabled=true --set 'gatewayApi.parentRefs[0].name=example-gateway' --set 'gatewayApi.parentRefs[0].namespace=example-ingress')
+gateway="$(helm template playarr-dev "$chart_dir" --namespace playarr "${gateway_args[@]}")"
+# Every Mapping stays and has one HTTPRoute with the same name on the given Gateway.
+test "$(grep -c '^kind: Mapping$' <<<"$gateway")" -eq 7
+names() { awk -v kind="kind: $1" '$0 == kind {found=1} found && /^  name: / {print $2; found=0}' <<<"$gateway" | sort; }
+test "$(names HTTPRoute)" = "$(names Mapping)"
+test "$(grep -c '^    - name: example-gateway$' <<<"$gateway")" -eq 7
+# Regional instances serve TLS, so their routes use a Backend, and long streams stay open.
+test "$(grep -c '^kind: Backend$' <<<"$gateway")" -eq 2
+test "$(grep -c '^      streamIdleTimeout: 1h$' <<<"$gateway")" -eq 2
+# Enabled routes without a Gateway are rejected.
+if helm template playarr-dev "$chart_dir" --set gatewayApi.enabled=true >/dev/null 2>&1; then
+  echo "chart accepted gatewayApi without parentRefs" >&2
+  exit 1
+fi

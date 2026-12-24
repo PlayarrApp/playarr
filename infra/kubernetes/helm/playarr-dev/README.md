@@ -54,6 +54,8 @@ this chart manages only the matching ingress routes.
 | `namespace.create` | `false` | Render the release Namespace (named after `--namespace`). |
 | `namespace.labels` | `{}` | Labels for the rendered Namespace. |
 | `namespace.annotations` | `{}` | Annotations for the rendered Namespace. |
+| `gatewayApi.enabled` | `false` | Render an HTTPRoute next to every ingress Mapping. Regional instances also get Envoy Gateway `BackendTrafficPolicy` and, with TLS, `Backend` resources, so the cluster needs the Envoy Gateway CRDs and its `Backend` API enabled. |
+| `gatewayApi.parentRefs` | `[]` | The Gateway (or Gateways) that the routes attach to. Required when `gatewayApi.enabled` is `true`. |
 
 ### Regional instance (`regionalInstances.<name>`)
 
