@@ -322,3 +322,7 @@ regionalInstances:
       environment: production
       acceptTerms: true
       cacheDir: /data/acme
+
+gatewayApi:
+  enabled: false
+  parentRefs: []
