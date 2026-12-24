@@ -93,3 +93,17 @@ final class PhoneNavigationSelectionTests: XCTestCase {
         XCTAssertNil(routes.activeKind)
     }
 }
+
+final class WMWrapLayoutTests: XCTestCase {
+    func testItemsThatDoNotFitWrapOntoTheNextLine() {
+        let sizes = [CGSize(width: 40, height: 15), CGSize(width: 40, height: 15), CGSize(width: 40, height: 15)]
+        let placed = WMWrapLayout.place(sizes, width: 100, gap: 10, lineGap: 4)
+        XCTAssertEqual(placed.origins, [CGPoint(x: 0, y: 0), CGPoint(x: 50, y: 0), CGPoint(x: 0, y: 19)])
+        XCTAssertEqual(placed.size, CGSize(width: 90, height: 34))
+    }
+
+    func testOneLineKeepsItsHeight() {
+        let placed = WMWrapLayout.place([CGSize(width: 40, height: 15.36)], width: 358, gap: 10, lineGap: 4)
+        XCTAssertEqual(placed.size, CGSize(width: 40, height: 15.36))
+    }
+}

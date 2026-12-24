@@ -785,18 +785,20 @@ private struct AuthenticatedPlayarrShell: View {
 
     private func navGroup(_ group: [Destination]) -> some View {
         // Web rail (1366 pt capture): 64 x 60.67 tiles at a 69.76 pitch inside a 77.5 pt wide pill.
-        VStack(spacing: 9.09) {
+        // A title page highlights its library's tile, as on web (same rule as the phone nav).
+        let railSelection = phoneSelectedDestination
+        return VStack(spacing: 9.09) {
             ForEach(group, id: \.self) { destination in
                 Button { select(destination) } label: {
                     VStack(spacing: 2.5) {
-                        WMIconView(icon: destination.webIcon, color: selected == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft, size: 20)
+                        WMIconView(icon: destination.webIcon, color: railSelection == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft, size: 20)
                         Text(destination.title)
-                            .wm(6.72, 700, color: selected == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft, text: destination.title)
+                            .wm(6.72, 700, color: railSelection == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft, text: destination.title)
                             .lineLimit(1)
                     }
-                    .foregroundStyle(selected == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft)
+                    .foregroundStyle(railSelection == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft)
                     .frame(width: 64, height: 60.67)
-                    .parityShape("link", name: destination.title, color: selected == destination ? PlayarrStyle.ink.opacity(0.09) : nil,
+                    .parityShape("link", name: destination.title, color: railSelection == destination ? PlayarrStyle.ink.opacity(0.09) : nil,
                                  in: RoundedRectangle(cornerRadius: 16, style: .continuous), radius: 16) // web: every rail link carries the 16 radius, selected or not
                 }
                 .parityButtonStyle(.plain)
