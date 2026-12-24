@@ -85,7 +85,7 @@ struct TVRootView: View {
                 TVPlayerView(mediaFileID: file, title: "Parity playback", apiClient: environment.apiClient)
             } else if TVParityLaunch.livePlayer != nil {
                 TVParityLivePlayerView()
-            } else if TVParityLaunch.route == "profiles" {
+            } else if TVParityLaunch.route == "profiles" || TVParityLaunch.profilesAdd {
                 TVProfilesView(onLinkTV: {}, onManual: {})
             } else if TVParityLaunch.isLive {
                 signedInShell
@@ -241,6 +241,8 @@ struct TVRootView: View {
     private func stageContent(tab: TVNavTab, detailWork: Work?) -> some View {
         if environment.householdBlocked {
             TVHouseholdBlockedView()
+        } else if TVParityLaunch.route == "playlist-detail" {
+            TVParityLivePlaylistView()
         } else if TVParityLaunch.liveDetail != nil {
             TVParityLiveDetailView()
         } else if let detailWork {
@@ -1304,6 +1306,7 @@ struct TVProfilesView: View {
         let list = await environment.loadProfiles()
         profiles = list
         isLoading = false
+        if TVParityLaunch.profilesAdd { selectedID = "add"; focusedTarget = .add; return }
         if list.isEmpty {
             selectedID = "add"
             focusedTarget = .add

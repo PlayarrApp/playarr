@@ -106,18 +106,23 @@ extension TVParityLaunch {
     static var liveTab: TVNavTab? {
         guard let route else { return nil }
         switch route.split(separator: ":", maxSplits: 1).first.map(String.init) ?? route {
-        case "home", "home-scrolled": return .home
+        case "home", "home-scrolled", "home-rail2": return .home
         case "movies": return .movies
         case "series": return .series
         case "music": return .music
-        case "playlists": return .playlists
+        case "playlists", "playlist-detail": return .playlists
         case "settings": return .settings
-        case "search": return .search
+        case "search", "search-keyboard": return .search
         case "calendar": return .calendar
         case "downloads": return .downloads
         case "watchlist": return .watchlist
         case "requests": return .requests
-        case "detail": return liveDetail?.kind == .series ? .series : .movies
+        case "detail":
+            switch liveDetail?.kind {
+            case .series: return .series
+            case .artist: return .music
+            default: return .movies
+            }
         default: return nil
         }
     }
@@ -125,7 +130,7 @@ extension TVParityLaunch {
     /// Section index for `settings:<key>` (avatar, language, player, server, lock, invite, latency, remote, your-data).
     static var liveSettingsSection: Int? {
         guard let route, route.hasPrefix("settings:") else { return nil }
-        let keys = ["appearance", "avatar", "language", "player", "server", "lock", "invite", "latency", "remote", "your-data"]
+        let keys = ["appearance", "avatar", "language", "player", "server", "lock", "invite", "latency", "remote", "your-data", "home"]
         return keys.firstIndex(of: String(route.dropFirst("settings:".count)))
     }
 
@@ -134,7 +139,7 @@ extension TVParityLaunch {
         guard let route, route.hasPrefix("detail:") else { return nil }
         let parts = route.split(separator: ":", maxSplits: 2).map(String.init)
         guard parts.count == 3 else { return nil }
-        let kind: WorkKind = parts[1] == "series" ? .series : .movie
+        let kind: WorkKind = parts[1] == "series" ? .series : parts[1] == "artist" ? .artist : .movie
         return (kind, parts[2])
     }
 
@@ -143,6 +148,7 @@ extension TVParityLaunch {
         guard let route, route.hasPrefix("player:") else { return nil }
         // `%20` stands for a space: the Mac launcher splits its extra arguments on spaces.
         var rest = String(route.dropFirst("player:".count)).removingPercentEncoding ?? ""
+        if rest.hasSuffix(":hidden") { rest = String(rest.dropLast(":hidden".count)) }
         var menu = false
         if rest.hasSuffix(":quality") {
             menu = true
@@ -150,6 +156,18 @@ extension TVParityLaunch {
         }
         return (rest, menu)
     }
+
+    /// `player:<title>:hidden`: the paused player with its controls hidden (design report).
+    static var playerChromeHidden: Bool { route?.hasSuffix(":hidden") == true && route?.hasPrefix("player:") == true }
+
+    /// `home-rail2` (design report): Home with the second rail focused instead of the first.
+    static var focusedRail: Int { route == "home-rail2" ? 1 : 0 }
+
+    /// `search-keyboard` (design report): Search with the real text field focused, so the system keyboard can show.
+    static var searchKeyboard: Bool { route == "search-keyboard" }
+
+    /// `profiles-add` (design report): Who's watching with the Add tile focused.
+    static var profilesAdd: Bool { route == "profiles-add" }
 
     static var liveQuery: String? {
         guard let route, route.hasPrefix("search:") else { return nil }
@@ -178,6 +196,25 @@ struct TVParityLiveDetailView: View {
             ) {
                 work = page.items.first { $0.title == want.title }
             }
+        }
+    }
+}
+
+/// `playlist-detail`: the first playlist's titles, through the production playlist page.
+struct TVParityLivePlaylistView: View {
+    @Environment(TVAppEnvironment.self) private var environment
+    @State private var playlist: Playlist?
+
+    var body: some View {
+        Group {
+            if let playlist {
+                TVLibraryKindView(kindLabel: playlist.name, emptyMessage: "This playlist is empty.", playlistID: playlist.id)
+            } else {
+                TVStageBackground()
+            }
+        }
+        .task {
+            playlist = try? await environment.apiClient.listPlaylists().first
         }
     }
 }

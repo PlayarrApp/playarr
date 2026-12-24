@@ -78,11 +78,13 @@ struct TVPlayerView: View {
             ZStack(alignment: .topLeading) {
                 Color.black.parityBox("container", fill: Color.black)
                 parityFrame
-                chrome(
-                    state: chromeState(position: parity.position, duration: parity.duration, isPlaying: false, menuOpen: parity.menuOpen),
-                    frozen: true,
-                    menuBackdrop: AnyView(parityFrame)
-                )
+                if !TVParityLaunch.playerChromeHidden {
+                    chrome(
+                        state: chromeState(position: parity.position, duration: parity.duration, isPlaying: false, menuOpen: parity.menuOpen),
+                        frozen: true,
+                        menuBackdrop: AnyView(parityFrame)
+                    )
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .ignoresSafeArea()

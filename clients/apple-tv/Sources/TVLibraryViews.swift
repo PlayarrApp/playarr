@@ -155,9 +155,11 @@ struct TVHomeView: View {
     /// Geometry is the web's at 1920x1080 in screen points; the stage starts after the nav column, hence `- nav`.
     private func productionHomeLoaded(_ viewModel: TVHomeViewModel) -> some View {
         let rails = Self.productionRails(viewModel)
-        let firstFocus = rails.first?.works.first.map { HomeRailCardFocus(rail: "r0", workID: $0.id) }
+        // Design report: `-PlayarrParityRoute home-rail2` starts on the second rail's first card.
+        let startRail = rails.indices.contains(TVParityLaunch.focusedRail) ? TVParityLaunch.focusedRail : 0
+        let firstFocus = rails[safe: startRail]?.works.first.map { HomeRailCardFocus(rail: "r\(startRail)", workID: $0.id) }
         let hero = focusedCard.flatMap { focus in rails.lazy.flatMap(\.works).first { $0.id == focus.workID } }
-            ?? rails.first?.works.first
+            ?? rails[safe: startRail]?.works.first
         return GeometryReader { geo in
         // Screen coordinates: the stage's own origin (after the nav column) is subtracted once here.
         let origin = geo.frame(in: tvScreenSpace).origin
@@ -226,6 +228,17 @@ struct TVHomeView: View {
                 )
                 requestStageFocus(request)
             }
+        }
+        // Design report (`home-rail2`): once the rails have settled, move focus to the second rail's first card.
+        .task {
+            guard startRail > 0, let target = firstFocus else { return }
+            try? await Task.sleep(for: .milliseconds(3500))
+            guard !Task.isCancelled else { return }
+            #if os(macOS)
+            MacFocusEngine.shared.focusTarget(parityID: target.workID.uuidString, rail: startRail, index: 0, inActiveLayer: 0) { true }
+            #else
+            focusedCard = target
+            #endif
         }
         #if DEBUG && os(macOS)
         .onChange(of: focusedCard) { previous, current in
@@ -700,7 +713,7 @@ struct TVHomeView: View {
     private func railCards(_ works: [Work], railIndex: Int, top: CGFloat, x0: CGFloat, cardPitch: CGFloat) -> some View {
         let scroll = railIndex == 0 ? TVParityLaunch.homeScroll : nil
         let shift = scroll?.offset ?? 0
-        let focusIndex = railIndex == 0 ? (scroll?.cards ?? 0) : -1
+        let focusIndex = railIndex == TVParityLaunch.focusedRail ? (scroll?.cards ?? 0) : -1
         let cards = ZStack(alignment: .topLeading) {
             ForEach(Array(works.enumerated()), id: \.element.id) { index, work in
                 let selected = index == focusIndex
@@ -734,7 +747,8 @@ struct TVHomeView: View {
 
     /// The hero follows focus: the first card of the first rail, or the focused one in the scrolled capture.
     private static func liveHero(_ viewModel: TVHomeViewModel) -> Work? {
-        guard let first = liveRailDefinitions(viewModel).first?.works else { return nil }
+        let rails = liveRailDefinitions(viewModel)
+        guard let first = (rails.indices.contains(TVParityLaunch.focusedRail) ? rails[TVParityLaunch.focusedRail] : rails.first)?.works else { return nil }
         let index = TVParityLaunch.homeScroll?.cards ?? 0
         return first.indices.contains(index) ? first[index] : first.first
     }
@@ -1291,7 +1305,7 @@ struct TVSearchView: View {
     #else
     @FocusState private var focusedWorkID: UUID?
     #endif
-    private var frozen: Bool { TVParityLaunch.frozen }
+    private var frozen: Bool { TVParityLaunch.frozen && !TVParityLaunch.searchKeyboard }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -1313,6 +1327,15 @@ struct TVSearchView: View {
         .task(id: environment.serverURL) {
             let model = TVSearchViewModel(apiClient: environment.apiClient)
             viewModel = model
+            if TVParityLaunch.searchKeyboard {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                searchFieldFocused = true
+                #if os(tvOS)
+                // tvOS shows its keyboard once the field is activated, not merely focused: make the UIKit field first responder.
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                TVParityKeyboard.activateTextField()
+                #endif
+            }
             if let query = TVParityLaunch.liveQuery {
                 model.query = query
                 await model.search()
@@ -2607,3 +2630,23 @@ struct TVActionsDrawer: View {
         } catch { message = "\(work.title) could not be added to \(list.name)." }
     }
 }
+
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
+#if os(tvOS)
+import UIKit
+/// Design report only (`-PlayarrParityRoute search-keyboard`): activates the Search text field so the system keyboard draws.
+enum TVParityKeyboard {
+    @MainActor static func activateTextField() {
+        let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.windows }.flatMap { $0 }
+        func find(_ view: UIView) -> UITextField? {
+            if let field = view as? UITextField { return field }
+            for sub in view.subviews { if let hit = find(sub) { return hit } }
+            return nil
+        }
+        for window in windows { if let field = find(window) { field.becomeFirstResponder(); return } }
+    }
+}
+#endif
