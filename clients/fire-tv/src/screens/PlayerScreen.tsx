@@ -601,7 +601,10 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     sourceAudio.length > 0
       ? sourceAudio.map((track) => ({id: track.id, label: audioTrackLabel({label: track.label, language: track.language, codec: track.codec_label?.trim() || audioCodecName(track.codec), channels: track.channels}), language: track.language}))
       : engineState.audioTracks;
-  const selectedAudioId = sourceAudio.length > 0 ? (negotiation.status === 'ready' ? negotiation.data.selected_audio_track_id : null) ?? sourceAudio[0].id : engineState.selectedAudioTrackId;
+  // Only a track the engine knows can change during playback; any other choice belongs to the title's playback settings.
+  const canSwitchAudio = (id: string | null) => engineState.audioTracks.some((track) => track.id === id);
+  const negotiatedAudioId = sourceAudio.length > 0 ? (negotiation.status === 'ready' ? negotiation.data.selected_audio_track_id : null) ?? sourceAudio[0].id : engineState.selectedAudioTrackId;
+  const selectedAudioId = audioTracks.some((track) => track.id === engineState.selectedAudioTrackId) ? engineState.selectedAudioTrackId : negotiatedAudioId;
   const audioLabel = audioTracks.length > 0 ? audioTracks.find((track) => track.id === selectedAudioId)?.label ?? audioTracks[0].label : null;
   const stepVolume = useCallback(
     (direction: 1 | -1) => {
@@ -737,11 +740,11 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
             <SheetOption
               key={track.id}
               label={track.label}
-              detail={track.language ?? undefined}
+              detail={selectedAudioId === track.id || canSwitchAudio(track.id) ? track.language ?? undefined : "Choose this track in the title's playback settings"}
               selected={selectedAudioId === track.id}
               hasTVPreferredFocus={selectedAudioId === track.id}
               onPress={() => {
-                if (engineState.audioTracks.some((candidate) => candidate.id === track.id)) void engine.selectAudioTrack(track.id);
+                if (canSwitchAudio(track.id)) void engine.selectAudioTrack(track.id);
                 closeMenu();
               }}
             />
@@ -775,7 +778,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
       ) : null}
       {menu === 'cast' ? (
         <Sheet title="Play on another device" onClose={closeMenu}>
-          <SheetOption label="No other devices are paired with this one" onPress={closeMenu} hasTVPreferredFocus />
+          <SheetOption label="Casting is not available on this TV" onPress={closeMenu} hasTVPreferredFocus />
         </Sheet>
       ) : null}
     </View>

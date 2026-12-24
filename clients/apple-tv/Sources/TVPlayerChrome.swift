@@ -405,7 +405,7 @@ struct TVPlayerChrome: View {
             iconMenu("info.circle", x: 1652.8 + shift, name: "Info and playback health", control: .info) {
                 ForEach(state.healthLines, id: \.self) { Text($0) }
             }
-            icon("macbook.and.iphone", x: 1730.4 + shift, name: "Play on another device", control: .cast, action: onCast ?? {})
+            icon("macbook.and.iphone", x: 1730.4 + shift, name: "Play on another device", enabled: onCast != nil || TVParityLaunch.drivesPlayer, control: .cast, action: onCast ?? {})
             if showsFullscreen {
                 icon("arrow.up.left.and.arrow.down.right", x: 1808, name: "Enter fullscreen", action: onFullscreen ?? {})
             }
@@ -616,6 +616,11 @@ enum TVPlayerControl: Hashable {
 
     /// The menu row in the web's tab order (Left and Right walk it).
     static let menuRow: [TVPlayerControl] = [.audio, .subtitles, .playlist, .quality, .info, .cast]
+
+    /// The part of the menu row Left and Right can reach: a disabled cast control takes no focus.
+    static func menuRow(castAvailable: Bool) -> [TVPlayerControl] {
+        castAvailable ? menuRow : menuRow.filter { $0 != .cast }
+    }
 }
 
 enum TVPlayerSelectAction: Equatable {

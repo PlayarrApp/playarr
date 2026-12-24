@@ -556,6 +556,11 @@ final class TVPlayerInteractionTests: XCTestCase {
         XCTAssertEqual(state.back(), .exit)
     }
 
+    func testMenuRowSkipsACastControlThatCannotTakeFocus() {
+        XCTAssertEqual(TVPlayerControl.menuRow(castAvailable: true).last, .cast)
+        XCTAssertEqual(TVPlayerControl.menuRow(castAvailable: false), [.audio, .subtitles, .playlist, .quality, .info])
+    }
+
     func testSelectOnScrubberOnlyTogglesPlayPause() {
         var state = TVPlayerInteraction(focus: .scrubber)
         XCTAssertEqual(state.select(), .togglePlayPause)

@@ -23,7 +23,9 @@ struct TVPlayerView: View {
     @FocusState private var focusedControl: TVPlayerControl?
     /// The menu control the last Left/Right walked to (the live focus may have been moved by the focus engine first).
     @State private var menuCursor: TVPlayerControl?
-    /// Set by the first remote move or back: the opening focus on Play is then no longer enforced.
+    /// Counts remote presses: a delayed focus assertion from an earlier press must not undo a later one.
+    @State private var focusTurn = 0
+    /// Set by the first remote move, select or back: the opening focus on Play is then no longer enforced.
     @State private var remoteUsed = false
     #if os(macOS)
     @State private var macBackHandlerID = UUID()
@@ -209,6 +211,8 @@ struct TVPlayerView: View {
 
     /// Web: Select on the video toggles play and hands the focus to the Play button.
     private func selectSurface() {
+        remoteUsed = true
+        focusTurn += 1
         if interaction.controlsVisible { viewModel.togglePlay() }
         interaction.reveal()
         interaction.focus = .play
@@ -231,11 +235,16 @@ struct TVPlayerView: View {
     /// Moves the focus after the focus engine's own move for the same press has landed, so the explicit order wins.
     private func settle(_ target: TVPlayerControl) {
         menuCursor = TVPlayerControl.menuRow.contains(target) ? target : nil
+        let turn = focusTurn
         focusedControl = target
         interaction.focus = target
         // The focus engine applies its own geometric move for the same press a beat later: assert the web's target again after it.
         for delay in [0.05, 0.2, 0.6] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { focusedControl = target; interaction.focus = target }
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard turn == focusTurn else { return }
+                focusedControl = target
+                interaction.focus = target
+            }
         }
     }
 
@@ -245,6 +254,7 @@ struct TVPlayerView: View {
             .onPlayPauseCommand { viewModel.togglePlay(); interaction.reveal() }
             .onExitCommand {
                 remoteUsed = true
+                focusTurn += 1
                 switch interaction.back() {
                 case .closedMenu: focusedControl = interaction.focus
                 case .hidControls: break
@@ -253,6 +263,7 @@ struct TVPlayerView: View {
             }
             .onMoveCommand { direction in
                 remoteUsed = true
+                focusTurn += 1
                 interaction.reveal()
                 // Web: from the video, left reaches Play/Pause, right the first menu control, up the seek bar.
                 if focusedControl == .surface, !(direction == .down && interaction.focus == .scrubber) {
@@ -268,7 +279,7 @@ struct TVPlayerView: View {
                 if let current = focusedControl, TVPlayerControl.menuRow.contains(current), direction == .left || direction == .right {
                     // The menu row walks in the web's order; the focus engine's own move would pick by geometry and may
                     // already have landed (so the cursor is the last explicit target, not the live focus).
-                    let row = TVPlayerControl.menuRow
+                    let row = TVPlayerControl.menuRow(castAvailable: TVParityLaunch.drivesPlayer)
                     let from = menuCursor.flatMap { row.contains($0) ? $0 : nil } ?? current
                     guard let at = row.firstIndex(of: from) else { return }
                     let target = direction == .right ? row[min(at + 1, row.count - 1)] : (at == 0 ? .play : row[at - 1])
@@ -393,6 +404,8 @@ struct TVPlayerView: View {
 
     /// SELECT: the scrubber and Play toggle play/pause only; Quality opens its panel.
     private func handleSelect() {
+        remoteUsed = true
+        focusTurn += 1
         interaction.focus = focusedControl ?? interaction.focus
         switch interaction.select() {
         case .togglePlayPause: viewModel.togglePlay()
