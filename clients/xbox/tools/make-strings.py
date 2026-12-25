@@ -2,7 +2,7 @@
 """Regenerate src/Playarr.Core/Localization/Strings.g.cs from the web's translation tables.
 
 The web (clients/tv-web/web/src/lib/i18n/translations/{en,th,ja}.ts) is the source of truth. Only the key
-prefixes the Xbox Settings and navigation screens show are copied, so the table stays small.
+prefixes the Xbox Settings, navigation, and app views show are copied, so the table stays focused.
 Usage: python3 clients/xbox/tools/make-strings.py
 """
 import json
@@ -14,8 +14,49 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "tv-web/web/src/lib/i18n/translations"
 OUT = ROOT / "xbox/src/Playarr.Core/Localization/Strings.g.cs"
 PREFIXES = (
-    "settings.index.", "settings.language.", "settings.invite.", "settings.yourData.",
-    "settings.appearance.", "settings.sectionLayout.", "shell.nav.", "remote.", "components.languageDropdown.", "pages.home.customise.title", "pages.library.size",
+    "settings.index.",
+    "settings.account.",
+    "settings.language.",
+    "settings.invite.",
+    "settings.yourData.",
+    "settings.appearance.",
+    "settings.sectionLayout.",
+    "settings.profileAvatar.",
+    "settings.playerPreferences.",
+    "settings.server.",
+    "settings.profileLock.",
+    "shell.nav.",
+    "shell.offline.",
+    "shell.user.",
+    "remote.",
+    "components.languageDropdown.",
+    "components.deviceLogin.",
+    "components.downloadQualityDrawer.",
+    "components.mediaContextMenu.",
+    "components.playbackHealth.",
+    "components.player.",
+    "components.playlistContextMenu.",
+    "components.resumeChooser.",
+    "components.serverChoiceModal.",
+    "components.states.",
+    "components.themeDropdown.",
+    "components.themeToggle.",
+    "discovery.",
+    "lib.downloads.",
+    "pages.calendar.",
+    "pages.downloads.",
+    "pages.home.",
+    "pages.library.",
+    "pages.login.",
+    "pages.musicDetail.",
+    "pages.player.",
+    "pages.playlists.",
+    "pages.profiles.",
+    "pages.requests.",
+    "pages.search.",
+    "pages.watchlist.",
+    "pages.workDetail.",
+    "quality.",
 )
 ENTRY = re.compile(r'^  "([A-Za-z0-9_.]+)":\s*("(?:[^"\\]|\\.)*")\s*,?\s*$', re.M | re.S)
 

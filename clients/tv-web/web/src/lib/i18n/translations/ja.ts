@@ -574,6 +574,7 @@ export const ja: Translations = {
   "pages.search.searchPlaceholder": "ライブラリとプレイリストを検索",
   "pages.search.clear": "クリア",
   "pages.search.filters": "フィルター",
+  "pages.search.closeFilters": "検索フィルターを閉じる",
   "pages.search.libraryFilterNamed": " ・{{name}}",
   "pages.search.libraryFilterAll": " ・すべてのライブラリ",
   "pages.search.filterByType": "種類で絞り込む",

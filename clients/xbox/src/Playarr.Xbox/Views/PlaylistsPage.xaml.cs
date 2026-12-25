@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Core.Networking;
 using Windows.UI.Text;
@@ -48,16 +49,16 @@ namespace Playarr.Xbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            _status.Text = "Loading your playlists\u2026";
+            _status.Text = Lang.T("pages.playlists.loadingLabel");
             try
             {
                 var playlists = await App.Environment.ApiClient.ListPlaylistsAsync();
                 _status.Text = string.Empty;
                 RootGrid.Children.Clear();
-                Ui.PageHeader(RootGrid, "Playlists", playlists.Count == 1 ? "1 playlist" : playlists.Count + " playlists", () => App.Navigation.GoBack());
+                Ui.PageHeader(RootGrid, Lang.T("pages.playlists.title"), playlists.Count == 1 ? Lang.T("pages.playlists.playlistCountOne", "count", "1") : Lang.T("pages.playlists.playlistCountOther", "count", playlists.Count.ToString()), () => App.Navigation.GoBack());
                 if (playlists.Count == 0)
                 {
-                    RootGrid.Children.Add(Ui.EmptyState("\uE8FD", "No playlists yet", "Playlists you create on any device show up here."));
+                    RootGrid.Children.Add(Ui.EmptyState("\uE8FD", Lang.T("pages.playlists.noPlaylistsYetTitle"), Lang.T("pages.playlists.createPlaylistPrompt")));
                     return;
                 }
 
@@ -73,7 +74,7 @@ namespace Playarr.Xbox.Views
             }
             catch (Exception error)
             {
-                _status.Text = error is ApiException api ? api.DisplayMessage : "Couldn't load your playlists";
+                _status.Text = error is ApiException api ? api.DisplayMessage : Lang.T("pages.playlists.loadErrorTitle");
             }
         }
 
@@ -95,9 +96,10 @@ namespace Playarr.Xbox.Views
             var root = new StackPanel { Width = CatalogTileFactory.CardWidth, Tag = playlist };
             root.Children.Add(art);
             root.Children.Add(new TextBlock { Text = playlist.Name, FontSize = 13, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 12, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis });
-            var kind = playlist.MediaType == "audio" ? "Audio" : "Video";
-            var owner = playlist.IsSystem ? "System" : "Personal";
-            root.Children.Add(Ui.Text($"{kind} \u00b7 {owner} \u00b7 {count} {(count == 1 ? "title" : "titles")}", 10, FontWeights.SemiBold, "PlayarrInkSoft", new Thickness(2, 4, 0, 0)));
+            var kind = playlist.MediaType == "audio" ? Lang.T("pages.playlists.mediaTypeAudio") : Lang.T("pages.playlists.mediaTypeVideo");
+            var owner = playlist.IsSystem ? Lang.T("components.themeDropdown.optionSystem") : Lang.T("pages.playlists.personalLabel");
+            var countText = count == 1 ? Lang.T("pages.playlists.itemCountOne", "count", "1") : Lang.T("pages.playlists.itemCountOther", "count", count.ToString());
+            root.Children.Add(Ui.Text($"{kind} \u00b7 {owner} \u00b7 {countText}", 10, FontWeights.SemiBold, "PlayarrInkSoft", new Thickness(2, 4, 0, 0)));
             return root;
         }
     }

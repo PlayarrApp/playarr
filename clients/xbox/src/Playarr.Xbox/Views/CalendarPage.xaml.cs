@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Windows.UI;
 using Windows.UI.Text;
@@ -47,8 +48,8 @@ namespace Playarr.Xbox.Views
             Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
             _root = RootGrid;
             _root.Children.Add(_content);
-            var header = Ui.PageHeader(_root, "Calendar", null, () => App.Navigation.GoBack());
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(header.Back, "Back to home"); // the web names it with a lower-case home here
+            var header = Ui.PageHeader(_root, Lang.T("pages.calendar.title"), null, () => App.Navigation.GoBack());
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(header.Back, Lang.T("pages.calendar.backToHome")); // the web names it with a lower-case home here
 
             var controls = new StackPanel
             {
@@ -60,7 +61,7 @@ namespace Playarr.Xbox.Views
             };
             _rangeButton = HeaderPill(string.Empty, null, 0);
             var picker = new MenuFlyout();
-            foreach (var (label, view) in new[] { ("Agenda", CalendarView.Agenda), ("Week", CalendarView.Week), ("Month", CalendarView.Month) })
+            foreach (var (label, view) in new[] { (Lang.T("pages.calendar.viewAgenda"), CalendarView.Agenda), (Lang.T("pages.calendar.viewWeek"), CalendarView.Week), (Lang.T("pages.calendar.viewMonth"), CalendarView.Month) })
             {
                 var item = new MenuFlyoutItem { Text = label };
                 item.Click += (s, e) => { _view = view; _anchor = ParityClock.Today; Load(); };
@@ -70,15 +71,15 @@ namespace Playarr.Xbox.Views
             _rangeButton.Flyout = picker;
             controls.Children.Add(_rangeButton);
             controls.Children.Add(ArrowButton("\u2190", () => { _anchor = CalendarRules.Step(_view, _anchor, -1); Load(); }));
-            _todayButton = HeaderPill("Today", () => { _anchor = ParityClock.Today; Load(); }, 90);
+            _todayButton = HeaderPill(Lang.T("pages.calendar.today"), () => { _anchor = ParityClock.Today; Load(); }, 90);
             controls.Children.Add(_todayButton);
             controls.Children.Add(ArrowButton("\u2192", () => { _anchor = CalendarRules.Step(_view, _anchor, 1); Load(); }));
             _root.Children.Add(controls);
 
-            var linkButton = Ui.ActionTile(BellIcon(), "Calendar link", 151.19, () => CalendarLinkPanel.Open(_root));
+            var linkButton = Ui.ActionTile(BellIcon(), Lang.T("pages.calendar.subscription.title"), 151.19, () => CalendarLinkPanel.Open(_root));
             _root.Children.Add(linkButton);
 
-            var filtersButton = Ui.ActionTile(Ui.FiltersIcon(), "Filters", 236.14, OpenFilters);
+            var filtersButton = Ui.ActionTile(Ui.FiltersIcon(), Lang.T("pages.library.filters"), 236.14, OpenFilters);
             _root.Children.Add(filtersButton);
         }
 
@@ -108,7 +109,7 @@ namespace Playarr.Xbox.Views
         {
             var button = Ui.RoundButton(string.Empty, onClick);
             button.Background = new SolidColorBrush(Colors.Transparent);
-            LayoutExport.Named(button, arrow == "\u2190" ? "Previous" : "Next");
+            LayoutExport.Named(button, arrow == "\u2190" ? Lang.T("pages.calendar.previous") : Lang.T("pages.calendar.next"));
             button.Content = new TextBlock { Text = arrow, FontSize = 14.72, FontFamily = WebFont.Face(720), FontWeight = WebFont.Weight(720), Foreground = Ui.Res("PlayarrInkSoft"), CharacterSpacing = 135, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = arrow == "\u2192" ? new Thickness(0, 0, 15.6, 0) : new Thickness(0) };
             return button;
         }
@@ -193,22 +194,22 @@ namespace Playarr.Xbox.Views
         private void OpenFilters()
         {
             var body = new StackPanel();
-            body.Children.Add(Drawer.Segmented("View", new[] { "Agenda", "Week", "Month" }, ViewOptionIndex(_view), i =>
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.library.view"), new[] { Lang.T("pages.calendar.viewAgenda"), Lang.T("pages.calendar.viewWeek"), Lang.T("pages.calendar.viewMonth") }, ViewOptionIndex(_view), i =>
             {
                 _view = ViewFromOptionIndex(i);
                 _anchor = ParityClock.Today;
                 Load();
                 Drawer.TryCloseCurrent();
             }));
-            body.Children.Add(FilterGroup("Type", new[] { ("episode", "TV"), ("movie", "Movies"), ("album", "Music"), ("book", "Books") }, _types));
-            body.Children.Add(FilterGroup("Status", new[] { ("aired", "Aired"), ("upcoming", "Upcoming"), ("downloaded", "Downloaded"), ("missing", "Missing") }, _statuses));
-            body.Children.Add(Drawer.Segmented("Monitored", new[] { "All", "Monitored only" }, _monitoredOnly ? 1 : 0, i =>
+            body.Children.Add(FilterGroup(Lang.T("pages.calendar.filterType"), new[] { ("episode", Lang.T("pages.calendar.typeTv")), ("movie", Lang.T("pages.calendar.typeMovies")), ("album", Lang.T("pages.calendar.typeMusic")), ("book", Lang.T("pages.calendar.typeBooks")) }, _types));
+            body.Children.Add(FilterGroup(Lang.T("pages.calendar.filterStatus"), new[] { ("aired", Lang.T("pages.calendar.statusAired")), ("upcoming", Lang.T("pages.calendar.statusUpcoming")), ("downloaded", Lang.T("pages.calendar.statusDownloaded")), ("missing", Lang.T("pages.calendar.statusMissing")) }, _statuses));
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.calendar.filterMonitored"), new[] { Lang.T("pages.search.all"), Lang.T("pages.calendar.monitoredOnly") }, _monitoredOnly ? 1 : 0, i =>
             {
                 _monitoredOnly = i == 1;
                 Render();
                 OpenFilters();
             }));
-            body.Children.Add(Drawer.Action("", "Clear filters", () =>
+            body.Children.Add(Drawer.Action("", Lang.T("pages.calendar.clearFilters"), () =>
             {
                 _types.Clear();
                 _statuses.Clear();
@@ -216,7 +217,7 @@ namespace Playarr.Xbox.Views
                 Render();
                 Drawer.TryCloseCurrent();
             }));
-            Drawer.Open(_root, "Calendar", "Filters", body);
+            Drawer.Open(_root, Lang.T("pages.calendar.title"), Lang.T("pages.library.filters"), body);
         }
 
         private StackPanel FilterGroup(string title, (string Key, string Label)[] options, HashSet<string> selected)
@@ -459,7 +460,7 @@ namespace Playarr.Xbox.Views
             cell.Children.Add(number);
             if (entries.Count > 3)
             {
-                var more = Ui.Text($"+{entries.Count - 3} more", 9, FontWeights.SemiBold, "PlayarrInkSoft");
+                var more = Ui.Text(Lang.T("pages.calendar.more", "count", (entries.Count - 3).ToString()), 9, FontWeights.SemiBold, "PlayarrInkSoft");
                 Canvas.SetLeft(more, 40);
                 Canvas.SetTop(more, 120);
                 cell.Children.Add(more);
@@ -495,7 +496,7 @@ namespace Playarr.Xbox.Views
                 }
                 else
                 {
-                    column.Children.Add(Ui.Text("Nothing scheduled", 19.2, FontWeights.Normal, "PlayarrInkMuted", new Thickness(0, 0.4, 0, 0)));
+                    column.Children.Add(Ui.Text(Lang.T("pages.calendar.dayEmpty"), 19.2, FontWeights.Normal, "PlayarrInkMuted", new Thickness(0, 0.4, 0, 0)));
                 }
 
                 columns.Children.Add(column);
@@ -525,7 +526,7 @@ namespace Playarr.Xbox.Views
             CornerRadius = new CornerRadius(10.99),
             BorderBrush = Ui.Res("PlayarrLineStrong"),
             BorderThickness = new Thickness(1),
-            Child = new TextBlock { Text = "TODAY", FontSize = 11.2, FontFamily = WebFont.Face(640), FontWeight = WebFont.Weight(640), Foreground = Ui.Res("PlayarrPillFill") },
+            Child = new TextBlock { Text = Lang.T("pages.calendar.today").ToUpperInvariant(), FontSize = 11.2, FontFamily = WebFont.Face(640), FontWeight = WebFont.Weight(640), Foreground = Ui.Res("PlayarrPillFill") },
         };
 
         private UIElement Agenda(DateTime start, DateTime end, Dictionary<DateTime, List<CalendarEntry>> byDay)
@@ -637,7 +638,7 @@ namespace Playarr.Xbox.Views
                     CornerRadius = new CornerRadius(29),
                     Background = Ui.Res("PlayarrPillFill"),
                     BorderThickness = new Thickness(0),
-                    Content = Ui.Text(entry.MediaKind == "movie" ? "Open movie" : "Open series", 14.72, new FontWeight { Weight = 720 }, "PlayarrPillInk"),
+                    Content = Ui.Text(entry.MediaKind == "movie" ? Lang.T("pages.calendar.open") : Lang.T("pages.calendar.openSeries"), 14.72, new FontWeight { Weight = 720 }, "PlayarrPillInk"),
                     FocusVisualPrimaryBrush = Theme.FocusRing,
                     FocusVisualPrimaryThickness = new Thickness(3),
                     FocusVisualSecondaryThickness = new Thickness(0),
@@ -647,7 +648,7 @@ namespace Playarr.Xbox.Views
                 actions.Children.Add(open);
                 var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9.6 };
                 label.Children.Add(Ui.Text("+", 14.72, new FontWeight { Weight = 720 }, "PlayarrInkSoft"));
-                label.Children.Add(Ui.Text("Add to watchlist", 14.72, new FontWeight { Weight = 900 }, "PlayarrInkSoft"));
+                label.Children.Add(Ui.Text(Lang.T("discovery.watchlist.add"), 14.72, new FontWeight { Weight = 900 }, "PlayarrInkSoft"));
                 var watch = new Button
                 {
                     Height = 58,
@@ -818,10 +819,10 @@ namespace Playarr.Xbox.Views
             {
                 return tone switch
                 {
-                    CalendarTone.Available => Ui.StatusPill("Available", Available),
-                    CalendarTone.Upcoming => Ui.StatusPill("Upcoming", Theme.BrandInk),
-                    CalendarTone.Missing => Ui.StatusPill("Missing", Theme.BrandInk),
-                    _ => Ui.StatusPill("Not tracked", Theme.InkMuted),
+                    CalendarTone.Available => Ui.StatusPill(Lang.T("pages.calendar.pillAvailable"), Available),
+                    CalendarTone.Upcoming => Ui.StatusPill(Lang.T("pages.calendar.statusUpcoming"), Theme.BrandInk),
+                    CalendarTone.Missing => Ui.StatusPill(Lang.T("pages.calendar.statusMissing"), Theme.BrandInk),
+                    _ => Ui.StatusPill(Lang.T("pages.calendar.pillNotTracked"), Theme.InkMuted),
                 };
             }
 
@@ -829,10 +830,10 @@ namespace Playarr.Xbox.Views
             var light = Theme.IsLight;
             var (label, fill) = tone switch
             {
-                CalendarTone.Available => ("Available", light ? "#D6EADF" : "#1E3B2E"),
-                CalendarTone.Upcoming => ("Upcoming", light ? "#F5DEE2" : "#341B23"),
-                CalendarTone.Missing => ("Missing", light ? "#E8DEDD" : "#392C2F"),
-                _ => ("Not tracked", light ? "#E8E4E5" : "#2A262A"),
+                CalendarTone.Available => (Lang.T("pages.calendar.pillAvailable"), light ? "#D6EADF" : "#1E3B2E"),
+                CalendarTone.Upcoming => (Lang.T("pages.calendar.statusUpcoming"), light ? "#F5DEE2" : "#341B23"),
+                CalendarTone.Missing => (Lang.T("pages.calendar.statusMissing"), light ? "#E8DEDD" : "#392C2F"),
+                _ => (Lang.T("pages.calendar.pillNotTracked"), light ? "#E8E4E5" : "#2A262A"),
             };
             return new Border
             {
@@ -868,10 +869,10 @@ namespace Playarr.Xbox.Views
 
         private static string TonePillLabel(CalendarEntry entry) => CalendarRules.Tone(entry, ParityClock.Today) switch
         {
-            CalendarTone.Available => "Available",
-            CalendarTone.Upcoming => "Upcoming",
-            CalendarTone.Missing => "Missing",
-            _ => "Not tracked",
+            CalendarTone.Available => Lang.T("pages.calendar.pillAvailable"),
+            CalendarTone.Upcoming => Lang.T("pages.calendar.statusUpcoming"),
+            CalendarTone.Missing => Lang.T("pages.calendar.statusMissing"),
+            _ => Lang.T("pages.calendar.pillNotTracked"),
         };
 
         private static string Join(string a, string b) =>
@@ -880,17 +881,17 @@ namespace Playarr.Xbox.Views
         private static string TimeLabel(CalendarEntry entry) =>
             CalendarRules.ReleaseInstant(entry) is { } at
                 ? at.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)
-                : "All day";
+                : Lang.T("pages.calendar.allDay");
 
         private static string ReleaseLabel(CalendarEntry entry) => entry.ReleaseType switch
         {
-            "air" => "Airs",
-            "cinema" => "In cinemas",
-            "digital" => "Digital release",
-            "physical" => "Physical release",
-            _ => "Release",
+            "air" => Lang.T("pages.calendar.releaseAir"),
+            "cinema" => Lang.T("pages.calendar.releaseCinema"),
+            "digital" => Lang.T("pages.calendar.releaseDigital"),
+            "physical" => Lang.T("pages.calendar.releasePhysical"),
+            _ => Lang.T("pages.calendar.releaseGeneric"),
         };
 
-        private static string KindLabel(CalendarEntry entry) => entry.MediaKind == "movie" ? "Movies" : "Episodes";
+        private static string KindLabel(CalendarEntry entry) => entry.MediaKind == "movie" ? Lang.T("pages.calendar.kindMovie") : Lang.T("pages.calendar.kindEpisode");
     }
 }

@@ -9,6 +9,7 @@ using Windows.System.Display;
 using Windows.UI.Xaml.Automation;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Navigation;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Core.Playback;
 using Playarr.Xbox;
@@ -124,7 +125,7 @@ namespace Playarr.Xbox.Views
             {
                 _viewModel.Player.IsMuted = !_viewModel.Player.IsMuted;
                 MuteIcon.Glyph = _viewModel.Player.IsMuted ? "\uE74F" : "\uE767";
-                AutomationProperties.SetName(MuteButton, _viewModel.Player.IsMuted ? "Unmute" : "Mute");
+                AutomationProperties.SetName(MuteButton, _viewModel.Player.IsMuted ? Lang.T("components.player.controls.unmute") : Lang.T("components.player.controls.mute"));
             }
         }
 
@@ -148,7 +149,7 @@ namespace Playarr.Xbox.Views
                 view.TryEnterFullScreenMode();
             }
 
-            AutomationProperties.SetName(FullscreenButton, view.IsFullScreenMode ? "Exit fullscreen" : "Enter fullscreen");
+            AutomationProperties.SetName(FullscreenButton, view.IsFullScreenMode ? Lang.T("components.player.controls.exitFullscreen") : Lang.T("components.player.controls.enterFullscreen"));
         }
 
         private void VideoSurface_Click(object sender, RoutedEventArgs e) => ShowChrome();
@@ -332,7 +333,7 @@ namespace Playarr.Xbox.Views
             _updatingScrubber = false;
             TimeText.Text = $"{Clock(position)} / {Clock(duration)}";
             QualityText.Text = QualityLabel();
-            AutomationProperties.SetName(QualityButton, $"Quality: {QualityLabel()}");
+            AutomationProperties.SetName(QualityButton, Lang.T("components.player.controls.qualityButtonLabel", "label", QualityLabel()));
             var hasNext = _parameter != null && _parameter.UpNext.Count > 0;
             NextButton.IsEnabled = hasNext;
             NextButton.Opacity = hasNext ? 1 : 0.28;
@@ -341,16 +342,16 @@ namespace Playarr.Xbox.Views
             PrevButton.Opacity = hasPrevious ? 1 : 0.28;
             var playing = session.PlaybackState == Windows.Media.Playback.MediaPlaybackState.Playing;
             PlayPauseIcon.Glyph = playing ? "\uE769" : "\uE768";
-            AutomationProperties.SetName(PlayPauseButton, playing ? "Pause" : "Play");
+            AutomationProperties.SetName(PlayPauseButton, playing ? Lang.T("components.player.controls.pause") : Lang.T("components.player.controls.play"));
             var items = (_parameter?.Previous.Count ?? 0) + 1 + (_parameter?.UpNext.Count ?? 0);
-            AutomationProperties.SetName(QueueButton, $"Playlist: {items} item{(items == 1 ? string.Empty : "s")}");
+            AutomationProperties.SetName(QueueButton, items == 1 ? Lang.T("components.player.controls.playlistLabelSingular", "count", "1") : Lang.T("components.player.controls.playlistLabelPlural", "count", items.ToString()));
             var audioCount = info?.AudioTracks.Count ?? 0;
             AudioButton.IsEnabled = audioCount > 1;
             AudioButton.Opacity = audioCount > 1 ? 1 : 0.28;
             var audioName = info?.AudioTracks.FirstOrDefault(t => t.Id == _viewModel!.SelectedAudioTrackId);
-            AutomationProperties.SetName(AudioButton, audioCount > 1 ? $"Audio: {audioName?.Label ?? audioName?.Language ?? "Default"}" : "Audio: Unavailable");
+            AutomationProperties.SetName(AudioButton, audioCount > 1 ? Lang.T("components.player.controls.audioButtonLabel", "label", audioName?.Label ?? audioName?.Language ?? Lang.T("pages.workDetail.automatic")) : Lang.T("components.player.controls.audioButtonLabel", "label", Lang.T("components.player.controls.unavailable")));
             var subtitle = info?.SubtitleTracks.FirstOrDefault(t => t.Id == _viewModel!.SelectedSubtitleTrackId);
-            AutomationProperties.SetName(SubtitlesButton, $"Subtitles: {(subtitle == null ? "Off" : subtitle.Label ?? subtitle.Language ?? subtitle.Id)}");
+            AutomationProperties.SetName(SubtitlesButton, Lang.T("components.player.controls.subtitlesButtonLabel", "label", subtitle == null ? Lang.T("components.player.controls.off") : subtitle.Label ?? subtitle.Language ?? subtitle.Id));
         }
 
         private static string Clock(TimeSpan time) =>
@@ -638,7 +639,7 @@ namespace Playarr.Xbox.Views
             PlayerElement.Visibility = PlayerStagePolicy.StageVisible(isFailed) ? Visibility.Visible : Visibility.Collapsed;
             SubtitlesButton.Visibility = AudioButton.Visibility = isLoading || isFailed ? Visibility.Collapsed : Visibility.Visible;
 
-            ErrorText.Text = _viewModel.ErrorMessage ?? "Playback failed.";
+            ErrorText.Text = _viewModel.ErrorMessage ?? Lang.T("components.player.surface.errorGeneric");
             RetryButton.Visibility = _viewModel.CanRetry ? Visibility.Visible : Visibility.Collapsed;
 
 
@@ -669,15 +670,15 @@ namespace Playarr.Xbox.Views
             var next = machine.Next;
             var upNext = phase == EndOfPlaybackPhase.UpNext;
             EndHeadingText.Text = upNext
-                ? $"Up next in {machine.SecondsRemaining}"
-                : (_viewModel.Title.Length > 0 ? $"Finished: {_viewModel.Title}" : "Finished");
+                ? Lang.T("components.player.endScreen.playingIn", "seconds", machine.SecondsRemaining.ToString())
+                : (_viewModel.Title.Length > 0 ? $"{Lang.T("components.player.endScreen.finished")}: {_viewModel.Title}" : Lang.T("components.player.endScreen.finished"));
             EndDetailText.Text = next?.Title ?? string.Empty;
             AutomationProperties.SetName(
                 EndPanel,
-                upNext ? $"Up next: {next?.Title}" : $"Finished playing {_viewModel.Title}");
+                upNext ? Lang.T("components.player.endScreen.upNextLabel", "title", next?.Title ?? string.Empty) : Lang.T("components.player.endScreen.finishedLabel", "title", _viewModel.Title));
             EndDetailText.Visibility = string.IsNullOrEmpty(next?.Title) ? Visibility.Collapsed : Visibility.Visible;
 
-            PlayNextButton.Content = upNext ? "Play now" : "Play next";
+            PlayNextButton.Content = upNext ? Lang.T("components.player.endScreen.playNow") : Lang.T("components.player.endScreen.upNext");
             PlayNextButton.Visibility = next is null ? Visibility.Collapsed : Visibility.Visible;
             CancelCountdownButton.Visibility = upNext ? Visibility.Visible : Visibility.Collapsed;
             ReplayButton.Visibility = Visibility.Visible;
@@ -821,7 +822,7 @@ namespace Playarr.Xbox.Views
 
             SubtitleTrackList.Items.Add(new ListBoxItem
             {
-                Content = "Off",
+                Content = Lang.T("components.player.controls.off"),
                 Tag = null,
                 IsSelected = _viewModel!.SelectedSubtitleTrackId is null,
             });
@@ -918,7 +919,7 @@ namespace Playarr.Xbox.Views
         {
             var info = _viewModel?.PlaybackInfo;
             var option = info?.QualityOptions.FirstOrDefault(o => o.Id == info.SelectedQualityId);
-            var name = string.IsNullOrEmpty(option?.Label) ? (info?.SelectedQualityId == "original" ? "Original" : info?.SelectedQualityId ?? string.Empty) : option!.Label!;
+            var name = string.IsNullOrEmpty(option?.Label) ? (info?.SelectedQualityId == "original" ? Lang.T("components.player.controls.original") : info?.SelectedQualityId ?? string.Empty) : option!.Label!;
             return option?.BitrateBps is { } bps && bps > 0 ? $"{name} \u00b7 {bps / 1e6:0.0} Mbps" : name;
         }
 

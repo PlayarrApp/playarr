@@ -7,6 +7,7 @@ using Windows.UI.Text;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Navigation;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Xbox.ViewModels;
 
@@ -54,8 +55,8 @@ namespace Playarr.Xbox.Views
         {
             InitializeComponent();
             Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
-            _header = Ui.PageHeader(Root, "Library", null, () => App.Navigation.GoBack());
-            Root.Children.Add(Ui.ActionTile(Ui.FiltersIcon(), "Filters", 151.19, OpenFilters));
+            _header = Ui.PageHeader(Root, Lang.T("discovery.source.library"), null, () => App.Navigation.GoBack());
+            Root.Children.Add(Ui.ActionTile(Ui.FiltersIcon(), Lang.T("pages.library.filters"), 151.19, OpenFilters));
             _viewModel = new LibraryViewModel(App.Environment);
             WorksGridView.ItemContainerStyle = Appearance.LibraryList ? CatalogTileFactory.ListCardContainerStyle : Appearance.LibraryCover ? CatalogTileFactory.CoverGridCardContainerStyle : CatalogTileFactory.GridCardContainerStyle;
             WorksGridView.GotFocus += WorksGridView_GotFocus;
@@ -140,7 +141,7 @@ namespace Playarr.Xbox.Views
             WorksGridView.Visibility = isLoading || hasError ? Visibility.Collapsed : Visibility.Visible;
 
             var kind = _viewModel.SelectedKind;
-            _header.Title.Text = kind is { } k ? DisplayNameFor(k) : "Library";
+            _header.Title.Text = kind is { } k ? DisplayNameFor(k) : Lang.T("discovery.source.library");
             _header.Subtitle.Text = _viewModel.Total is { } total
                 ? $"{total.ToString("N0", CultureInfo.CurrentCulture)} {(kind == WorkKind.Artist ? "ARTISTS" : "TITLES")}"
                 : string.Empty;
@@ -486,33 +487,33 @@ namespace Playarr.Xbox.Views
             var body = new StackPanel();
             // shortcut: the web also has Cover flow (artists only); Xbox has List, Screen and Cover.
             var views = new[] { "list", "screen", "cover" };
-            body.Children.Add(Drawer.Segmented("View", new[] { "List", "Screen", "Cover" }, Math.Max(0, Array.IndexOf(views, Appearance.LibraryView)), i =>
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.library.view"), new[] { Lang.T("pages.library.viewList"), Lang.T("pages.library.viewScreen"), Lang.T("pages.library.viewCover") }, Math.Max(0, Array.IndexOf(views, Appearance.LibraryView)), i =>
             {
                 Appearance.LibraryView = views[i];
                 Drawer.TryCloseCurrent();
                 App.Navigation.NavigateReplacingCurrent(typeof(LibraryPage), _viewModel.SelectedKind!);
             }, null, new[] { "list", "screen", "cover" }));
-            body.Children.Add(Drawer.Segmented("Sort by", new[] { "Title", "Date Added" }, _viewModel.SelectedSort == null ? 0 : 1, i =>
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.library.sortBy"), new[] { Lang.T("pages.library.sortTitle"), Lang.T("pages.library.sortDateAdded") }, _viewModel.SelectedSort == null ? 0 : 1, i =>
             {
                 _viewModel.SelectSort(i == 0 ? null : LibraryViewModel.SortRecentlyAdded);
                 Drawer.TryCloseCurrent();
             }));
-            body.Children.Add(Drawer.Segmented("Order", _viewModel.SelectedSort == null ? new[] { "A\u2013Z", "Z\u2013A" } : new[] { "Newest", "Oldest" }, _viewModel.Reversed ? 1 : 0, i =>
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.library.order"), _viewModel.SelectedSort == null ? new[] { Lang.T("pages.library.sortAscAlpha"), Lang.T("pages.library.sortDescAlpha") } : new[] { Lang.T("pages.library.sortDescDate"), Lang.T("pages.library.sortAscDate") }, _viewModel.Reversed ? 1 : 0, i =>
             {
                 _viewModel.SelectOrder(i == 1);
                 Drawer.TryCloseCurrent();
             }));
-            body.Children.Add(Drawer.Dropdown("Audio language", LanguageNames(_viewModel.AudioLang), async () => (await _viewModel.LoadLanguagesAsync()).Audio, code =>
+            body.Children.Add(Drawer.Dropdown(Lang.T("pages.library.audioLanguage"), LanguageNames(_viewModel.AudioLang), async () => (await _viewModel.LoadLanguagesAsync()).Audio, code =>
             {
                 _viewModel.ToggleLanguage(true, code);
                 Drawer.TryCloseCurrent();
             }, _viewModel.LanguageCodes(true)));
-            body.Children.Add(Drawer.Dropdown("Subtitle language", LanguageNames(_viewModel.SubtitleLang), async () => (await _viewModel.LoadLanguagesAsync()).Subtitle, code =>
+            body.Children.Add(Drawer.Dropdown(Lang.T("pages.library.subtitleLanguage"), LanguageNames(_viewModel.SubtitleLang), async () => (await _viewModel.LoadLanguagesAsync()).Subtitle, code =>
             {
                 _viewModel.ToggleLanguage(false, code);
                 Drawer.TryCloseCurrent();
             }, _viewModel.LanguageCodes(false)));
-            Drawer.Open((Panel)Content, "Library controls", "Filters", body);
+            Drawer.Open((Panel)Content, Lang.T("pages.library.libraryControls"), Lang.T("pages.library.filters"), body);
         }
 
 
@@ -528,11 +529,11 @@ namespace Playarr.Xbox.Views
 
         private static string DisplayNameFor(WorkKind kind) => kind switch
         {
-            WorkKind.Movie => "Movies",
-            WorkKind.Series => "Series",
-            WorkKind.Site => "Sites",
-            WorkKind.Artist => "Music",
-            WorkKind.Author => "Books",
+            WorkKind.Movie => Lang.T("shell.nav.movies"),
+            WorkKind.Series => Lang.T("shell.nav.series"),
+            WorkKind.Site => Lang.T("pages.search.filterTypeSites"),
+            WorkKind.Artist => Lang.T("shell.nav.music"),
+            WorkKind.Author => Lang.T("pages.calendar.typeBooks"),
             _ => kind.ToString(),
         };
     }

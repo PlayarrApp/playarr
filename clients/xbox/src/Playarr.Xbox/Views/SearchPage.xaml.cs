@@ -6,6 +6,7 @@ using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Input;
 using Windows.UI.Xaml.Navigation;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Xbox;
 using Playarr.Xbox.ViewModels;
@@ -30,10 +31,10 @@ namespace Playarr.Xbox.Views
         {
             InitializeComponent();
             WebFont.Apply(EmptyStateText, 650);
-            Root.Children.Add(Ui.ActionTile(Ui.FiltersIcon(), "Filters", 151.19, OpenFilters));
-            LayoutExport.Named(QueryBox, "Search your libraries and playlists");
+            Root.Children.Add(Ui.ActionTile(Ui.FiltersIcon(), Lang.T("pages.search.filters"), 151.19, OpenFilters));
+            LayoutExport.Named(QueryBox, Lang.T("pages.search.searchPlaceholder"));
             Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
-            Ui.PageHeader(Root, "Search", null, () => App.Navigation.GoBack());
+            Ui.PageHeader(Root, Lang.T("pages.search.title"), null, () => App.Navigation.GoBack());
             ResultsGrid.ItemContainerStyle = CatalogTileFactory.GridCardContainerStyle;
             CardFocus.Attach(ResultsGrid);
             CardActions.Attach(ResultsGrid, id => _viewModel.Results.FirstOrDefault(w => w.Id == id));
@@ -73,7 +74,7 @@ namespace Playarr.Xbox.Views
             EmptyStatePanel.Visibility = results.Count == 0 && !_viewModel.IsSearching
                 ? Visibility.Visible
                 : Visibility.Collapsed;
-            EmptyStateText.Text = string.IsNullOrWhiteSpace(QueryBox.Text) ? "Start typing to search." : "No results.";
+            EmptyStateText.Text = string.IsNullOrWhiteSpace(QueryBox.Text) ? Lang.T("pages.search.idleTitle") : Lang.T("pages.search.zeroResults");
 
             // No per-property diffing -- rebuilt on every notification, the
             // same simplicity call as Views/LoginPage.xaml.cs's Render().
@@ -98,13 +99,13 @@ namespace Playarr.Xbox.Views
         private void OpenFilters()
         {
             var body = new StackPanel();
-            body.Children.Add(Drawer.Segmented("Type", new[] { "All", "Movies", "Series", "Music" }, _type, i =>
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.search.typeLabel"), new[] { Lang.T("pages.search.all"), Lang.T("pages.search.filterTypeMovies"), Lang.T("pages.search.filterTypeSeries"), Lang.T("pages.search.filterTypeMusic") }, _type, i =>
             {
                 _type = i;
                 Render();
                 Drawer.TryCloseCurrent();
             }));
-            Drawer.Open(Root, "Library controls", "Filters", body);
+            Drawer.Open(Root, Lang.T("pages.library.libraryControls"), Lang.T("pages.search.filters"), body);
         }
 
         private void ResultsGrid_ItemClick(object sender, ItemClickEventArgs e)
