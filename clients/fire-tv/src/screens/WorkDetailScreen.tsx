@@ -9,7 +9,7 @@
  */
 import React, {useCallback, useContext, useEffect, useMemo, useState} from 'react';
 import {Pressable, View} from 'react-native';
-import type {CreditResponse, EpisodeDetail, MediaChapter, ResumePlan, SeasonDetail, Work, WorkDetail} from '@playarr-tv/api-client';
+import type {CreditResponse, EpisodeDetail, MediaChapter, ResumeOption, ResumePlan, SeasonDetail, Work, WorkDetail} from '@playarr-tv/api-client';
 import {useAsyncData, useWorkDetail} from '@playarr-tv/api-client/react';
 import {useApiClient} from '../api/ApiClientProvider';
 import {episodeArtworkUrl, mediaThumbnailUrl, preferredArtworkKind, workArtworkUrl} from '../api/artworkUrl';
@@ -27,6 +27,8 @@ import {lx} from '../debug/layoutMarks';
 import {FocusRing} from '../tv/FocusRing';
 import {PageHeader} from '../tv/PageHeader';
 import {PlaylistSheet} from '../tv/PlaylistSheet';
+import {Sheet, SheetOption} from '../tv/Sheet';
+import {formatResumeOptionLabel, isStackedPlan, resumeButtonLabelKey, resumeOptionCaptionKey} from '../lib/resumePlan';
 import {PlaybackSettingsDrawer, launchQuality} from './PlaybackSettingsDrawer';
 import type {MediaPlaybackOptions} from '@playarr-tv/api-client';
 import {RailFrost, Stage} from '../tv/Stage';
@@ -184,7 +186,11 @@ export function WorkDetailScreen({route, navigation, onPlay}: WorkDetailScreenPr
   const progressByMedia = useMemo(() => new Map((progressRows ?? []).map((row) => [row.media_file_id, row])), [progressRows]);
 
   const seasons = useMemo(() => (state.status === 'ready' ? seasonsOf(state.data.children) : []), [state]);
-  const resumePlan = plan.status === 'ready' && plan.data && plan.data.series_work_id === workId && plan.data.target ? plan.data : null;
+  const [resumePlanOverride, setResumePlanOverride] = useState<ResumePlan | null>(null);
+  const [resumeChooserOpen, setResumeChooserOpen] = useState(false);
+  const [resumeResetBusy, setResumeResetBusy] = useState(false);
+  const fetchedResumePlan = plan.status === 'ready' && plan.data && plan.data.series_work_id === workId && plan.data.target ? plan.data : null;
+  const resumePlan = resumePlanOverride && resumePlanOverride.series_work_id === workId && resumePlanOverride.target ? resumePlanOverride : fetchedResumePlan;
 
   const [selection, setSelection] = useState<{season: number; episode: string | null} | null>(null);
   const [focus, setFocus] = useState<{track: number; item: number} | null>(null);
@@ -271,9 +277,7 @@ export function WorkDetailScreen({route, navigation, onPlay}: WorkDetailScreenPr
     ...work.genres.slice(0, 3).map((genre, index) => ({key: `g${index}`, text: genre})),
   ];
   const moviePlayLabel = activeProgress?.state === 'part_watched' ? t('pages.workDetail.resumeFrom', {position: formatClock(activeProgress.position_ms)}) : t('pages.workDetail.play');
-  const resumeLabel = resumePlan
-    ? t(resumePlan.action === 'start' ? 'pages.workDetail.startSeries' : resumePlan.action === 'restart' ? 'pages.workDetail.watchAgain' : 'pages.workDetail.resumeSeries')
-    : null;
+  const resumeLabel = resumePlan ? t(resumeButtonLabelKey(resumePlan)) : null;
   const lag = availability.status === 'ready' ? availability.data : null;
 
   // ------------------------------------------------------------------------------------- tracks
@@ -406,7 +410,38 @@ export function WorkDetailScreen({route, navigation, onPlay}: WorkDetailScreenPr
           actions={
             <PillRow top={12}>
               {resumePlan && resumeLabel ? (
-                <Pill primary glyph="play" label={resumeLabel} web={{role: 'button', label: `${resumeLabel} ${work.title}`}} onPress={() => play(resumePlan.target?.media_file_id, {title: work.title})} hasTVPreferredFocus={initialTrack < 0} />
+                <Pill
+                  primary
+                  glyph="play"
+                  label={resumeLabel}
+                  web={{role: 'button', label: `${resumeLabel} ${work.title}`}}
+                  onPress={() => {
+                    if (isStackedPlan(resumePlan)) {
+                      setResumeChooserOpen(true);
+                    } else if (resumePlan.target) {
+                      play(resumePlan.target.media_file_id, {title: resumePlan.target.title ? `${work.title} · ${resumePlan.target.title}` : work.title});
+                    }
+                  }}
+                  hasTVPreferredFocus={initialTrack < 0}
+                />
+              ) : null}
+              {resumePlan && resumePlan.action !== 'start' ? (
+                <Pill
+                  glyph={'\u21BA'}
+                  label={t('pages.workDetail.resumeAskAgain')}
+                  web={{role: 'button', label: t('pages.workDetail.resumeAskAgain')}}
+                  disabled={resumeResetBusy}
+                  onPress={() => {
+                    if (resumeResetBusy) return;
+                    setResumeResetBusy(true);
+                    client
+                      .clearResumeChoices(work.id)
+                      .then(() => client.getResumePlan(work.id))
+                      .then((updated) => setResumePlanOverride(updated))
+                      .catch(() => {})
+                      .finally(() => setResumeResetBusy(false));
+                  }}
+                />
               ) : null}
               <Pill
                 glyph={watchlist.listed ? '✓' : '+'}
@@ -438,6 +473,25 @@ export function WorkDetailScreen({route, navigation, onPlay}: WorkDetailScreenPr
           }}
           onFocused={() => setSettingsFocused(true)}
         />
+      ) : null}
+      {resumeChooserOpen && resumePlan ? (
+        <Sheet title={t('components.resumeChooser.title', {title: work.title})} onClose={() => setResumeChooserOpen(false)}>
+          {resumePlan.options.map((option: ResumeOption, index: number) => (
+            <SheetOption
+              key={`${option.kind}:${option.episode_id}`}
+              label={formatResumeOptionLabel(t(resumeOptionCaptionKey(option.kind)), option)}
+              hasTVPreferredFocus={index === 0}
+              onPress={() => {
+                setResumeChooserOpen(false);
+                client
+                  .recordResumeChoice(work.id, option)
+                  .then((updated) => setResumePlanOverride(updated))
+                  .catch(() => {});
+                play(option.media_file_id, {title: option.title ? `${work.title} · ${option.title}` : work.title});
+              }}
+            />
+          ))}
+        </Sheet>
       ) : null}
       {playlistSheet ? (
         <PlaylistSheet

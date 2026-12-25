@@ -824,6 +824,15 @@ class SeriesFocusTests(unittest.TestCase):
         self.assertIn("m.detailEpisodePos = [0, 0]", MAIN)  # never leaks between titles
         self.assertIn("acceptResumePlan(invalid)", MAIN)  # a failed plan still lands on the first playable episode
 
+    def test_series_smart_resume_chooser_and_choice_posting(self) -> None:
+        self.assertIn("function resumePlanButtonLabel", MAIN)
+        self.assertIn("sub openResumeChooserDialog", MAIN)
+        self.assertIn("sub onResumeChooserOptionSelected", MAIN)
+        self.assertIn("sub playResumeOption", MAIN)
+        self.assertIn("/resume-plan/choice", MAIN)
+        self.assertIn('action = "resumeChoice"', MAIN)
+        self.assertIn('action = "resumeChoicesClear"', MAIN)
+
     def test_library_key_art_is_not_fetched_with_url_transfer_on_the_render_thread(self) -> None:
         start = MAIN.index("sub onBrowseKeyArtTimer()")
         body = MAIN[start : MAIN.index("end sub", start)]

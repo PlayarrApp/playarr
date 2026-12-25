@@ -19,6 +19,73 @@ final class WorkDetailViewModelTests: XCTestCase {
         XCTAssertEqual(plan.target?.episodeID, episodeID)
     }
 
+    func testSeriesResumePlanDecodesOptionsAndRequiresChoice() throws {
+        let seriesID = UUID()
+        let firstID = UUID()
+        let secondID = UUID()
+        let firstFileID = UUID()
+        let secondFileID = UUID()
+        let json = """
+        {
+          "series_work_id": "\(seriesID.uuidString)",
+          "action": "resume",
+          "reason": "choice_required",
+          "needs_choice": true,
+          "ask_reasons": ["multiple_unfinished"],
+          "target": {
+            "kind": "unfinished",
+            "episode_id": "\(firstID.uuidString)",
+            "media_file_id": "\(firstFileID.uuidString)",
+            "season_number": 1,
+            "episode_number": 2,
+            "label": "S01E02",
+            "title": "Sample Episode 2",
+            "position_ms": 600000,
+            "duration_ms": 1800000,
+            "progress_percent": 33
+          },
+          "options": [
+            {
+              "kind": "unfinished",
+              "episode_id": "\(firstID.uuidString)",
+              "media_file_id": "\(firstFileID.uuidString)",
+              "season_number": 1,
+              "episode_number": 2,
+              "label": "S01E02",
+              "title": "Sample Episode 2",
+              "position_ms": 600000,
+              "duration_ms": 1800000,
+              "progress_percent": 33
+            },
+            {
+              "kind": "next_in_series",
+              "episode_id": "\(secondID.uuidString)",
+              "media_file_id": "\(secondFileID.uuidString)",
+              "season_number": 1,
+              "episode_number": 3,
+              "label": "S01E03",
+              "position_ms": 0,
+              "duration_ms": 1800000,
+              "progress_percent": 0
+            }
+          ]
+        }
+        """
+        let plan = try JSONDecoder().decode(SeriesResumePlan.self, from: Data(json.utf8))
+
+        XCTAssertEqual(plan.seriesWorkID, seriesID)
+        XCTAssertEqual(plan.reason, "choice_required")
+        XCTAssertEqual(plan.askReasons, ["multiple_unfinished"])
+        XCTAssertTrue(plan.requiresChoice)
+        XCTAssertEqual(plan.buttonLabel, "Resume")
+        XCTAssertEqual(plan.options.count, 2)
+        XCTAssertEqual(plan.options[0].caption, "Unfinished")
+        XCTAssertEqual(plan.options[0].displayTitle, "S01E02 \u{00B7} Sample Episode 2")
+        XCTAssertEqual(plan.options[0].progressPercent, 33)
+        XCTAssertEqual(plan.options[1].caption, "Next in series")
+        XCTAssertEqual(plan.options[1].displayTitle, "S01E03")
+    }
+
     func testTabletEpisodeRuntimeRoundsToNearestMinute() {
         XCTAssertEqual(WorkDetailView.runtimeLabel(41 * 60_000 + 29_000), "41 min")
         XCTAssertEqual(WorkDetailView.runtimeLabel(41 * 60_000 + 30_000), "42 min")

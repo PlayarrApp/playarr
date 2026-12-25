@@ -214,6 +214,16 @@ export function catalogResumePlanUrl(id: string): string {
   return "/api/v1/catalog/" + id + "/resume-plan";
 }
 
+/** `POST /api/v1/catalog/{id}/resume-plan/choice`: record the option the viewer picked. */
+export function catalogResumeChoiceUrl(id: string): string {
+  return catalogResumePlanUrl(id) + "/choice";
+}
+
+/** `DELETE /api/v1/catalog/{id}/resume-plan/choices`: forget recorded choices for one series. */
+export function catalogResumeChoicesUrl(id: string): string {
+  return catalogResumePlanUrl(id) + "/choices";
+}
+
 /** `GET /api/v1/catalog/{id}/credits`: the work's cast and crew (empty, not 404, for a work with none). */
 export function catalogCreditsUrl(id: string): string {
   return "/api/v1/catalog/" + id + "/credits";

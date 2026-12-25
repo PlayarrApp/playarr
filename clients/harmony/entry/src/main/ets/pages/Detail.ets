@@ -106,8 +106,8 @@ import { nunito, nunitoAt, arrowFont, glyphFamily, webLineHeight, webLineSpacing
 import { image } from '@kit.ImageKit';
 import { LengthMetrics } from '@kit.ArkUI';
 
-import { getWorkDetail, getSimilarWorks, getWorkCredits, getResumePlan, clearResumeChoices } from '../data/CatalogRepository';
-import { resumeButtonLabel, resumeKicker, resumeTargetFile } from '../core/ResumePlan';
+import { getWorkDetail, getSimilarWorks, getWorkCredits, getResumePlan, recordResumeChoice, clearResumeChoices } from '../data/CatalogRepository';
+import { needsResumeChoice, resumeButtonLabel, resumeKicker, resumeOptionCaption, resumeOptionTitle, resumeTargetFile } from '../core/ResumePlan';
 import { atLeast } from '../core/SafeInsets';
 import { generatedChapters, hasSeriesResumeTarget, metaChips, planEpisodeTitle, planSynopsis } from '../core/DetailMeta';
 import {
@@ -132,7 +132,7 @@ import {
   seriesEpisodeOverlayNumber,
 } from '../core/SeriesEpisodePresentation';
 import { NonEmptyComponentIdModifier } from '../design/ComponentMeasurement';
-import type { ResumePlan } from '../core/Types/ResumePlan';
+import type { ResumeOption, ResumePlan } from '../core/Types/ResumePlan';
 import type { WatchProgress } from '../core/Types/Playback';
 import { getMediaChapters, getWatchProgress, listWatchProgress } from '../data/PlaybackRepository';
 import { watchMarkFor } from '../core/WatchState';
@@ -851,6 +851,7 @@ struct Detail {
   private touchEpisodeSettled: boolean = false;
   @State private cast: Credit[] = [];
   @State private actionsOpen: boolean = false;
+  @State private resumeChooserOpen: boolean = false;
   /** Phone: the title actions drawer (Download, Add to Playlist, watched marks). */
   @State private touchActionsOpen: boolean = false;
   /** Phone Play: web's focus style (`.tv-detail-play:focus-visible`: brand-strong fill, white label, 1.06 scale). */
@@ -900,6 +901,7 @@ struct Detail {
     this.touchEpisodeSettled = false;
     this.cast = [];
     this.actionsOpen = false;
+    this.resumeChooserOpen = false;
     this.optionsOpen = false;
     this.listed = null;
     this.watchlistKey = '';
@@ -1174,7 +1176,14 @@ struct Detail {
    * documented `PlayerRouteParams` shape). A no-op while nothing is
    * playable yet (still loading, or no synced leaf anywhere). */
   private playPrimary(): void {
-    const mediaFileId = this.primaryMediaFileId;
+    if (this.detail !== null && this.detail.work.kind === 'series' && needsResumeChoice(this.resumePlan)) {
+      this.resumeChooserOpen = true;
+      return;
+    }
+    this.launchMediaFile(this.primaryMediaFileId);
+  }
+
+  private launchMediaFile(mediaFileId: string | null): void {
     if (mediaFileId === null) {
       return;
     }
@@ -1187,6 +1196,21 @@ struct Detail {
       queue: upNext,
     };
     pushRoute(stack, ROUTES.Player, params);
+  }
+
+  private async pickResumeOption(option: ResumeOption): Promise<void> {
+    this.resumeChooserOpen = false;
+    if (this.detail !== null) {
+      const result = await recordResumeChoice(this.detail.work.id, option);
+      if (result.kind === 'ok') {
+        this.resumePlan = result.value;
+        const target = resumeTargetFile(result.value);
+        if (target !== null) {
+          this.primaryMediaFileId = target;
+        }
+      }
+    }
+    this.launchMediaFile(option.media_file_id);
   }
 
   /** Playable episodes after `mediaFileId` (series only; empty for movies,
@@ -2414,12 +2438,16 @@ struct Detail {
         },
       })
     }
+    if (this.resumeChooserOpen && this.detail !== null && this.resumePlan !== null) {
+      this.resumeChooserOverlay(this.detail.work.title, this.resumePlan)
+    }
     if (this.actionsOpen && this.detail !== null) {
       TitleActionsDrawer({
         workId: this.detail.work.id,
         workTitle: this.detail.work.title,
         onClose: (): void => {
           this.actionsOpen = false;
+    this.resumeChooserOpen = false;
         },
         onPlay: (workId: string): void => {
           this.playPrimary();
@@ -2427,6 +2455,68 @@ struct Detail {
         onWatchedChanged: (): void => {},
       })
     }
+  }
+
+  @Builder
+  private resumeChooserOverlay(seriesTitle: string, plan: ResumePlan): void {
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#AA000000')
+        .onClick((): void => {
+          this.resumeChooserOpen = false;
+        })
+      Column({ space: 12 }) {
+        Text('Resume ' + seriesTitle)
+          .fontSize(20)
+          .fontWeight(FontWeight.Bold)
+          .fontColor(activeColors().ink)
+          .width('100%')
+        Text('Where would you like to continue?')
+          .fontSize(13)
+          .fontColor(toResourceColorWithAlpha(activeColors().ink, 0.72))
+          .width('100%')
+        ForEach(plan.options, (option: ResumeOption) => {
+          Button({ type: ButtonType.Normal }) {
+            Column({ space: 2 }) {
+              Text(resumeOptionCaption(option.kind))
+                .fontSize(11)
+                .fontWeight(FontWeight.Bold)
+                .fontColor(toResourceColorWithAlpha(activeColors().ink, 0.7))
+              Text(resumeOptionTitle(option))
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(activeColors().ink)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+          }
+          .width('100%')
+          .borderRadius(8)
+          .backgroundColor(toResourceColorWithAlpha(activeColors().ink, 0.1))
+          .onClick((): void => {
+            void this.pickResumeOption(option);
+          })
+        }, (option: ResumeOption): string => option.kind + ':' + option.episode_id)
+        Button('Cancel')
+          .width('100%')
+          .borderRadius(8)
+          .backgroundColor(Color.Transparent)
+          .fontColor(activeColors().ink)
+          .onClick((): void => {
+            this.resumeChooserOpen = false;
+          })
+      }
+      .width('70%')
+      .constraintSize({ maxWidth: 520 })
+      .padding(24)
+      .borderRadius(14)
+      .backgroundColor(activeColors().surface)
+    }
+    .width('100%')
+    .height('100%')
   }
 
   /** Phone (web focuses the next-up episode and scrolls it to the middle of the page): once the card is laid out, centre it and focus it.

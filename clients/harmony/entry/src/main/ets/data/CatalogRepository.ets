@@ -54,6 +54,8 @@ import {
   catalogDetailUrl,
   catalogCreditsUrl,
   catalogResumePlanUrl,
+  catalogResumeChoiceUrl,
+  catalogResumeChoicesUrl,
   clearAllResumeChoicesUrl,
   catalogSimilarUrl,
   viewsUrl,
@@ -70,7 +72,7 @@ import {
   Work,
 } from '../core/Types/Work.ts';
 import { WorkDetail, WorkCredits } from '../core/Types/WorkDetail.ts';
-import { ResumePlan } from '../core/Types/ResumePlan.ts';
+import { ResumeChoiceRequest, ResumeOption, ResumePlan } from '../core/Types/ResumePlan.ts';
 import {
   BrowseQuery,
   LanguageFacets,
@@ -288,9 +290,18 @@ export function getResumePlan(seriesId: string): Promise<ApiResult<ResumePlan>> 
   return getPlayarrClient().getJson<ResumePlan>(catalogResumePlanUrl(seriesId));
 }
 
+/** `POST /api/v1/catalog/{id}/resume-plan/choice`: record the option the viewer picked. */
+export function recordResumeChoice(seriesId: string, option: ResumeOption): Promise<ApiResult<ResumePlan>> {
+  const body: ResumeChoiceRequest = {
+    kind: option.kind,
+    episode_id: option.episode_id,
+  };
+  return getPlayarrClient().postJson<ResumeChoiceRequest, ResumePlan>(catalogResumeChoiceUrl(seriesId), body);
+}
+
 /** `DELETE /api/v1/catalog/{id}/resume-plan/choices`: forget the remembered resume choices (web's Ask again). */
 export function clearResumeChoices(seriesId: string): Promise<ApiResult<Object>> {
-  return getPlayarrClient().deleteJson<Object>(catalogResumePlanUrl(seriesId) + '/choices');
+  return getPlayarrClient().deleteJson<Object>(catalogResumeChoicesUrl(seriesId));
 }
 
 /** `DELETE /api/v1/playback/resume-plans/choices`: forget every remembered resume choice across all series. */
