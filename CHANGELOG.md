@@ -1040,6 +1040,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add clear-language-filter parity actions in Apple TV, Xbox, and Harmony library filter drawers to match web, iOS, Fire TV, and Roku (`mo-0zuqrs`, `29.184`).
+- Add unit tests for `/api/v1/catalog/languages` and `audio_lang`/`subtitle_lang` browse query parameters in Xbox (`LanguageFiltersTests.cs`) and Roku (`test_contract.py`).
 - Shared TV UI (`@playarr-tv/ui-tv`, used by the VIDAA fallback app) now renders server-computed `/api/v1/home/rails` shelves with an automatic `/api/v1/catalog` fallback when the endpoint returns 404 or empty. (mo-1e9ak5, 29.245)
 - Fire TV Vega and Xbox Home now fall back cleanly to recent catalog rails when `/api/v1/home/rails` returns 404 or empty; Xbox also forwards the caller's UI language and decodes `library`, `title_key`, `total`, and `lang`. (mo-1e9ak5, 29.245)
 - Harmony `getHomeRails` now accepts an optional `lang` query parameter and Home counts server rail items toward its empty-page check. (mo-1e9ak5, 29.245)

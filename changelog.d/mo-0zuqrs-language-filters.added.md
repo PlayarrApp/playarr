@@ -1,2 +1,0 @@
-- Add clear-language-filter parity actions in Apple TV, Xbox, and Harmony library filter drawers to match web, iOS, Fire TV, and Roku (`mo-0zuqrs`, `29.184`).
-- Add unit tests for `/api/v1/catalog/languages` and `audio_lang`/`subtitle_lang` browse query parameters in Xbox (`LanguageFiltersTests.cs`) and Roku (`test_contract.py`).
