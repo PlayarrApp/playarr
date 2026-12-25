@@ -322,7 +322,7 @@ private fun ExperienceCalendarScreen(
             onJump = { day -> jumpOpen = false; holder.showDay(state.mode, day) },
         )
     }
-    if (state.mode != CalendarViewMode.Agenda && selectedItem != null) {
+    if ((!isTelevision || state.mode != CalendarViewMode.Agenda) && selectedItem != null) {
         CalendarItemDialog(
             item = selectedItem, isTelevision = isTelevision, locale = language.locale, zone = zone,
             onDismiss = { holder.select(null) },
@@ -1426,13 +1426,14 @@ internal fun CalendarItemDetails(item: CalendarItem, locale: Locale, zone: ZoneI
 /** Request and watchlist for a release that is not in the library, exactly as the server offered them. */
 @Composable
 private fun CalendarEntryActions(entry: io.playarr.shared.data.model.CalendarEntry, holder: CalendarActionsHolder) {
-    val snapshot = entry.snapshot ?: return
+    val plan = planCalendarActions(entry)
+    val snapshot = plan.snapshot ?: return
     val state by holder.state.collectAsState()
-    val request = entry.action(io.playarr.shared.data.model.CalendarAction.REQUEST)
-    val watchlist = entry.action(io.playarr.shared.data.model.CalendarAction.WATCHLIST)?.takeIf { it.enabled }
+    val request = plan.request
+    val watchlist = plan.watchlist
     val busy = snapshot in state.busy
     if (request != null) {
-        val requested = request.active || snapshot in state.requested
+        val requested = request.requested || snapshot in state.requested
         PlayarrButton(onClick = { holder.request(snapshot) }, enabled = request.enabled && !requested && !busy) {
             Text(playarrString(if (requested) PlayarrString.DiscoveryRequested else PlayarrString.DiscoveryActionRequest))
         }
@@ -1441,14 +1442,18 @@ private fun CalendarEntryActions(entry: io.playarr.shared.data.model.CalendarEnt
         }
     }
     if (watchlist != null) {
-        val listed = state.listed[snapshot] ?: watchlist.active
-        PlayarrButton(
-            onClick = { holder.toggleWatchlist(snapshot, listed) },
-            variant = PlayarrButtonVariant.Secondary,
-            enabled = !busy,
-        ) { Text(playarrString(if (listed) PlayarrString.WatchlistRemove else PlayarrString.WatchlistAdd)) }
+        if (watchlist.enabled) {
+            val listed = state.listed[snapshot] ?: watchlist.listed
+            PlayarrButton(
+                onClick = { holder.toggleWatchlist(snapshot, listed) },
+                variant = PlayarrButtonVariant.Secondary,
+                enabled = !busy,
+            ) { Text(playarrString(if (listed) PlayarrString.WatchlistRemove else PlayarrString.WatchlistAdd)) }
+        } else {
+            watchlist.reason?.let { Text(it, color = WebInkMuted, fontSize = 12.sp) }
+        }
     }
-    state.error?.let { Text(playarrText(it), color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+    state.errors[snapshot]?.let { Text(playarrText(it), color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
 }
 
 /** Month and week selections open the same details in a dialog (agenda shows them in its left pane). */
@@ -2221,47 +2226,53 @@ private fun TvCalendarDetails(item: CalendarItem, locale: Locale, zone: ZoneId, 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun CalendarDetailActions(item: CalendarItem, onOpenWork: (String) -> Unit, onPlay: (String) -> Unit, actions: CalendarActionsHolder) {
-    val entry = item.first
-    val kind = CalendarMediaKind.fromWire(entry.mediaKind)
-    val workId = entry.openWorkId
+    val (plan, target) = planItemActions(item)
+    val kind = CalendarMediaKind.fromWire(target.mediaKind)
+    val workId = plan.openWorkId
     val m = LocalCalendarMetrics.current
     Column {
-            val holderState by actions.state.collectAsState()
-            val snapshot = entry.snapshot
-            val request = entry.action(io.playarr.shared.data.model.CalendarAction.REQUEST)
-            val watchlist = entry.action(io.playarr.shared.data.model.CalendarAction.WATCHLIST)?.takeIf { it.enabled }
-            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = io.playarr.shared.designsystem.page.FractionalSpacedArrangement(m.pillGap.dp), verticalArrangement = Arrangement.spacedBy(m.pillGap.dp)) {
-                // Web `planCalendarActions`: resume, else play, when the server enabled it and named a file.
-                val playable = listOf(entry.action(io.playarr.shared.data.model.CalendarAction.RESUME), entry.action(io.playarr.shared.data.model.CalendarAction.PLAY))
-                    .firstOrNull { it?.enabled == true && !it.mediaFileId.isNullOrBlank() }
-                if (playable != null) {
-                    PhoneCalendarPill(
-                        playarrString(if (playable.action == io.playarr.shared.data.model.CalendarAction.RESUME) PlayarrString.DiscoveryActionResume else PlayarrString.DiscoveryActionPlay),
-                        primary = true,
-                    ) { onPlay(playable.mediaFileId.orEmpty()) }
-                }
-                if (workId != null) {
-                    val openSeries = item is CalendarItem.Series || kind == CalendarMediaKind.Episode
-                    // Web: Open is the primary button unless Play is offered.
-                PhoneCalendarPill(playarrString(if (openSeries) PlayarrString.CalendarOpenSeries else PlayarrString.CalendarOpen), primary = playable == null) { onOpenWork(workId) }
-                }
-                if (snapshot != null && request != null) {
-                    val requested = request.active || snapshot in holderState.requested
-                    PhoneCalendarPill(
-                        playarrString(if (requested) PlayarrString.DiscoveryRequested else PlayarrString.DiscoveryActionRequest),
-                        enabled = request.enabled && !requested && snapshot !in holderState.busy,
-                    ) { actions.request(snapshot) }
-                }
-                if (snapshot != null && watchlist != null) {
-                    val listed = holderState.listed[snapshot] ?: watchlist.active
-                    PhoneCalendarPill(
-                        playarrString(if (listed) PlayarrString.WatchlistRemove else PlayarrString.WatchlistAdd),
-                        glyph = if (listed) "✓" else "+",
-                        enabled = snapshot !in holderState.busy,
-                    ) { actions.toggleWatchlist(snapshot, listed) }
-                }
+        val holderState by actions.state.collectAsState()
+        val snapshot = plan.snapshot
+        val request = plan.request
+        val watchlist = plan.watchlist
+        val playable = plan.play
+        val requested = request != null && (request.requested || (snapshot != null && snapshot in holderState.requested))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = io.playarr.shared.designsystem.page.FractionalSpacedArrangement(m.pillGap.dp), verticalArrangement = Arrangement.spacedBy(m.pillGap.dp)) {
+            if (playable != null) {
+                PhoneCalendarPill(
+                    playarrString(if (playable.resume) PlayarrString.DiscoveryActionResume else PlayarrString.DiscoveryActionPlay),
+                    primary = true,
+                ) { onPlay(playable.mediaFileId) }
             }
-            holderState.error?.let { Text(playarrText(it), color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            if (workId != null) {
+                val openSeries = item is CalendarItem.Series || kind == CalendarMediaKind.Episode
+                // Web: Open is the primary button unless Play is offered.
+                PhoneCalendarPill(playarrString(if (openSeries) PlayarrString.CalendarOpenSeries else PlayarrString.CalendarOpen), primary = playable == null) { onOpenWork(workId) }
+            }
+            if (snapshot != null && request != null) {
+                PhoneCalendarPill(
+                    playarrString(if (requested) PlayarrString.DiscoveryRequested else PlayarrString.DiscoveryActionRequest),
+                    enabled = request.enabled && !requested && snapshot !in holderState.busy,
+                ) { actions.request(snapshot) }
+            }
+            if (snapshot != null && watchlist != null && watchlist.enabled) {
+                val listed = holderState.listed[snapshot] ?: watchlist.listed
+                PhoneCalendarPill(
+                    playarrString(if (listed) PlayarrString.WatchlistRemove else PlayarrString.WatchlistAdd),
+                    glyph = if (listed) "✓" else "+",
+                    enabled = snapshot !in holderState.busy,
+                ) { actions.toggleWatchlist(snapshot, listed) }
+            }
+        }
+        if (snapshot != null && request != null && !request.enabled && !requested) {
+            request.reason?.let { Text(it, color = WebInkMuted, fontSize = 12.sp) }
+        }
+        if (snapshot != null && watchlist != null && !watchlist.enabled) {
+            watchlist.reason?.let { Text(it, color = WebInkMuted, fontSize = 12.sp) }
+        }
+        snapshot?.let { holderState.errors[it] }?.let {
+            Text(playarrText(it), color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+        }
     }
 }
 
