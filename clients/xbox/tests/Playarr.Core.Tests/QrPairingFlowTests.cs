@@ -76,6 +76,45 @@ namespace Playarr.Core.Tests
         }
 
         [Fact]
+        public async Task NetworkBlipsBackOffFromTwoSecondsToThirtyAndKeepCurrentCode()
+        {
+            var clock = DateTimeOffset.UnixEpoch;
+            var waits = new List<TimeSpan>();
+            var requests = 0;
+            var polls = 0;
+            var flow = new QrPairingFlow(
+                _ =>
+                {
+                    requests++;
+                    if (requests <= 6)
+                    {
+                        throw new InvalidOperationException("offline");
+                    }
+
+                    return Task.FromResult(Code("c1"));
+                },
+                (_, _) =>
+                {
+                    polls++;
+                    return Task.FromResult(polls == 1
+                        ? new HostedLinkPoll { Status = HostedLinkStatus.Failed }
+                        : new HostedLinkPoll { Status = HostedLinkStatus.Approved, Claim = Claim() });
+                },
+                (_, _) => Task.CompletedTask,
+                (_, _) => Task.FromResult(new ServerPoll { Status = ServerPollStatus.Approved, Token = new TokenResponse() }),
+                (span, _) => { waits.Add(span); clock += span; return Task.CompletedTask; },
+                () => clock);
+            var updates = new List<QrPairingUpdate>();
+            await flow.RunAsync(updates.Add, CancellationToken.None);
+
+            Assert.Equal(
+                new[] { 2, 4, 8, 16, 30, 30 },
+                waits.Take(6).Select(w => (int)w.TotalSeconds).ToArray());
+            Assert.Single(updates, u => u.Kind == QrPairingUpdateKind.ShowCode);
+            Assert.Equal(QrPairingUpdateKind.Linked, updates.Last().Kind);
+        }
+
+        [Fact]
         public async Task DecliningOnThePhoneEndsPairing()
         {
             var updates = await Run(

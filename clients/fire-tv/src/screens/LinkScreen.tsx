@@ -25,6 +25,7 @@ import {ActivityIndicator, Text, TouchableOpacity, View} from 'react-native';
 import {useNavigation} from '@amazon-devices/react-navigation__native';
 import {useApiBaseUrl} from '../api/ApiClientProvider';
 import {requestFireTvHostedLinkCode, pollHostedDeviceLink, type HostedLinkCode} from '../auth/hostedLink';
+import {classifyPairingFailure, retryTransientPairing} from '../auth/pairingRetry';
 import {commitLinkedSession, completeServerDeviceLink} from '../auth/session';
 import {QrCode} from '../components/QrCode';
 import {ROUTES} from '../navigation/routes';
@@ -50,9 +51,9 @@ type LinkState =
   | {status: 'ready'; code: HostedLinkCode}
   | {status: 'error'; message: string};
 
-/** tv-web `DeviceLogin.isExpiredCodeError`: an expired code renews silently instead of showing an error. */
+/** tv-web `DeviceLogin`: an expired code renews silently instead of showing an error. */
 export function isExpiredCodeError(reason: unknown): boolean {
-  return reason instanceof Error && /\bexpired\b/i.test(reason.message);
+  return classifyPairingFailure(reason) === 'expired';
 }
 
 function errorMessage(reason: unknown): string {
@@ -78,14 +79,23 @@ export function LinkScreen(): React.ReactElement {
     setState({status: 'creating'});
 
     void (async () => {
-      const code = await requestFireTvHostedLinkCode();
+      const code = await retryTransientPairing(() => requestFireTvHostedLinkCode(), {
+        signal: controller.signal,
+      });
       if (cancelled) return;
       setState({status: 'ready', code});
 
-      const claim = await pollHostedDeviceLink(code, {signal: controller.signal});
+      // Network blips and 5xx answers retry quietly against the same code (its own deadline still applies).
+      const claim = await retryTransientPairing(
+        () => pollHostedDeviceLink(code, {signal: controller.signal}),
+        {signal: controller.signal}
+      );
       if (cancelled) return;
 
-      const token = await completeServerDeviceLink(claim, code, {signal: controller.signal});
+      const token = await retryTransientPairing(
+        () => completeServerDeviceLink(claim, code, {signal: controller.signal}),
+        {signal: controller.signal}
+      );
       if (cancelled) return;
 
       commitLinkedSession({token, claim, setApiBaseUrl});
