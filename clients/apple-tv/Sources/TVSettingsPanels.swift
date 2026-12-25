@@ -9,6 +9,8 @@ struct TVSettingsPanel: View {
     @State private var avatarOverride: String?
     @AppStorage(DeviceMediaCaps.forceDirectVideoKey) private var forceDirectVideo = false
     @AppStorage(DeviceMediaCaps.forceDirectAudioKey) private var forceDirectAudio = false
+    @State private var resumeResetMessage: String?
+    @State private var resumeResetBusy = false
 
     private typealias Stage = DesignTokens.Stage
     private var ink: Color { Stage.ink }
@@ -257,6 +259,38 @@ struct TVSettingsPanel: View {
             text("Send the original video or audio even when the server could convert it. Off by default.", x: left, y: 1155.2, w: 995, h: 20.3, size: 13.12, css: 400, color: muted)
             advancedToggle("Force direct video", isOn: $forceDirectVideo, y: 1195)
             advancedToggle("Force direct audio", isOn: $forceDirectAudio, y: 1270)
+            }
+            Group {
+                text("Resume prompts", x: left, y: 1365, w: 995, h: 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
+                text("Forget every recorded Start/Resume answer across all series so Playarr asks again when needed.", x: left, y: 1410, w: 995, h: 20.3, size: 13.12, css: 400, color: muted)
+                Button {
+                    guard !resumeResetBusy else { return }
+                    resumeResetBusy = true
+                    Task {
+                        do {
+                            try await environment.apiClient.clearAllResumeChoices()
+                            resumeResetMessage = "Resume answers cleared. Playarr will ask again."
+                        } catch {
+                            resumeResetMessage = "Could not clear recorded resume answers."
+                        }
+                        resumeResetBusy = false
+                    }
+                } label: {
+                    ZStack {
+                        choiceBox(x: 0, y: 0, w: 380, h: 62, selected: false, radius: 0, bar: 4)
+                        Text("Forget recorded resume answers")
+                            .font(TVTheme.font(size: 14.08, css: 700))
+                            .foregroundStyle(ink)
+                            .parityLayout(text: "Forget recorded resume answers", size: 14.08, weight: Int(700), color: ink)
+                    }
+                    .frame(width: 380, height: 62)
+                }
+                .buttonStyle(TVFocusableCardButtonStyle())
+                .disabled(resumeResetBusy)
+                .offset(x: left, y: 1448)
+                if let message = resumeResetMessage {
+                    text(message, x: left, y: 1524, w: 995, h: 22, size: 13.12, css: 400, color: soft)
+                }
             }
         }
     }

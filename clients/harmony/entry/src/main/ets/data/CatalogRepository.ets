@@ -54,6 +54,7 @@ import {
   catalogDetailUrl,
   catalogCreditsUrl,
   catalogResumePlanUrl,
+  clearAllResumeChoicesUrl,
   catalogSimilarUrl,
   viewsUrl,
   viewResolveUrl,
@@ -286,6 +287,11 @@ export function getResumePlan(seriesId: string): Promise<ApiResult<ResumePlan>> 
 /** `DELETE /api/v1/catalog/{id}/resume-plan/choices`: forget the remembered resume choices (web's Ask again). */
 export function clearResumeChoices(seriesId: string): Promise<ApiResult<Object>> {
   return getPlayarrClient().deleteJson<Object>(catalogResumePlanUrl(seriesId) + '/choices');
+}
+
+/** `DELETE /api/v1/playback/resume-plans/choices`: forget every remembered resume choice across all series. */
+export function clearAllResumeChoices(): Promise<ApiResult<Object>> {
+  return getPlayarrClient().deleteJson<Object>(clearAllResumeChoicesUrl());
 }
 
 /** `GET /api/v1/catalog/{id}/credits`: the work's cast and crew. */

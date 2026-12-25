@@ -343,6 +343,8 @@ fn api_router() -> OpenApiRouter<AppState> {
         .routes(routes!(resume::get_resume_plan_handler))
         .routes(routes!(resume::record_resume_choice_handler))
         .routes(routes!(resume::clear_resume_choices_handler))
+        .routes(routes!(resume::clear_all_resume_choices_handler))
+        .routes(routes!(resume::admin_clear_user_resume_choices_handler))
         .routes(routes!(resume::list_resume_plans_handler))
         .routes(routes!(catalog::search_catalog_handler))
         .routes(routes!(catalog::similar_works_handler))

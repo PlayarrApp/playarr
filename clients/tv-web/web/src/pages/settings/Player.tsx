@@ -51,6 +51,12 @@ export function SettingsPlayerPage() {
   const [playerPreferenceState, setPlayerPreferenceState] = useState<PlayerPreferenceState>({
     status: "loading",
   });
+  const [resumeResetState, setResumeResetState] = useState<
+    | { status: "idle" }
+    | { status: "saving" }
+    | { status: "done"; removed: number }
+    | { status: "error"; message: string }
+  >({ status: "idle" });
   const playerPreferenceRequestRef = useRef(0);
 
   useEffect(() => {
@@ -114,6 +120,23 @@ export function SettingsPlayerPage() {
     writePlayerDefaults(nextDefaults);
     setPlayerDefaults(nextDefaults);
     showToast(t("settings.playerPreferences.toastDefaultsSaved"));
+  }
+
+  async function handleForgetResumeAnswers() {
+    if (resumeResetState.status === "saving") return;
+    setResumeResetState({ status: "saving" });
+    try {
+      const result = await client.clearAllResumeChoices();
+      setResumeResetState({ status: "done", removed: result.removed });
+      showToast(
+        result.removed > 0
+          ? t("settings.playerPreferences.resumeAnswersDoneCount", { count: result.removed })
+          : t("settings.playerPreferences.resumeAnswersDone"),
+      );
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : String(error);
+      setResumeResetState({ status: "error", message });
+    }
   }
 
   const selectedAudioLanguage =
@@ -238,6 +261,38 @@ export function SettingsPlayerPage() {
               />
             </div>
           ))}
+        </div>
+
+        <div className="player-default-group">
+          <div className="player-default-heading">
+            <h3>{t("settings.playerPreferences.resumeAnswersTitle")}</h3>
+            <p>{t("settings.playerPreferences.resumeAnswersDescription")}</p>
+          </div>
+          <button
+            type="button"
+            className="btn-secondary"
+            data-navigation-focus-key="settings:player:forget-resume-answers"
+            disabled={resumeResetState.status === "saving"}
+            onClick={() => void handleForgetResumeAnswers()}
+          >
+            {t("settings.playerPreferences.resumeAnswersAction")}
+          </button>
+          {resumeResetState.status === "done" && (
+            <p className="player-preference-status" aria-live="polite">
+              {resumeResetState.removed > 0
+                ? t("settings.playerPreferences.resumeAnswersDoneCount", {
+                    count: resumeResetState.removed,
+                  })
+                : t("settings.playerPreferences.resumeAnswersDone")}
+            </p>
+          )}
+          {resumeResetState.status === "error" && (
+            <p className="player-preference-status is-error" aria-live="polite">
+              {t("settings.playerPreferences.resumeAnswersError", {
+                message: resumeResetState.message,
+              })}
+            </p>
+          )}
         </div>
 
         <p className="player-default-device-note">

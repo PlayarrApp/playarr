@@ -64,6 +64,11 @@ export function playerPreferencesUrl(): string {
   return "/api/v1/users/me/player-preferences";
 }
 
+/** `DELETE /api/v1/playback/resume-plans/choices`: forget every recorded Resume answer for this profile. */
+export function clearAllResumeChoicesUrl(): string {
+  return "/api/v1/playback/resume-plans/choices";
+}
+
 /** `GET`/`PUT /api/v1/users/me/profile-avatar`: the avatar every client device of this user shows. */
 export function profileAvatarUrl(): string {
   return "/api/v1/users/me/profile-avatar";

@@ -82,6 +82,8 @@ namespace Playarr.Core.Networking
 
         /// <summary><c>DELETE /api/v1/catalog/{id}/resume-plan/choices</c>: forgets every recorded answer ("Ask again").</summary>
         Task ClearResumeChoicesAsync(Guid seriesWorkId, CancellationToken cancellationToken = default);
+        /// <summary><c>DELETE /api/v1/playback/resume-plans/choices</c>: forgets every recorded Resume answer across all series.</summary>
+        Task ClearAllResumeChoicesAsync(CancellationToken cancellationToken = default);
 
         /// <summary><c>GET /api/v1/catalog/{id}/credits</c>: the work's cast and crew.</summary>
         Task<WorkCredits> GetWorkCreditsAsync(Guid workId, CancellationToken cancellationToken = default);
@@ -417,6 +419,9 @@ namespace Playarr.Core.Networking
 
         public Task ClearResumeChoicesAsync(Guid seriesWorkId, CancellationToken cancellationToken = default) =>
             SendNoBodyAsync(HttpMethod.Delete, $"/api/v1/catalog/{seriesWorkId:D}/resume-plan/choices", null!, cancellationToken);
+
+        public Task ClearAllResumeChoicesAsync(CancellationToken cancellationToken = default) =>
+            SendNoBodyAsync(HttpMethod.Delete, "/api/v1/playback/resume-plans/choices", null!, cancellationToken);
 
         public Task<WorkCredits> GetWorkCreditsAsync(Guid workId, CancellationToken cancellationToken = default) =>
             GetAsync<WorkCredits>($"/api/v1/catalog/{workId:D}/credits", null, authenticated: true, cancellationToken);

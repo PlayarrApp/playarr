@@ -343,6 +343,22 @@ namespace Playarr.Xbox.Views
                 Services.DeviceCapsProvider.ForceDirectVideo, on => Services.DeviceCapsProvider.ForceDirectVideo = on));
             PlayerPanel.Children.Add(ForceToggle(Lang.T("settings.playerPreferences.forceDirectAudioTitle"), Lang.T("settings.playerPreferences.forceDirectAudioDescription"),
                 Services.DeviceCapsProvider.ForceDirectAudio, on => Services.DeviceCapsProvider.ForceDirectAudio = on));
+            PlayerPanel.Children.Add(Ui.Text(Lang.T("settings.playerPreferences.resumeAnswersTitle"), 17.5, Windows.UI.Text.FontWeights.SemiBold, "PlayarrInk", new Thickness(0, 24, 0, 4)));
+            PlayerPanel.Children.Add(Ui.Text(Lang.T("settings.playerPreferences.resumeAnswersDescription"), 13.0, Windows.UI.Text.FontWeights.Normal, "PlayarrInkMuted", new Thickness(0, 0, 0, 10)));
+            var resumeStatus = Ui.Text(string.Empty, 13.0, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 8, 0, 0));
+            PlayerPanel.Children.Add(Ui.Filled(Ui.Pill(Lang.T("settings.playerPreferences.resumeAnswersAction"), async () =>
+            {
+                try
+                {
+                    await App.Environment.ApiClient.ClearAllResumeChoicesAsync();
+                    resumeStatus.Text = Lang.T("settings.playerPreferences.resumeAnswersDone");
+                }
+                catch (System.Exception ex)
+                {
+                    resumeStatus.Text = Lang.T("settings.playerPreferences.resumeAnswersError").Replace("{{message}}", ex.Message);
+                }
+            })));
+            PlayerPanel.Children.Add(resumeStatus);
         }
 
         private Border ForceToggle(string title, string description, bool isOn, System.Action<bool> set) =>

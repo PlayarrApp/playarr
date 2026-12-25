@@ -2273,6 +2273,34 @@ paths:
           description: Unknown user
       security:
       - bearer_auth: []
+  /api/v1/admin/users/{id}/resume-choices:
+    delete:
+      tags:
+      - users
+      operationId: admin_clear_user_resume_choices_handler
+      parameters:
+      - name: id
+        in: path
+        description: Target user profile id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Every recorded Resume answer for the target profile was forgotten
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumeClearResponse'
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Caller is not an admin
+        '404':
+          description: No user with this id
+      security:
+      - bearer_auth: []
   /api/v1/admin/users/{user_id}/impersonate:
     post:
       tags:
@@ -6214,6 +6242,24 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/ResumePlan'
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Caller has neither Playarr streaming access nor admin access
+      security:
+      - bearer_auth: []
+  /api/v1/playback/resume-plans/choices:
+    delete:
+      tags:
+      - playback
+      operationId: clear_all_resume_choices_handler
+      responses:
+        '200':
+          description: Every recorded Resume answer for the signed-in viewer was forgotten
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResumeClearResponse'
         '401':
           description: Missing or invalid access token
         '403':

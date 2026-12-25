@@ -322,6 +322,14 @@ internal class JoinedPlayarrApi(
         return server.api.clearResumeChoices(source?.work?.id ?: seriesWorkId)
     }
 
+    override suspend fun clearAllResumeChoices(): ResumeClearResponse {
+        var total = 0L
+        for (server in clients()) {
+            total += server.api.clearAllResumeChoices().removed
+        }
+        return ResumeClearResponse(removed = total)
+    }
+
     override suspend fun getWatchProgress(mediaFileId: String): WatchProgress =
         serverForMedia(mediaFileId).api.getWatchProgress(mediaFileId)
 

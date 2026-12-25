@@ -43,6 +43,9 @@ pub trait ResumeDismissalRepo: Send + Sync {
 
     /// Forget every answer for one series; returns how many were removed.
     async fn clear_for_series(&self, user_id: Uuid, series_work_id: Uuid) -> Result<u64, DbError>;
+
+    /// Forget every answer for one viewer across all series; returns how many were removed.
+    async fn clear_for_user(&self, user_id: Uuid) -> Result<u64, DbError>;
 }
 
 pub struct SqlxResumeDismissalRepo {
@@ -182,6 +185,15 @@ impl ResumeDismissalRepo for SqlxResumeDismissalRepo {
             .await?;
         Ok(res.rows_affected())
     }
+
+    async fn clear_for_user(&self, user_id: Uuid) -> Result<u64, DbError> {
+        let sql = "DELETE FROM resume_dismissals WHERE user_id = ?";
+        let res = sqlx::query(sql)
+            .bind(user_id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(res.rows_affected())
+    }
 }
 
 #[cfg(test)]
@@ -266,6 +278,9 @@ mod tests {
         assert_eq!(repo.clear_for_series(u1, w1).await.unwrap(), 2);
         assert!(repo.list_for_series(u1, w1).await.unwrap().is_empty());
         assert_eq!(repo.list_for_series(u1, w2).await.unwrap().len(), 1);
+        assert_eq!(repo.list_for_series(u2, w1).await.unwrap().len(), 1);
+        assert_eq!(repo.clear_for_user(u1).await.unwrap(), 1);
+        assert!(repo.list_for_user(u1).await.unwrap().is_empty());
         assert_eq!(repo.list_for_series(u2, w1).await.unwrap().len(), 1);
     }
 

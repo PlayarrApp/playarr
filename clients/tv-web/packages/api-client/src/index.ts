@@ -991,6 +991,8 @@ const PROTECTED_OPERATIONS: ReadonlyArray<{ schemaPath: string; method: string }
   { schemaPath: "/api/v1/playback/connection-test", method: "GET" },
   { schemaPath: "/api/v1/playback/progress", method: "GET" },
   { schemaPath: "/api/v1/playback/resume-plans", method: "GET" },
+  { schemaPath: "/api/v1/playback/resume-plans/choices", method: "DELETE" },
+  { schemaPath: "/api/v1/admin/users/{id}/resume-choices", method: "DELETE" },
   { schemaPath: "/api/v1/catalog/{id}/resume-plan", method: "GET" },
   { schemaPath: "/api/v1/catalog/{id}/resume-plan/choice", method: "POST" },
   { schemaPath: "/api/v1/catalog/{id}/resume-plan/choices", method: "DELETE" },
@@ -2899,6 +2901,20 @@ export class ApiClient {
     return this.unwrap(
       await this.raw.DELETE("/api/v1/catalog/{id}/resume-plan/choices", {
         params: { path: { id: seriesWorkId } },
+      })
+    );
+  }
+
+  /** Forgets every recorded Resume answer for the signed-in viewer across all series ("ask again"). */
+  async clearAllResumeChoices(): Promise<{ removed: number }> {
+    return this.unwrap(await this.raw.DELETE("/api/v1/playback/resume-plans/choices"));
+  }
+
+  /** Admin: forgets every recorded Resume answer for a target profile across all series ("ask again"). */
+  async adminClearUserResumeChoices(userId: string): Promise<{ removed: number }> {
+    return this.unwrap(
+      await this.raw.DELETE("/api/v1/admin/users/{id}/resume-choices", {
+        params: { path: { id: userId } },
       })
     );
   }

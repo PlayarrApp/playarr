@@ -586,6 +586,11 @@ public final class APIClient: PlayarrAPIClient, PlayarrUploadTransport {
         try await authenticatedRequest("/api/v1/users/me/player-preferences", method: "PATCH", body: body)
     }
 
+    /// `DELETE /api/v1/playback/resume-plans/choices` -- forget every recorded Resume answer for this profile.
+    public func clearAllResumeChoices() async throws {
+        try await authenticatedRequestWithoutResponse("/api/v1/playback/resume-plans/choices", method: "DELETE")
+    }
+
     public func getProfileAvatar() async throws -> ProfileAvatarSetting {
         try await get("/api/v1/users/me/profile-avatar")
     }

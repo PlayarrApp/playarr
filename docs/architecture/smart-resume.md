@@ -14,6 +14,8 @@ as a stacked card and asks there too.
 | `GET /api/v1/catalog/{id}/resume-plan` | The plan for one series and the signed-in profile. |
 | `POST /api/v1/catalog/{id}/resume-plan/choice` | Body `{kind, episode_id}`: the option the viewer picked. Records the answer, returns the updated plan. 400 if the option is not in the current plan. |
 | `DELETE /api/v1/catalog/{id}/resume-plan/choices` | Forget every recorded answer for the series ("ask again"). |
+| `DELETE /api/v1/playback/resume-plans/choices` | Forget every recorded answer for the signed-in profile across all series ("ask again"). |
+| `DELETE /api/v1/admin/users/{id}/resume-choices` | Admin: forget every recorded answer for the target profile across all series ("ask again"). |
 | `GET /api/v1/playback/resume-plans` | Plans for series the profile has history in, newest first (Home). |
 
 A plan has `action` (`start`, `resume`, `restart`), a deterministic `reason`,
