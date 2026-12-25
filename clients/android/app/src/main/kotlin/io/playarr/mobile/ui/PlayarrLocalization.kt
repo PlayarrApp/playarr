@@ -406,7 +406,6 @@ internal enum class PlayarrString(
     CalendarLinkUnreachable("Can't reach the server right now. Check your connection and try again.", "ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ในขณะนี้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง", "現在サーバーに接続できません。接続を確認して、もう一度お試しください。"),
     CalendarLinkUnsupported("This server version doesn't support calendar links yet.", "เซิร์ฟเวอร์เวอร์ชันนี้ยังไม่รองรับลิงก์ปฏิทิน", "このサーバーのバージョンはカレンダーリンクにまだ対応していません。"),
     AvailabilityLagUsually("Usually available about {{duration}} after release", "โดยทั่วไปพร้อมให้ดูหลังเผยแพร่ประมาณ {{duration}}", "通常、リリースの約{{duration}}後に視聴可能になります"),
-    AvailabilityLagNone("No availability data yet", "ยังไม่มีข้อมูลความพร้อมให้ดู", "まだ視聴可能になるまでのデータがありません"),
     AvailabilityLagBasedOn("Based on {{count}} items", "จากข้อมูล {{count}} รายการ", "{{count}}件のデータに基づく"),
     AvailabilityLagBackfills("{{count}} backfilled items excluded", "ไม่รวมรายการนำเข้าย้อนหลัง {{count}} รายการ", "後から追加された{{count}}件は除外"),
     AvailabilityLagUnknown("{{count}} items without a release time excluded", "ไม่รวม {{count}} รายการที่ไม่มีเวลาเผยแพร่", "リリース時刻のない{{count}}件は除外"),

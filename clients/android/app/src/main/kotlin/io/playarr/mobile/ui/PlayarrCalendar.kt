@@ -2080,8 +2080,8 @@ private fun shareCalendarLink(context: android.content.Context, chooserTitle: St
 // ---- Availability lag (series detail) --------------------------------------
 
 /**
- * "Usually available about X after release", an honest "no data yet" when the server has no
- * samples, and a subtle line for items it excluded (backfills and undated items).
+ * "Usually available about X after release" and a subtle line for items it excluded
+ * (backfills and undated items). Renders nothing until the server provides an average lag.
  */
 @Composable
 internal fun PlayarrAvailabilityLagLine(lag: io.playarr.shared.data.model.AvailabilityLag, modifier: Modifier = Modifier, webTv: Boolean = false) {
@@ -2095,7 +2095,7 @@ internal fun PlayarrAvailabilityLagLine(lag: io.playarr.shared.data.model.Availa
             lineHeight = if (webTv) 28.8.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
             fontWeight = if (webTv) FontWeight(640) else FontWeight.Medium,
         )
-        if (average != null && lag.sampleCount > 0) {
+        if (lag.sampleCount > 0) {
             Text(playarrString(PlayarrString.AvailabilityLagBasedOn, "count" to lag.sampleCount), color = WebInkMuted, fontSize = 11.sp)
         }
         if (lag.backfillCount > 0) {

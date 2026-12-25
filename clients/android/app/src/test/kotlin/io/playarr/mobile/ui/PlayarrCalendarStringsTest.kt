@@ -30,4 +30,12 @@ class PlayarrCalendarStringsTest {
             english.text(PlayarrString.AvailabilityLagUsually, mapOf("duration" to "2 days")),
         )
     }
+
+    @Test
+    fun `no availability placeholder string exists`() {
+        val offenders = PlayarrString.entries.filter {
+            it.name == "AvailabilityLagNone" || it.english.contains("No availability data yet", ignoreCase = true)
+        }
+        assertTrue("Unexpected availability placeholder strings: ${offenders.map { it.name }}", offenders.isEmpty())
+    }
 }
