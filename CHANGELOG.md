@@ -1040,6 +1040,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Android (mobile and TV): verify PIN-protected saved profiles via `/api/v1/users/profiles/{id}/verify-pin` before locking or leaving the current profile, reusing the verified PIN to unlock lease-gated sessions when needed (`mo-lcwdms`, `31.110`).
+- Android (mobile and TV): auto-focus and support Done submission in the profile PIN prompt, add the lock indicator to mobile PIN-locked avatars, and keep the remaining-time pill refreshed while ensuring the household blocked screen covers navigation chrome (`mo-lcwdms`, `31.110`).
 - Harmony TV player: add the Cast ("Play on another device") drawer, server remote-handoff repository, pure cast state machine with pairing/polling/cancel/unavailable handling, and core unit tests (`mo-uxidd1`, `20.10113`).
 - Added native QR code, pairing-code, and verification-link sign-in to iOS `LoginView` for iPhone and iPad using `HostedDeviceLinkClient` and `DeviceFlowClient`, with silent expiry renewal, exponential backoff retries, and password sign-in fallback (`mo-6lgdcm`, `25.291`).
 - Harmony TV player: wired the Minimise button next to Close to shrink active playback into a floating corner mini-player overlay that persists across page navigation with D-pad/click actions to restore full-screen playback or stop (mo-b1iniv, 20.10112).
