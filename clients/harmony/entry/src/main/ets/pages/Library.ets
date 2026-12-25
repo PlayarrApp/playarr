@@ -773,6 +773,16 @@ export struct Library {
     this.loadLanguageFacets();
   }
 
+  private clearLanguages(): void {
+    if (this.audioLangs.length === 0 && this.subtitleLangs.length === 0) {
+      return;
+    }
+    this.audioLangs = [];
+    this.subtitleLangs = [];
+    this.resetAndReload();
+    this.loadLanguageFacets();
+  }
+
   private resetAndReload(): void {
     this.items = [];
     this.setHero(undefined);
@@ -1468,6 +1478,23 @@ export struct Library {
     })
       // web phone: 26 vp between the sections, as under the segment rows
       .margin({ bottom: isTvMetrics() ? 0 : 22 })
+    if (this.audioLangs.length > 0 || this.subtitleLangs.length > 0) {
+      Button(t('pages.library.clearLanguages', 'Clear language filters'))
+        .type(ButtonType.Normal)
+        .width('100%')
+        .height(44)
+        .fontFamily(nunito(500))
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(toResourceColor(activeColors().ink))
+        .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceSoft, 0.8))
+        .borderRadius(Radii.drawerButton)
+        .margin({ bottom: isTvMetrics() ? 0 : 22 })
+        .focusable(true)
+        .onClick((): void => {
+          this.clearLanguages();
+        })
+    }
   }
 }
 

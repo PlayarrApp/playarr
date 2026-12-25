@@ -205,6 +205,19 @@ namespace Playarr.Xbox.ViewModels
             SelectLanguage(audio, codes.Count == 0 ? null : string.Join(",", codes));
         }
 
+        /// <summary>Clears both audio and subtitle language filters and reloads once.</summary>
+        public void ClearLanguages()
+        {
+            if (AudioLang == null && SubtitleLang == null)
+            {
+                return;
+            }
+
+            AudioLang = null;
+            SubtitleLang = null;
+            _ = LoadWorksAsync();
+        }
+
         /// <summary>The languages still offered for the current kind and filters (web <c>catalogLanguages</c>).</summary>
         public Task<LanguageFacets> LoadLanguagesAsync() =>
             _environment.ApiClient.GetCatalogLanguagesAsync(SelectedKind, true, AudioLang, SubtitleLang);

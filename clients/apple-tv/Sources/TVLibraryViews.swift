@@ -1838,6 +1838,12 @@ struct TVLibraryKindView: View {
                                                                           ("desc", sort == "title" ? "Z-A" : "Newest")], selection: $order)
                                 TVMultiSelectSection(title: "Audio language", facets: facets?.audio, loaded: facets != nil, selection: $audioLangs)
                                 TVMultiSelectSection(title: "Subtitle language", facets: facets?.subtitle, loaded: facets != nil, selection: $subtitleLangs)
+                                if !audioLangs.isEmpty || !subtitleLangs.isEmpty {
+                                    TVActionRow(glyph: "\u{2715}", label: "Clear language filters") {
+                                        audioLangs = []
+                                        subtitleLangs = []
+                                    }
+                                }
                             }
                             .padding(.bottom, 80)
                         }
