@@ -19,6 +19,8 @@ export interface AudioTrack {
   label: string;
   language?: string | null;
   codec?: string | null;
+  /** Profile-refined codec name for display (e.g. "DTS-HD MA"); preferred over `codec`. */
+  codec_label?: string | null;
   channels?: number | null;
   is_default: boolean;
 }

@@ -1,0 +1,1 @@
+- Show server-negotiated dub tracks with consistent language, codec, and channel-layout labels in the audio picker across Apple TV, iOS, HarmonyOS, and Xbox, and renegotiate playback when selecting a dub track on Apple TV (`mo-iy9mui`, `30.196`).

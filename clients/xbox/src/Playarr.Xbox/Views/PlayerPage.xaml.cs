@@ -349,7 +349,7 @@ namespace Playarr.Xbox.Views
             AudioButton.IsEnabled = audioCount > 1;
             AudioButton.Opacity = audioCount > 1 ? 1 : 0.28;
             var audioName = info?.AudioTracks.FirstOrDefault(t => t.Id == _viewModel!.SelectedAudioTrackId);
-            AutomationProperties.SetName(AudioButton, audioCount > 1 ? Lang.T("components.player.controls.audioButtonLabel", "label", audioName?.Label ?? audioName?.Language ?? Lang.T("pages.workDetail.automatic")) : Lang.T("components.player.controls.audioButtonLabel", "label", Lang.T("components.player.controls.unavailable")));
+            AutomationProperties.SetName(AudioButton, audioCount > 1 ? Lang.T("components.player.controls.audioButtonLabel", "label", audioName != null ? TrackLabels.AudioTrackLabel(audioName) : Lang.T("pages.workDetail.automatic")) : Lang.T("components.player.controls.audioButtonLabel", "label", Lang.T("components.player.controls.unavailable")));
             var subtitle = info?.SubtitleTracks.FirstOrDefault(t => t.Id == _viewModel!.SelectedSubtitleTrackId);
             AutomationProperties.SetName(SubtitlesButton, Lang.T("components.player.controls.subtitlesButtonLabel", "label", subtitle == null ? Lang.T("components.player.controls.off") : subtitle.Label ?? subtitle.Language ?? subtitle.Id));
         }
@@ -814,7 +814,7 @@ namespace Playarr.Xbox.Views
             {
                 AudioTrackList.Items.Add(new ListBoxItem
                 {
-                    Content = track.Label ?? track.Language ?? track.Id,
+                    Content = TrackLabels.AudioTrackLabel(track),
                     Tag = track.Id,
                     IsSelected = track.Id == _viewModel!.SelectedAudioTrackId,
                 });

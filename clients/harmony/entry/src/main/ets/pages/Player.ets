@@ -177,6 +177,7 @@ import type {
 } from '../core/Cast.ts';
 import { chromeMounted, resolveBack } from '../core/PlayerStage.ts';
 import { resolveDurationMs, reportedPositionMs, clampSeekTargetMs, resumeStartMs } from '../core/PlaybackMath.ts';
+import { audioTrackLabel } from '../core/TrackLabels.ts';
 import type { PlaybackInfoResponse, QualityOption, SubtitleTrack } from '../core/Types/Playback.ts';
 import type { Work } from '../core/Types/Work.ts';
 import {
@@ -248,11 +249,7 @@ function streamFacts(info: PlaybackInfoResponse, subtitleId: string): InfoFact[]
   }
   for (const track of info.audio_tracks) {
     if (track.id === info.selected_audio_track_id) {
-      let detail = track.label;
-      if (track.codec !== undefined && track.codec !== null && track.codec.length > 0) {
-        detail = detail + ' (' + track.codec.toUpperCase() + ')';
-      }
-      facts.push({ label: 'Audio', value: detail });
+      facts.push({ label: 'Audio', value: audioTrackLabel(track) });
     }
   }
   let subtitle = 'Off';
