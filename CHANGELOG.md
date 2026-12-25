@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Fire TV and Xbox:** QR sign-in on Fire TV now retries transient network errors and HTTP 408/429/5xx responses silently with exponential backoff (2 s doubling to 30 s), matching Web and Android without showing an error banner until a non-transient failure occurs; Xbox already had silent backoff retry in `QrPairingFlow` and now has an explicit backoff-schedule regression test (`mo-bgt8lr`, `14.773`).
 - Android: remove the unused `AvailabilityLagNone` ("No availability data yet") localisation key and guard against it in `PlayarrCalendarStringsTest`, aligning all native clients with the web series page behaviour (`mo-c8y770`, `3.9922`). tvOS (#590), Android rendering (#602), Roku (#844), and iOS (#1082) already hide the availability lag line when there are no samples.
 - Mac player: opens focused on the "video playback surface" and follows the web D-pad order from it (Left Play, Right Subtitles, Up Seek); the seek bar is a focus target.
 - Apple TV and Mac parity runs disable SwiftUI animations so a capture never catches a fade or slide part-way (glyph edges differed by one level between two identical runs).
