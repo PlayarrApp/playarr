@@ -1033,6 +1033,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Extend Xbox/Windows localization (`clients/xbox/tools/make-strings.py`, `Strings.g.cs`) to cover remaining Settings bodies (Profile avatar, Player, Server connection, Profile lock, Customise Home, Account) and app views (Home, Library, Detail, Player, Calendar, Search, Downloads, Requests, Watchlist, Playlists, Login, Profiles) across English, Thai, Japanese, and Auto, add the missing `pages.search.closeFilters` Japanese string, replace hardcoded English UI literals in `Playarr.Xbox` views with `Lang.T(...)` lookups, and add locale coverage tests in `SettingsRowsTests.cs` (mo-thksk0, 20.10242).
 - Tizen native: design report capture script for every reachable screen in both themes, with an evidence table for screens the app does not have.
 - Design report capture for the LG webOS simulator and Samsung Tizen emulator: lane scripts for every screen and state beyond the parity suite, and driver helpers to open any route.
 - Apple TV and Mac parity wall: a design-report capture mode (workflow input design) that captures every route-reachable app screen in both themes, with artist detail and Customise Home routes.
