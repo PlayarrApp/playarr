@@ -1041,6 +1041,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add remote capability advertisement, handoff DTO/API alignment, and honest unsupported-role acknowledgements across iOS, Apple TV, Fire TV Vega, Xbox, Harmony, and Roku (mo-acjoju, 32.172).
 - Add smart Start/Resume chooser dialogs, choice recording, and reset support on series detail screens across iOS, Apple TV, Fire TV Vega, HarmonyOS, and Roku (mo-hja6bd, 27.415).
 - Continue Watching now shows a stacked card with a resume-options badge when `/api/v1/playback/resume-plans` reports multiple choices for a series across Fire TV, Xbox, iOS, Apple TV, HarmonyOS, and Roku (`mo-9dgtq9`, `27.416`).
 - Added household blocked, remaining-time badge, and guardian approval request parity across Apple TV (`TVAppEnvironment`, `TVHouseholdView`, `TVRootView`), Fire TV (`HouseholdRemainingBadge` in `AppShellNavigator`), Roku (`householdRemainingMinutes` and approval request error/success state in `Pages.brs`/`MainScene.brs`), HarmonyOS (`core/Household.ts`, `data/HouseholdRepository.ets`, `design/components/HouseholdOverlay.ets`, `pages/Index.ets`), and Xbox (`Playarr.Core/Models/Household.cs`, `IPlayarrApiClient`, `XboxAppEnvironment`) with unit tests (mo-y02m3q, 31.111).
