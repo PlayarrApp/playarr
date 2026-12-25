@@ -1080,8 +1080,12 @@ class RokuDeviceBugfixTests(unittest.TestCase):
         self.assertIn("if m.refreshInFlight = true then return", MAIN)
         self.assertIn('if action = "refresh" then m.refreshInFlight = false', MAIN)
         self.assertIn("request.retried <> true", MAIN)
-        self.assertIn('SessionRegistry().Read("refresh_token") = refreshToken', storage)
-        # The new pair is saved before the new access token is published or used.
+        self.assertIn("function SaveTokens(accessToken as String, refreshToken as String, deviceId as String) as Boolean", storage)
+        self.assertIn('verify.Read("refresh_token") = refreshToken and verify.Read("access_token") = accessToken', storage)
+        # The new pair is durably saved and verified before adopting it in memory or publishing it.
         accept = MAIN[MAIN.index("sub acceptTokenResponse"):][:400]
-        self.assertLess(accept.index("SaveTokens("), accept.index("publishArtAuthHeaders()"))
+        save_idx = accept.index("SaveTokens(")
+        self.assertLess(save_idx, accept.index("m.accessToken ="))
+        self.assertLess(save_idx, accept.index("m.refreshToken ="))
+        self.assertLess(save_idx, accept.index("publishArtAuthHeaders()"))
 

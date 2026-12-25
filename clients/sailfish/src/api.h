@@ -103,7 +103,7 @@ private:
     void finish(const Req &r, int status, const QVariant &data);
     void refresh();
     void load();
-    void save();
+    bool save();
     void learnProfile(const QString &userId);
     void refreshFlags();
     QNetworkReply *post(const QUrl &url, const QJsonObject &body, bool auth = false);

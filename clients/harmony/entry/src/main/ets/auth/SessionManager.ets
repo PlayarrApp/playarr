@@ -453,8 +453,11 @@ export class SessionManager implements AccessTokenProvider {
   }
 
   private async applyRefreshSuccess(response: RefreshResponse): Promise<void> {
-    await persistAccessToken(response.access_token);
+    // Persist the rotated refresh token before the access token so a process kill
+    // between the two keystore writes never leaves a new access token paired with
+    // an older refresh token. Adopt in memory only after both writes succeed.
     await persistRefreshToken(response.refresh_token);
+    await persistAccessToken(response.access_token);
     this.accessTokenValue = response.access_token;
     this.accessTokenIssuedAtMs = Date.now();
     this.expiresInSeconds = response.expires_in;
