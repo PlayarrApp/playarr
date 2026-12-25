@@ -1,1 +1,0 @@
-- Added native QR code, pairing-code, and verification-link sign-in to iOS `LoginView` for iPhone and iPad using `HostedDeviceLinkClient` and `DeviceFlowClient`, with silent expiry renewal, exponential backoff retries, and password sign-in fallback (`mo-6lgdcm`, `25.291`).
