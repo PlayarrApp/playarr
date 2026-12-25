@@ -46,9 +46,9 @@ describe("ApiClient resume plan", () => {
       const url = new URL(request.url);
       seen.push(`${request.method} ${url.pathname}`);
       if (request.method === "POST") choiceBody = await request.json();
-      if (request.method === "DELETE") return jsonResponse(200, { removed: 2 });
       if (url.pathname === "/api/v1/playback/resume-plans/choices") return jsonResponse(200, { removed: 4 });
       if (url.pathname === "/api/v1/admin/users/u1/resume-choices") return jsonResponse(200, { removed: 3 });
+      if (request.method === "DELETE") return jsonResponse(200, { removed: 2 });
       if (url.pathname === "/api/v1/playback/resume-plans") return jsonResponse(200, [plan]);
       return jsonResponse(200, plan);
     });
