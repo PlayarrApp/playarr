@@ -198,7 +198,7 @@ namespace Playarr.Xbox.Views
             LayoutExport.Named(gear, profileName + " settings");
             var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7.2, Padding = new Thickness(0) };
             label.Children.Add(Glyph("\uE7E8", 14, "PlayarrInkSoft", 18));
-            label.Children.Add(new TextBlock { Text = "Sign out", FontSize = 10.75, FontFamily = WebFont.Face(720), FontWeight = WebFont.Weight(720), Foreground = (Brush)Application.Current.Resources["PlayarrInkSoft"], VerticalAlignment = VerticalAlignment.Center });
+            label.Children.Add(new TextBlock { Text = Lang.T("settings.account.signOut"), FontSize = 10.75, FontFamily = WebFont.Face(720), FontWeight = WebFont.Weight(720), Foreground = (Brush)Application.Current.Resources["PlayarrInkSoft"], VerticalAlignment = VerticalAlignment.Center });
             var signOut = ChromeButton(label, 101, 44, 22);
             signOut.Click += (s, e) => SignOut();
             LayoutExport.Named(signOut, "Sign out " + profileName);
@@ -307,7 +307,7 @@ namespace Playarr.Xbox.Views
                 RenderTransformOrigin = new Windows.Foundation.Point(0.5, 0.5),
             };
             tile.Click += click;
-            LayoutExport.Named(tile, status == "WATCHING NOW" ? name + ", current profile" : "+ " + name + " " + status);
+            LayoutExport.Named(tile, status == Lang.T("pages.profiles.statusCurrent").ToUpperInvariant() ? Lang.T("pages.profiles.avatarLabelCurrent", "name", name) : "+ " + name + " " + status);
             tile.GotFocus += (s, e) => Select(tile);
 
             var column = new StackPanel { VerticalAlignment = VerticalAlignment.Top };
@@ -359,7 +359,7 @@ namespace Playarr.Xbox.Views
                 ApplyAvatar(avatar);
             }
 
-            return BuildTile(avatar, profile.DisplayName, profile.IsCurrent ? "WATCHING NOW" : string.Empty, profile.PinLocked, ProfileTile_Click, profile.IsCurrent, profile);
+            return BuildTile(avatar, profile.DisplayName, profile.IsCurrent ? Lang.T("pages.profiles.statusCurrent").ToUpperInvariant() : string.Empty, profile.PinLocked, ProfileTile_Click, profile.IsCurrent, profile);
         }
 
         /// <summary>Web's "Sign in / Add another profile" tile: a dashed rose circle with a plus.</summary>
@@ -402,7 +402,7 @@ namespace Playarr.Xbox.Views
                 VerticalAlignment = VerticalAlignment.Center,
             });
 
-            return BuildTile(plate, "Sign in", "ADD ANOTHER PROFILE", false, (s, e) => ConfirmAddProfile(), false, null);
+            return BuildTile(plate, Lang.T("pages.profiles.signIn"), Lang.T("pages.profiles.addAnotherProfile").ToUpperInvariant(), false, (s, e) => ConfirmAddProfile(), false, null);
         }
 
         private Button BuildSelector(string glyph, string text, IEnumerable<(string Label, System.Action Pick)> options, double width, string accessibleName)
@@ -438,7 +438,7 @@ namespace Playarr.Xbox.Views
         private void BuildTopControls()
         {
             var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 49.67, 42.23, 0) };
-            var themes = new[] { (Theme.System, "System"), (Theme.Light, "Light"), (Theme.Dark, "Dark") };
+            var themes = new[] { (Theme.System, Lang.T("components.themeDropdown.optionSystem")), (Theme.Light, Lang.T("components.themeDropdown.optionLight")), (Theme.Dark, Lang.T("components.themeDropdown.optionDark")) };
             var themeName = themes.First(t => t.Item1 == Theme.Choice).Item2;
             panel.Children.Add(BuildSelector("\uE706", themeName, themes.Select(t => (t.Item2, (System.Action)(() =>
             {
@@ -485,7 +485,7 @@ namespace Playarr.Xbox.Views
                 string? inlineError = null;
                 while (_viewModel.PinRequired)
                 {
-                    var pinBox = new PasswordBox { MaxLength = 4, PlaceholderText = "4-digit PIN" };
+                    var pinBox = new PasswordBox { MaxLength = 4, PlaceholderText = Lang.T("pages.profiles.enterPin") };
                     var errorBlock = new TextBlock
                     {
                         Text = inlineError ?? string.Empty,
@@ -504,10 +504,10 @@ namespace Playarr.Xbox.Views
 
                     var dialog = new ContentDialog
                     {
-                        Title = "Profile PIN required",
+                        Title = Lang.T("pages.profiles.statusPinRequired"),
                         Content = panel,
-                        PrimaryButtonText = "Unlock",
-                        CloseButtonText = "Sign out",
+                        PrimaryButtonText = Lang.T("pages.profiles.continue"),
+                        CloseButtonText = Lang.T("settings.account.signOut"),
                     };
                     var result = await dialog.ShowAsync();
                     if (result != ContentDialogResult.Primary)

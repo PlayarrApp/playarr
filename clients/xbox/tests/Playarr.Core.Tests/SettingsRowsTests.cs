@@ -75,6 +75,77 @@ namespace Playarr.Core.Tests
         }
 
         [Fact]
+        public void ExtendedSettingsAndAppViewPrefixesExistAcrossAllLocales()
+        {
+            var requiredPrefixes = new[]
+            {
+                "settings.profileAvatar.",
+                "settings.playerPreferences.",
+                "settings.server.",
+                "settings.profileLock.",
+                "settings.account.",
+                "pages.home.customise.",
+                "pages.home.",
+                "pages.library.",
+                "pages.workDetail.",
+                "pages.musicDetail.",
+                "pages.player.",
+                "components.player.",
+                "components.resumeChooser.",
+                "pages.calendar.",
+                "pages.search.",
+                "pages.downloads.",
+                "pages.requests.",
+                "pages.watchlist.",
+                "pages.playlists.",
+                "pages.login.",
+                "components.deviceLogin.",
+                "pages.profiles.",
+                "components.themeDropdown.",
+            };
+
+            var en = Strings.All["en"];
+            foreach (var prefix in requiredPrefixes)
+            {
+                var keys = en.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList();
+                Assert.True(keys.Count > 0, "Expected generated keys for prefix " + prefix);
+                foreach (var language in new[] { "en", "th", "ja" })
+                {
+                    foreach (var key in keys)
+                    {
+                        Assert.True(Strings.All[language].TryGetValue(key, out var value) && !string.IsNullOrEmpty(value), language + " missing or empty " + key);
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void AppViewsRenderExpectedTranslationsAcrossLocales()
+        {
+            Lang.Configure("en", "en");
+            Assert.Equal("Downloads", Lang.T("pages.downloads.title"));
+            Assert.Equal("Requests", Lang.T("pages.requests.title"));
+            Assert.Equal("Watchlist", Lang.T("pages.watchlist.title"));
+            Assert.Equal("Sign out", Lang.T("settings.account.signOut"));
+            Assert.Equal("Season 2", Lang.T("pages.downloads.seasonLabel", "number", "2"));
+
+            Lang.Configure("th", "en");
+            Assert.Equal(Strings.All["th"]["pages.search.title"], Lang.T("pages.search.title"));
+            Assert.Equal(Strings.All["th"]["pages.calendar.title"], Lang.T("pages.calendar.title"));
+            Assert.Equal(Strings.All["th"]["settings.profileLock.title"], Lang.T("settings.profileLock.title"));
+
+            Lang.Configure("ja", "en");
+            Assert.Equal(Strings.All["ja"]["pages.search.closeFilters"], Lang.T("pages.search.closeFilters"));
+            Assert.Equal(Strings.All["ja"]["pages.playlists.title"], Lang.T("pages.playlists.title"));
+            Assert.Equal(Strings.All["ja"]["settings.playerPreferences.advancedTitle"], Lang.T("settings.playerPreferences.advancedTitle"));
+
+            Lang.Configure(Lang.SystemChoice, "th-TH");
+            Assert.Equal("th", Lang.Current);
+            Assert.Equal(Strings.All["th"]["pages.downloads.title"], Lang.T("pages.downloads.title"));
+            Lang.Configure(null, "en");
+        }
+
+        [Fact]
         public void ImportPreviewReadsSummaryCounts()
         {
             var preview = Newtonsoft.Json.JsonConvert.DeserializeObject<UserDataImportPreview>(

@@ -5,6 +5,7 @@ using Windows.UI;
 using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Shapes;
 using Playarr.Core.Auth;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
@@ -147,7 +148,7 @@ namespace Playarr.Xbox.Views
             var state = _viewModel.PairingState;
             var pairing = state.Kind == PairingStateKind.RequestingCode || state.Kind == PairingStateKind.AwaitingApproval;
             ServerPanel.Visibility = _manual && !pairing ? Visibility.Visible : Visibility.Collapsed;
-            ModeButton.Content = _manual ? "Sign in with QR code" : "Sign in manually";
+            ModeButton.Content = _manual ? Lang.T("pages.login.qrSubmit") : Lang.T("components.deviceLogin.signInManually");
             PairingPanel.Visibility = pairing ? Visibility.Visible : Visibility.Collapsed;
             var failed = state.Kind == PairingStateKind.Failed;
             FailureText.Visibility = failed ? Visibility.Visible : Visibility.Collapsed;
@@ -161,7 +162,7 @@ namespace Playarr.Xbox.Views
                     DeviceCodePanel.Opacity = 1;
                     VerificationUriText.Text = code.VerificationUri;
                     UserCodeText.Text = code.UserCode;
-                    PairingStatusText.Text = "Waiting for approval\u2026";
+                    PairingStatusText.Text = Lang.T("components.deviceLogin.waitingApproval");
                     if (!ReferenceEquals(code, _shownCode))
                     {
                         _shownCode = code;
@@ -198,7 +199,7 @@ namespace Playarr.Xbox.Views
             }
 
             var left = Math.Max(0, (int)(_shownCode.ExpiresIn - (DateTimeOffset.UtcNow - _shownAt).TotalSeconds));
-            CountdownText.Text = $"Code refreshes in {left / 60}:{left % 60:00}";
+            CountdownText.Text = Lang.T("components.deviceLogin.refreshesIn", "time", $"{left / 60}:{left % 60:00}");
         }
 
         /// <summary>Black modules on the white tile, drawn as one geometry: 240 px tile, 12 px edge like the web.</summary>

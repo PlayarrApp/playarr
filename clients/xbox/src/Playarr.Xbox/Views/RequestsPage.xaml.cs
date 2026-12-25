@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Core.Networking;
 using Windows.UI.Text;
@@ -19,7 +20,7 @@ namespace Playarr.Xbox.Views
         {
             InitializeComponent();
             Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
-            Ui.PageHeader(RootGrid, "Requests", null, () => App.Navigation.GoBack());
+            Ui.PageHeader(RootGrid, Lang.T("pages.requests.title"), null, () => App.Navigation.GoBack());
             RootGrid.Children.Add(_rows);
             RootGrid.Children.Add(_status);
         }
@@ -27,7 +28,7 @@ namespace Playarr.Xbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            _status.Text = "Loading your requests\u2026";
+            _status.Text = Lang.T("pages.requests.loading");
             try
             {
                 var requests = await App.Environment.ApiClient.ListRequestsAsync();
@@ -35,7 +36,7 @@ namespace Playarr.Xbox.Views
                 _rows.Children.Clear();
                 if (requests.Count == 0)
                 {
-                    RootGrid.Children.Add(Ui.EmptyState("\uE8C8", "No requests yet", "Request a title that is not in the library and its progress shows up here."));
+                    RootGrid.Children.Add(Ui.EmptyState("\uE8C8", Lang.T("pages.requests.emptyTitle"), Lang.T("pages.requests.emptyDescription")));
                     return;
                 }
 
@@ -46,7 +47,7 @@ namespace Playarr.Xbox.Views
             }
             catch (Exception error)
             {
-                _status.Text = error is ApiException api ? api.DisplayMessage : "Couldn't load your requests";
+                _status.Text = error is ApiException api ? api.DisplayMessage : Lang.T("pages.requests.errorTitle");
             }
         }
 

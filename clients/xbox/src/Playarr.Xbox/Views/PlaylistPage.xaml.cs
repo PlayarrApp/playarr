@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Core.Networking;
 using Windows.UI.Xaml;
@@ -54,7 +55,7 @@ namespace Playarr.Xbox.Views
             }
 
             Ui.PageHeader(RootGrid, playlist.Name, null, () => App.Navigation.GoBack());
-            _status.Text = "Loading\u2026";
+            _status.Text = Lang.T("pages.playlists.loadingLabel");
             try
             {
                 var items = await App.Environment.ApiClient.ListPlaylistItemsAsync(playlist.Id);
@@ -62,7 +63,7 @@ namespace Playarr.Xbox.Views
                 _status.Text = string.Empty;
                 if (works.Count == 0)
                 {
-                    RootGrid.Children.Add(Ui.EmptyState("\uE8FD", "This playlist is empty", "Add titles to it from a title page."));
+                    RootGrid.Children.Add(Ui.EmptyState("\uE8FD", Lang.T("pages.playlists.emptyTrackTitle"), Lang.T("pages.playlists.emptyTrackDescription")));
                     return;
                 }
 
@@ -75,7 +76,7 @@ namespace Playarr.Xbox.Views
             }
             catch (Exception error)
             {
-                _status.Text = error is ApiException api ? api.DisplayMessage : "Couldn't load this playlist";
+                _status.Text = error is ApiException api ? api.DisplayMessage : Lang.T("pages.playlists.loadErrorTitle");
             }
         }
 

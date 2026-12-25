@@ -28,10 +28,13 @@ namespace Playarr.Xbox.Views
         {
             InitializeComponent();
             Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
-            _header = Ui.PageHeader(Root, Lang.T("settings.index.title"), "APPEARANCE", () => App.Navigation.GoBack());
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(_header.Back, "Settings");
+            _header = Ui.PageHeader(Root, Lang.T("settings.index.title"), Lang.T("settings.index.appearance.title").ToUpperInvariant(), () => App.Navigation.GoBack());
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(_header.Back, Lang.T("settings.index.title"));
             _viewModel = new SettingsViewModel(App.Environment);
             ServerAddressBox.Text = _viewModel.ServerConnection.ServerAddress;
+            ServerAddressBox.PlaceholderText = Lang.T("settings.server.serverAddressPlaceholder");
+            CancelPairingButton.Content = Lang.T("pages.workDetail.cancel");
+            SignOutButton.Content = Lang.T("settings.account.signOut");
             BuildSections();
             ShowSection(0);
         }
@@ -139,7 +142,7 @@ namespace Playarr.Xbox.Views
             }
             catch (System.Exception)
             {
-                ExtraPanel.Children.Add(Ui.Text("The profile avatar could not be loaded.", 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0)));
+                ExtraPanel.Children.Add(Ui.Text(Lang.T("settings.profileAvatar.saveFailed"), 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0)));
                 return;
             }
 
@@ -179,7 +182,7 @@ namespace Playarr.Xbox.Views
                     }
                     catch (System.Exception)
                     {
-                        ExtraPanel.Children.Add(Ui.Text("The profile avatar could not be saved to your profile.", 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 14, 0, 0)));
+                        ExtraPanel.Children.Add(Ui.Text(Lang.T("settings.profileAvatar.saveFailed"), 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 14, 0, 0)));
                     }
                 };
                 Grid.SetColumn(button, i % 3);
@@ -188,7 +191,7 @@ namespace Playarr.Xbox.Views
             }
 
             ExtraPanel.Children.Add(grid);
-            ExtraPanel.Children.Add(Ui.Text("Custom photo selection is not available here, but a photo already saved to your profile will still appear.", 11, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 24, 0, 0)));
+            ExtraPanel.Children.Add(Ui.Text(Lang.T("settings.profileAvatar.presetsOnly"), 11, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 24, 0, 0)));
         }
 
         /// <summary>Settings > Profile lock: a four-digit PIN required before switching to this profile (web <c>settings/ProfileLock.tsx</c>).</summary>
@@ -206,12 +209,12 @@ namespace Playarr.Xbox.Views
                 return;
             }
 
-            ExtraPanel.Children.Add(Ui.Text(locked ? "Replace PIN" : "New PIN", 17.5, Windows.UI.Text.FontWeights.SemiBold, "PlayarrInk", new Thickness(0, 0, 0, 12)));
+            ExtraPanel.Children.Add(Ui.Text(locked ? Lang.T("settings.profileLock.replacePinLabel") : Lang.T("settings.profileLock.newPinLabel"), 17.5, Windows.UI.Text.FontWeights.SemiBold, "PlayarrInk", new Thickness(0, 0, 0, 12)));
             var row = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 0, 0, 18) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var box = new PasswordBox { MaxLength = 4, PlaceholderText = "\u2022\u2022\u2022\u2022", Height = 56 };
-            var save = new Button { Content = locked ? "Replace" : "Set PIN", Height = 56, Padding = new Thickness(28, 0, 28, 0), IsEnabled = false };
+            var save = new Button { Content = locked ? Lang.T("settings.profileLock.replace") : Lang.T("settings.profileLock.setPin"), Height = 56, Padding = new Thickness(28, 0, 28, 0), IsEnabled = false };
             Grid.SetColumn(save, 1);
             box.PasswordChanged += (s, e) =>
             {
@@ -228,7 +231,7 @@ namespace Playarr.Xbox.Views
                 try
                 {
                     await App.Environment.ApiClient.SetProfilePinAsync(box.Password);
-                    RenderProfileLock(locked ? "Profile PIN replaced." : "Profile PIN set.");
+                    RenderProfileLock(locked ? Lang.T("settings.profileLock.toastReplaced") : Lang.T("settings.profileLock.toastSet"));
                 }
                 catch (System.Exception error)
                 {
@@ -238,16 +241,16 @@ namespace Playarr.Xbox.Views
             row.Children.Add(box);
             row.Children.Add(save);
             ExtraPanel.Children.Add(row);
-            ExtraPanel.Children.Add(Ui.Text(message ?? (locked ? "PIN lock is on." : "PIN lock is off."), 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 0, 0, 14)));
+            ExtraPanel.Children.Add(Ui.Text(message ?? (locked ? Lang.T("settings.profileLock.lockOn") : Lang.T("settings.profileLock.lockOff")), 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 0, 0, 14)));
             if (locked)
             {
-                var remove = new Button { Content = "Remove PIN", Height = 48, Padding = new Thickness(24, 0, 24, 0) };
+                var remove = new Button { Content = Lang.T("settings.profileLock.removePin"), Height = 48, Padding = new Thickness(24, 0, 24, 0) };
                 remove.Click += async (s, e) =>
                 {
                     try
                     {
                         await App.Environment.ApiClient.SetProfilePinAsync(null);
-                        RenderProfileLock("Profile PIN removed.");
+                        RenderProfileLock(Lang.T("settings.profileLock.toastRemoved"));
                     }
                     catch (System.Exception error)
                     {
@@ -262,7 +265,7 @@ namespace Playarr.Xbox.Views
         private async void RenderCustomiseHome()
         {
             ExtraPanel.Children.Clear();
-            ExtraPanel.Children.Add(Ui.Text("Loading your rails", 11, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 0, 0, 14)));
+            ExtraPanel.Children.Add(Ui.Text(Lang.T("pages.home.customise.loading"), 11, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 0, 0, 14)));
             System.Collections.Generic.IList<Playarr.Core.Models.RailPreferenceEntry> rails;
             try
             {
@@ -281,7 +284,7 @@ namespace Playarr.Xbox.Views
         private void DrawRails(System.Collections.Generic.List<Playarr.Core.Models.RailPreferenceEntry> rails)
         {
             ExtraPanel.Children.Clear();
-            var hint = Ui.Text("Choose which rails appear on Home and in what order.", 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 0, 0, 18));
+            var hint = Ui.Text(Lang.T("pages.home.customise.hint"), 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 0, 0, 18));
             ExtraPanel.Children.Add(hint);
             for (var i = 0; i < rails.Count; i++)
             {
@@ -295,13 +298,13 @@ namespace Playarr.Xbox.Views
                 var title = Ui.Text(rail.Title, 18, Windows.UI.Text.FontWeights.Normal, rail.Hidden ? "PlayarrInkSoft" : "PlayarrInk", new Thickness(0));
                 title.VerticalAlignment = VerticalAlignment.Center;
                 row.Children.Add(title);
-                row.Children.Add(RailButton(rail.Hidden ? "Show" : "Hide", 1, true, () => { rail.Hidden = !rail.Hidden; SaveRails(rails); }));
+                row.Children.Add(RailButton(rail.Hidden ? Lang.T("pages.home.customise.show") : Lang.T("pages.home.customise.hide"), 1, true, () => { rail.Hidden = !rail.Hidden; SaveRails(rails); }));
                 row.Children.Add(RailButton("\u2191", 2, index > 0, () => { Swap(rails, index, index - 1); SaveRails(rails); }));
                 row.Children.Add(RailButton("\u2193", 3, index < rails.Count - 1, () => { Swap(rails, index, index + 1); SaveRails(rails); }));
                 ExtraPanel.Children.Add(row);
             }
 
-            var reset = new Button { Content = "Reset to default", Margin = new Thickness(0, 14, 0, 0), Height = 56, Padding = new Thickness(24, 0, 24, 0) };
+            var reset = new Button { Content = Lang.T("pages.home.customise.reset"), Margin = new Thickness(0, 14, 0, 0), Height = 56, Padding = new Thickness(24, 0, 24, 0) };
             reset.Click += async (s, e) =>
             {
                 try { await App.Environment.ApiClient.ResetRailPreferencesAsync(); } catch (System.Exception) { }
@@ -335,15 +338,15 @@ namespace Playarr.Xbox.Views
         private void RenderPlayer()
         {
             PlayerPanel.Children.Clear();
-            PlayerPanel.Children.Add(Ui.Text("Advanced", 17.5, Windows.UI.Text.FontWeights.SemiBold, "PlayarrInk", new Thickness(0, 16, 0, 0)));
-            PlayerPanel.Children.Add(ForceToggle("Force direct video", "Always send the original picture, even when the device may not support its codec, bit depth or HDR format.",
+            PlayerPanel.Children.Add(Ui.Text(Lang.T("settings.playerPreferences.advancedTitle"), 17.5, Windows.UI.Text.FontWeights.SemiBold, "PlayarrInk", new Thickness(0, 16, 0, 0)));
+            PlayerPanel.Children.Add(ForceToggle(Lang.T("settings.playerPreferences.forceDirectVideoTitle"), Lang.T("settings.playerPreferences.forceDirectVideoDescription"),
                 Services.DeviceCapsProvider.ForceDirectVideo, on => Services.DeviceCapsProvider.ForceDirectVideo = on));
-            PlayerPanel.Children.Add(ForceToggle("Force direct audio", "Always send the original audio, even when the device may not support its codec or channel count.",
+            PlayerPanel.Children.Add(ForceToggle(Lang.T("settings.playerPreferences.forceDirectAudioTitle"), Lang.T("settings.playerPreferences.forceDirectAudioDescription"),
                 Services.DeviceCapsProvider.ForceDirectAudio, on => Services.DeviceCapsProvider.ForceDirectAudio = on));
         }
 
         private Border ForceToggle(string title, string description, bool isOn, System.Action<bool> set) =>
-            SettingGroup(title, description, new[] { "Off", "On" }, isOn ? 1 : 0, i => { set(i == 1); RenderPlayer(); });
+            SettingGroup(title, description, new[] { Lang.T("settings.playerPreferences.forceOff"), Lang.T("settings.playerPreferences.forceOn") }, isOn ? 1 : 0, i => { set(i == 1); RenderPlayer(); });
 
         /// <summary>Colour theme as on the web (System, Light, Dark); the choice applies at once and is kept.</summary>
         private void RenderAppearance()
@@ -351,7 +354,7 @@ namespace Playarr.Xbox.Views
             AppearancePanel.Children.Clear();
             var choices = new[] { Theme.System, Theme.Light, Theme.Dark };
             var selected = System.Array.IndexOf(choices, Theme.Choice);
-            AppearancePanel.Children.Add(SettingGroup(Lang.T("settings.appearance.colourThemeLabel"), null, new[] { "System", "Light", "Dark" }, selected < 0 ? 0 : selected, i =>
+            AppearancePanel.Children.Add(SettingGroup(Lang.T("settings.appearance.colourThemeLabel"), null, new[] { Lang.T("components.themeDropdown.optionSystem"), Lang.T("components.themeDropdown.optionLight"), Lang.T("components.themeDropdown.optionDark") }, selected < 0 ? 0 : selected, i =>
             {
                 Theme.Set(choices[i]);
                 // Rebuild this page so the controls it built in code pick the new tokens up.
@@ -437,7 +440,7 @@ namespace Playarr.Xbox.Views
 
             var showServerPanel = state.Kind == PairingStateKind.SignedOut || state.Kind == PairingStateKind.Failed;
             ServerPanel.Visibility = showServerPanel ? Visibility.Visible : Visibility.Collapsed;
-            ConnectButton.Content = state.Kind == PairingStateKind.Failed ? "Try again" : "Connect";
+            ConnectButton.Content = state.Kind == PairingStateKind.Failed ? Lang.T("components.deviceLogin.tryAgain") : Lang.T("settings.server.connect");
 
             var showPairingPanel =
                 state.Kind == PairingStateKind.RequestingCode || state.Kind == PairingStateKind.AwaitingApproval;
@@ -450,13 +453,13 @@ namespace Playarr.Xbox.Views
             {
                 case PairingStateKind.RequestingCode:
                     PairingProgressRing.IsActive = true;
-                    PairingStatusText.Text = "Requesting a pairing code…";
+                    PairingStatusText.Text = Lang.T("components.deviceLogin.creatingCode");
                     DeviceCodePanel.Visibility = Visibility.Collapsed;
                     break;
 
                 case PairingStateKind.AwaitingApproval:
                     PairingProgressRing.IsActive = true;
-                    PairingStatusText.Text = "Waiting for approval…";
+                    PairingStatusText.Text = Lang.T("components.deviceLogin.waitingApproval");
                     DeviceCodePanel.Visibility = Visibility.Visible;
                     VerificationUriText.Text = state.PendingCode?.VerificationUri ?? string.Empty;
                     UserCodeText.Text = state.PendingCode?.UserCode ?? string.Empty;

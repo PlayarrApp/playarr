@@ -1,4 +1,5 @@
 using System;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Core.Networking;
 using Windows.UI.Text;
@@ -23,7 +24,7 @@ namespace Playarr.Xbox.Views
         {
             InitializeComponent();
             Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
-            Ui.PageHeader(RootGrid, "Watchlist", null, () => App.Navigation.GoBack());
+            Ui.PageHeader(RootGrid, Lang.T("pages.watchlist.title"), null, () => App.Navigation.GoBack());
             _list.Children.Add(new ScrollViewer { Content = _rows, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Height = 960, VerticalAlignment = VerticalAlignment.Top });
             RootGrid.Children.Add(_list);
             RootGrid.Children.Add(_status);
@@ -32,7 +33,7 @@ namespace Playarr.Xbox.Views
         protected override async void OnNavigatedTo(NavigationEventArgs e)
         {
             base.OnNavigatedTo(e);
-            _status.Text = "Loading your watchlist\u2026";
+            _status.Text = Lang.T("pages.watchlist.loading");
             await LoadAsync(focusFirst: true);
         }
 
@@ -50,7 +51,7 @@ namespace Playarr.Xbox.Views
             }
             catch (Exception error)
             {
-                _status.Text = error is ApiException api ? api.DisplayMessage : "Couldn't load your watchlist";
+                _status.Text = error is ApiException api ? api.DisplayMessage : Lang.T("pages.watchlist.errorTitle");
             }
         }
 
@@ -62,7 +63,7 @@ namespace Playarr.Xbox.Views
             _rows.Children.Clear();
             if (items.Count == 0)
             {
-                _rows.Children.Add(Ui.EmptyState("\uE728", "Your watchlist is empty", "Add titles from search or a title page to keep them here on every device."));
+                _rows.Children.Add(Ui.EmptyState("\uE728", Lang.T("pages.watchlist.emptyTitle"), Lang.T("pages.watchlist.emptyDescription")));
                 return;
             }
 
@@ -81,13 +82,13 @@ namespace Playarr.Xbox.Views
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
             if (entry.PrimaryPlayAction() is { } play)
             {
-                var label = play.Action == "resume" ? "Resume" : "Play";
+                var label = play.Action == "resume" ? Lang.T("pages.workDetail.resumeSeries") : Lang.T("pages.workDetail.play");
                 var button = Ui.Pill(label, () => Play(entry, play), 88);
                 SetPillSize(button, 17);
                 actions.Children.Add(button);
             }
 
-            var remove = Ui.Pill("Remove from watchlist", null);
+            var remove = Ui.Pill(Lang.T("discovery.watchlist.remove"), null);
             remove.Height = 44;
             remove.Click += async (s, e) => await RemoveAsync(entry);
             actions.Children.Add(remove);

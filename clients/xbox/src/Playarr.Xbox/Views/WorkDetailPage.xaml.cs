@@ -8,6 +8,7 @@ using Windows.UI.Xaml.Media;
 using Windows.UI.Xaml.Media.Imaging;
 using Windows.UI.Xaml.Navigation;
 using Windows.UI.Xaml.Shapes;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Xbox;
 using Playarr.Xbox.ViewModels;
@@ -57,7 +58,7 @@ namespace Playarr.Xbox.Views
             BackdropRightWash.Fill = Theme.KeyArtStageWashRight();
             BackdropVerticalFade.Fill = Theme.KeyArtVerticalWash();
             BackdropStageWashLeft.Fill = Theme.KeyArtStageWashLeft();
-            PlaybackButton = Ui.WithIcon(Ui.Filled(Ui.Pill("Playback", OpenPlaybackDrawer, 142)), "\u2637");
+            PlaybackButton = Ui.WithIcon(Ui.Filled(Ui.Pill(Lang.T("pages.workDetail.playbackButtonLabel"), OpenPlaybackDrawer, 142)), "\u2637");
             PlaybackButton.Height = 64;
             WebFont.Apply(EpisodeTitleText, 570);
             LayoutExport.Heading(EpisodeTitleText);
@@ -114,14 +115,14 @@ namespace Playarr.Xbox.Views
             TitleLayout.Build(TitleLines, System.Text.RegularExpressions.Regex.Replace(_viewModel.Title, @"(?<=^|\s)(\d{1,2}) (?=\S)", "$1\u00a0"), _titleTemplate);
             _header.Title.Text = work?.Kind switch
             {
-                WorkKind.Movie => "Movies",
-                WorkKind.Series => "Series",
-                WorkKind.Artist => "Music",
+                WorkKind.Movie => Lang.T("shell.nav.movies"),
+                WorkKind.Series => Lang.T("shell.nav.series"),
+                WorkKind.Artist => Lang.T("shell.nav.music"),
                 _ => string.Empty,
             };
             _header.Subtitle.Text = _viewModel.Title;
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(_header.Back, "Back to " + _header.Title.Text);
-            Windows.UI.Xaml.Automation.AutomationProperties.SetName(PlaybackButton, "Playback settings for " + _viewModel.Title);
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(_header.Back, Lang.T("pages.workDetail.backTo", "destination", _header.Title.Text));
+            Windows.UI.Xaml.Automation.AutomationProperties.SetName(PlaybackButton, Lang.T("pages.workDetail.playbackSettingsFor", "title", _viewModel.Title));
             // The web header: the title beside the subtitle after a divider (not pink), as every other page.
             Ui.LayoutHeader(_header.Titles, _header.Title, _header.Subtitle);
             EyebrowText.Text = work != null && work.Genres.Count > 0 ? work.Genres[0].ToUpperInvariant() : string.Empty;
@@ -188,8 +189,8 @@ namespace Playarr.Xbox.Views
                 PrimaryRow.Children.Add(ActionRow);
             }
             PlayLabel.Text = _viewModel.ResumePositionMs is { } resumeMs
-                ? "Resume from " + TimeSpan.FromMilliseconds(resumeMs).ToString(resumeMs >= 3600000 ? @"h\:mm\:ss" : @"m\:ss")
-                : _viewModel.IsSeries ? PlanLabel() : "Play";
+                ? Lang.T("pages.workDetail.resumeFrom", "position", TimeSpan.FromMilliseconds(resumeMs).ToString(resumeMs >= 3600000 ? @"h\:mm\:ss" : @"m\:ss"))
+                : _viewModel.IsSeries ? PlanLabel() : Lang.T("pages.workDetail.play");
             NamePlay();
 
             var isMovie = work?.Kind == WorkKind.Movie && _viewModel.PlayableMediaFileId.HasValue;
@@ -240,9 +241,9 @@ namespace Playarr.Xbox.Views
         /// <summary>The web's series button wording follows the server's resume plan: Start, Resume or Watch again.</summary>
         private string PlanLabel() => _plan?.Action switch
         {
-            null or "" or "start" => "Start",
-            "restart" => "Watch again",
-            _ => "Resume",
+            null or "" or "start" => Lang.T("pages.workDetail.startSeries"),
+            "restart" => Lang.T("pages.workDetail.watchAgain"),
+            _ => Lang.T("pages.workDetail.resumeSeries"),
         };
 
         private async void EnsurePlan(Work work)
@@ -299,11 +300,11 @@ namespace Playarr.Xbox.Views
                 var picked = option;
                 var caption = picked.Kind switch
                 {
-                    "unfinished" => "Unfinished",
-                    "missed_episode" => "Missed episode",
-                    "continue_from_last_watched" => "Continue from last watched",
-                    "next_in_series" => "Next in series",
-                    _ => "Start over",
+                    "unfinished" => Lang.T("components.resumeChooser.unfinished"),
+                    "missed_episode" => Lang.T("components.resumeChooser.missedEpisode"),
+                    "continue_from_last_watched" => Lang.T("components.resumeChooser.continueFromLast"),
+                    "next_in_series" => Lang.T("components.resumeChooser.nextInSeries"),
+                    _ => Lang.T("components.resumeChooser.startOver"),
                 };
                 var text = new StackPanel();
                 text.Children.Add(Ui.Text(caption.ToUpperInvariant(), 9, FontWeights.Bold, "PlayarrInkSoft", new Thickness(0, 0, 0, 4)));
@@ -350,7 +351,7 @@ namespace Playarr.Xbox.Views
                 body.Children.Add(button);
             }
 
-            Drawer.Open((Panel)Content, "Choose where to pick up.", "Resume " + _viewModel.Title, body);
+            Drawer.Open((Panel)Content, Lang.T("components.resumeChooser.subtitle"), Lang.T("components.resumeChooser.title", "title", _viewModel.Title), body);
         }
 
         /// <summary>The web's "Ask again" pill: forgets the recorded answers and reads the plan again.</summary>
@@ -407,10 +408,10 @@ namespace Playarr.Xbox.Views
 
                 CardFocus.Attach(list);
                 var section = new StackPanel { Margin = new Thickness(0, _viewModel.IsSeries ? 44 : 60, 0, 0) };
-                section.Children.Add(DetailRailTitle("Cast"));
+                section.Children.Add(DetailRailTitle(Lang.T("pages.workDetail.cast")));
                 section.Children.Add(new TextBlock
                 {
-                    Text = credits.Cast.Count == 1 ? "1 person" : $"{credits.Cast.Count} people",
+                    Text = credits.Cast.Count == 1 ? Lang.T("pages.workDetail.peopleCountOne", "count", "1") : Lang.T("pages.workDetail.peopleCountOther", "count", credits.Cast.Count.ToString()),
                     FontSize = 9.98,
                     FontWeight = FontWeights.Normal,
                     Foreground = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["PlayarrInkMuted"],
@@ -530,10 +531,10 @@ namespace Playarr.Xbox.Views
                 };
                 CardFocus.Attach(list);
                 var section = new StackPanel { Margin = new Thickness(0, _viewModel.IsSeries ? 48 : 60, 0, 0) };
-                section.Children.Add(DetailRailTitle("Similar Titles"));
+                section.Children.Add(DetailRailTitle(Lang.T("pages.workDetail.similarTitlesHeading")));
                 section.Children.Add(new TextBlock
                 {
-                    Text = works.Count == 1 ? "1 title" : $"{works.Count} titles",
+                    Text = works.Count == 1 ? Lang.T("pages.workDetail.titlesCountOne", "count", "1") : Lang.T("pages.workDetail.titlesCountOther", "count", works.Count.ToString()),
                     FontSize = 9.98,
                     FontWeight = FontWeights.Normal,
                     Foreground = (Windows.UI.Xaml.Media.Brush)Application.Current.Resources["PlayarrInkMuted"],
@@ -659,7 +660,7 @@ namespace Playarr.Xbox.Views
             };
             CardFocus.Attach(list);
             var section = new StackPanel { Margin = new Thickness(0, 196.1, 0, 0) };
-            section.Children.Add(DetailRailTitle("Chapters"));
+            section.Children.Add(DetailRailTitle(Lang.T("pages.workDetail.chaptersHeading")));
             section.Children.Add(new TextBlock
             {
                 Text = real ? $"{chapters.Count} chapters" : $"{chapters.Count} scene markers",
@@ -778,13 +779,13 @@ namespace Playarr.Xbox.Views
             void Pick(Action change) { change(); Drawer.TryCloseCurrent(); ShowPlaybackDrawer(file, options, chosen); }
             int Find(System.Collections.Generic.IList<PlaybackChoice> list, string? id) => id == null ? 0 : 1 + Math.Max(0, list.ToList().FindIndex(o => o.Id == id));
             var body = new StackPanel();
-            body.Children.Add(Drawer.Choice("Quality", options.QualityOptions.Select(o => o.Label).ToArray(),
+            body.Children.Add(Drawer.Choice(Lang.T("pages.workDetail.qualityHeading"), options.QualityOptions.Select(o => o.Label).ToArray(),
                 Math.Max(0, options.QualityOptions.ToList().FindIndex(o => o.Id == chosen.QualityId)), i => Pick(() => chosen.QualityId = options.QualityOptions[i].Id)));
-            body.Children.Add(Drawer.Choice("Audio", new[] { "Automatic" }.Concat(options.AudioTracks.Select(o => o.Label)).ToArray(),
+            body.Children.Add(Drawer.Choice(Lang.T("pages.workDetail.audioHeading"), new[] { Lang.T("pages.workDetail.automatic") }.Concat(options.AudioTracks.Select(o => o.Label)).ToArray(),
                 Find(options.AudioTracks, chosen.AudioTrackId), i => Pick(() => chosen.AudioTrackId = i == 0 ? null : options.AudioTracks[i - 1].Id)));
-            body.Children.Add(Drawer.Choice("Subtitles", new[] { "Off" }.Concat(options.SubtitleTracks.Select(o => o.Label)).ToArray(),
+            body.Children.Add(Drawer.Choice(Lang.T("pages.workDetail.subtitlesHeading"), new[] { Lang.T("pages.workDetail.subtitlesOff") }.Concat(options.SubtitleTracks.Select(o => o.Label)).ToArray(),
                 Find(options.SubtitleTracks, chosen.SubtitleTrackId), i => Pick(() => chosen.SubtitleTrackId = i == 0 ? null : options.SubtitleTracks[i - 1].Id)));
-            body.Children.Add(Drawer.Action("\uE74E", "Save", async () =>
+            body.Children.Add(Drawer.Action("\uE74E", Lang.T("pages.workDetail.save"), async () =>
             {
                 try
                 {
@@ -797,7 +798,7 @@ namespace Playarr.Xbox.Views
 
                 Drawer.TryCloseCurrent();
             }));
-            Drawer.Open((Panel)Content, "Movie", "Playback settings", body);
+            Drawer.Open((Panel)Content, Lang.T("pages.workDetail.kindMovie"), Lang.T("pages.workDetail.playbackSettingsTitle"), body);
         }
 
         /// <summary>The web's secondary pills under the primary action: watchlist toggle and Add to Playlist.</summary>
@@ -1205,7 +1206,7 @@ namespace Playarr.Xbox.Views
 
         private static string SeasonLabel(SeasonDetail season) =>
             string.IsNullOrEmpty(season.Season.Title)
-                ? $"Season {season.Season.SeasonNumber}"
+                ? Lang.T("pages.workDetail.seasonNumber", "number", season.Season.SeasonNumber.ToString())
                 : season.Season.Title!;
 
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Xbox.Services;
 using Windows.UI.Text;
@@ -27,14 +28,14 @@ namespace Playarr.Xbox.Views
         {
             InitializeComponent();
             Theme.ApplyStage(this); // flat surface ground; the page wash is a separate layer, as on the web
-            Ui.PageHeader(RootGrid, "Downloads", null, () => App.Navigation.GoBack());
+            Ui.PageHeader(RootGrid, Lang.T("pages.downloads.title"), null, () => App.Navigation.GoBack());
             _scroll = new ScrollViewer { Content = _rows, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, Margin = new Thickness(228, 190, 58, 0), VerticalAlignment = VerticalAlignment.Top, Height = 850 };
             CardFocus.ReserveFocusRoom(_scroll, top: 0, bottom: 0);
             RootGrid.Children.Add(_scroll);
-            var filters = Ui.ActionTile(Ui.FiltersIcon(), "Filters", 151.19, OpenFilters);
+            var filters = Ui.ActionTile(Ui.FiltersIcon(), Lang.T("pages.downloads.filters"), 151.19, OpenFilters);
             RootGrid.Children.Add(filters);
             _empty = new Grid { Visibility = Visibility.Collapsed };
-            _empty.Children.Add(Ui.EmptyState("", "No downloads yet", "Titles you download to watch without a connection appear here."));
+            _empty.Children.Add(Ui.EmptyState("", Lang.T("pages.downloads.emptyTitle"), Lang.T("pages.downloads.emptyDescription")));
             RootGrid.Children.Add(_empty);
         }
 
@@ -60,19 +61,19 @@ namespace Playarr.Xbox.Views
         {
             switch (r.State)
             {
-                case DownloadState.Queued: return "Queued";
-                case DownloadState.Processing: return "Preparing on the server";
-                case DownloadState.Downloading: return $"Downloading {r.Percent:0}%" + (r.TotalBytes is { } t ? $" · {Size(r.BytesDownloaded)} of {Size(t)}" : string.Empty);
-                case DownloadState.Paused: return $"Paused {r.Percent:0}%";
-                case DownloadState.Failed: return "Failed" + (string.IsNullOrEmpty(r.Error) ? string.Empty : ": " + r.Error);
-                default: return "Ready" + (r.TotalBytes is { } total ? " · " + Size(total) : string.Empty);
+                case DownloadState.Queued: return Lang.T("pages.downloads.statusQueued");
+                case DownloadState.Processing: return Lang.T("pages.downloads.statusProcessing");
+                case DownloadState.Downloading: return $"{Lang.T("pages.downloads.statusDownloading")} {r.Percent:0}%" + (r.TotalBytes is { } t ? $" · {Lang.T("pages.downloads.bytesOfTotal", "downloaded", Size(r.BytesDownloaded), "total", Size(t))}" : string.Empty);
+                case DownloadState.Paused: return $"{Lang.T("pages.downloads.statusPaused")} {r.Percent:0}%";
+                case DownloadState.Failed: return Lang.T("pages.downloads.statusFailed") + (string.IsNullOrEmpty(r.Error) ? string.Empty : ": " + r.Error);
+                default: return Lang.T("pages.downloads.statusReady") + (r.TotalBytes is { } total ? " · " + Size(total) : string.Empty);
             }
         }
 
         private static string KeepLabel(KeepUntilPolicy k) =>
-            k.Type == "date" && k.Date is { } d ? "Keep until " + d.ToString("d MMM yyyy")
-            : k.Type == "after-watched" ? $"Keep {k.Amount} {(k.Unit == "weeks" ? "week" : "day")}{(k.Amount == 1 ? string.Empty : "s")} after watched"
-            : "Keep forever";
+            k.Type == "date" && k.Date is { } d ? Lang.T("pages.downloads.keepUntilDate", "date", d.ToString("d MMM yyyy"))
+            : k.Type == "after-watched" ? (k.Unit == "weeks" ? Lang.T("pages.downloads.keepUntilAfterWatchedWeeks", "count", k.Amount.ToString()) : Lang.T("pages.downloads.keepUntilAfterWatchedDays", "count", k.Amount.ToString()))
+            : Lang.T("pages.downloads.keepForever");
 
         private IReadOnlyList<DownloadRecord> Filtered(IReadOnlyList<DownloadRecord> records)
         {
@@ -90,11 +91,11 @@ namespace Playarr.Xbox.Views
         private void OpenFilters()
         {
             var body = new StackPanel();
-            body.Children.Add(Drawer.Segmented("Type", new[] { "All", "Movies", "TV", "Music" }, _kind, i => { _kind = i; Render(); Drawer.TryCloseCurrent(); }));
-            body.Children.Add(Drawer.Segmented("Status", new[] { "All", "Downloading", "Paused", "Done", "Failed" }, _status, i => { _status = i; Render(); Drawer.TryCloseCurrent(); }));
-            body.Children.Add(Drawer.Segmented("Sort", new[] { "Recent", "Title", "Size" }, _sort, i => { _sort = i; Render(); Drawer.TryCloseCurrent(); }));
-            body.Children.Add(Drawer.Action("\uE894", "Clear filters", () => { _kind = _status = _sort = 0; Render(); Drawer.TryCloseCurrent(); }));
-            Drawer.Open(RootGrid, "Downloads", "Filters", body);
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.downloads.filterKind"), new[] { Lang.T("pages.downloads.kindAll"), Lang.T("pages.downloads.kindMovies"), Lang.T("pages.downloads.kindTv"), Lang.T("pages.downloads.kindMusic") }, _kind, i => { _kind = i; Render(); Drawer.TryCloseCurrent(); }));
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.downloads.filterStatus"), new[] { Lang.T("pages.downloads.statusAll"), Lang.T("pages.downloads.statusDownloading"), Lang.T("pages.downloads.statusPaused"), Lang.T("pages.downloads.statusReady"), Lang.T("pages.downloads.statusFailed") }, _status, i => { _status = i; Render(); Drawer.TryCloseCurrent(); }));
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.downloads.sortBy"), new[] { Lang.T("pages.downloads.sortRecent"), Lang.T("pages.downloads.sortTitle"), Lang.T("pages.downloads.sortSize") }, _sort, i => { _sort = i; Render(); Drawer.TryCloseCurrent(); }));
+            body.Children.Add(Drawer.Action("\uE894", Lang.T("pages.downloads.clearFilters"), () => { _kind = _status = _sort = 0; Render(); Drawer.TryCloseCurrent(); }));
+            Drawer.Open(RootGrid, Lang.T("pages.downloads.title"), Lang.T("pages.downloads.filters"), body);
         }
 
         private void Render()
@@ -111,10 +112,10 @@ namespace Playarr.Xbox.Views
 
             foreach (var series in all.Where(r => !string.IsNullOrEmpty(r.SeriesTitle)).GroupBy(r => r.SeriesTitle!))
             {
-                _rows.Children.Add(GroupHeader(series.Key, $"{series.Count()} episode{(series.Count() == 1 ? string.Empty : "s")}", series.ToList(), 0));
+                _rows.Children.Add(GroupHeader(series.Key, series.Count() == 1 ? Lang.T("pages.downloads.episodeCountOne") : Lang.T("pages.downloads.episodeCountMany", "count", series.Count().ToString()), series.ToList(), 0));
                 foreach (var season in series.GroupBy(r => r.SeasonNumber ?? 0).OrderBy(g => g.Key))
                 {
-                    _rows.Children.Add(GroupHeader($"Season {season.Key}", $"{season.Count()} episode{(season.Count() == 1 ? string.Empty : "s")}", season.ToList(), 28));
+                    _rows.Children.Add(GroupHeader(Lang.T("pages.downloads.seasonLabel", "number", season.Key.ToString()), season.Count() == 1 ? Lang.T("pages.downloads.episodeCountOne") : Lang.T("pages.downloads.episodeCountMany", "count", season.Count().ToString()), season.ToList(), 28));
                     foreach (var episode in season.OrderBy(r => r.EpisodeNumber ?? 0))
                     {
                         _rows.Children.Add(Row(episode, indent: 56));
@@ -182,20 +183,20 @@ namespace Playarr.Xbox.Views
             var buttons = new List<Button>();
             if (r.State == DownloadState.Downloading || r.State == DownloadState.Processing || r.State == DownloadState.Queued)
             {
-                buttons.Add(Small("Pause", () => DownloadService.Instance.Pause(r.Id)));
+                buttons.Add(Small(Lang.T("pages.downloads.pause"), () => DownloadService.Instance.Pause(r.Id)));
             }
             else if (r.State == DownloadState.Paused || r.State == DownloadState.Failed)
             {
-                buttons.Add(Small(r.State == DownloadState.Failed ? "Retry" : "Resume", () => DownloadService.Instance.Resume(r.Id)));
+                buttons.Add(Small(r.State == DownloadState.Failed ? Lang.T("pages.downloads.retry") : Lang.T("pages.downloads.resume"), () => DownloadService.Instance.Resume(r.Id)));
             }
 
             if (r.State == DownloadState.Ready)
             {
-                buttons.Add(Small("Play", () => App.Navigation.Navigate(typeof(PlayerPage), new PlayerNavigationParameter(r.MediaFileId, title: r.Title, workId: r.WorkId, preferLocal: true))));
+                buttons.Add(Small(Lang.T("pages.workDetail.play"), () => App.Navigation.Navigate(typeof(PlayerPage), new PlayerNavigationParameter(r.MediaFileId, title: r.Title, workId: r.WorkId, preferLocal: true))));
             }
 
-            buttons.Add(Small("Edit", () => OpenEdit(r)));
-            buttons.Add(Small(r.State == DownloadState.Ready ? "Delete" : "Cancel", () => _ = DownloadService.Instance.RemoveAsync(r.Id)));
+            buttons.Add(Small(Lang.T("pages.downloads.edit"), () => OpenEdit(r)));
+            buttons.Add(Small(r.State == DownloadState.Ready ? Lang.T("pages.downloads.delete") : Lang.T("pages.downloads.cancel"), () => _ = DownloadService.Instance.RemoveAsync(r.Id)));
             AddButtons(grid, buttons);
             return grid;
         }
@@ -204,7 +205,7 @@ namespace Playarr.Xbox.Views
         private async void OpenEdit(DownloadRecord record)
         {
             var body = new StackPanel();
-            var keepChoices = new[] { "Forever", "1 day after watched", "7 days after watched", "2 weeks after watched" };
+            var keepChoices = new[] { Lang.T("pages.downloads.keepForever"), Lang.T("pages.downloads.keepUntilAfterWatchedDays", "count", "1"), Lang.T("pages.downloads.keepUntilAfterWatchedDays", "count", "7"), Lang.T("pages.downloads.keepUntilAfterWatchedWeeks", "count", "2") };
             var selected = record.KeepUntil.Type == "after-watched" ? (record.KeepUntil.Unit == "weeks" ? 3 : record.KeepUntil.Amount <= 1 ? 1 : 2) : 0;
             body.Children.Add(Drawer.Segmented("Keep until", keepChoices, selected, i =>
             {
@@ -235,7 +236,7 @@ namespace Playarr.Xbox.Views
                 // Without the options the keep-until rule can still be edited.
             }
 
-            Drawer.Open(RootGrid, "Edit download", record.Title, body);
+            Drawer.Open(RootGrid, Lang.T("pages.downloads.edit"), record.Title, body);
         }
 
         private static async System.Threading.Tasks.Task ChangeQualityAsync(DownloadRecord record, DownloadOption option)
