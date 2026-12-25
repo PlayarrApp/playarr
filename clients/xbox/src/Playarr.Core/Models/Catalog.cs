@@ -481,9 +481,15 @@ namespace Playarr.Core.Models
 
         [JsonProperty("kind")] public string Kind { get; set; } = string.Empty;
 
+        [JsonProperty("library")] public string? Library { get; set; }
+
         [JsonProperty("title")] public string Title { get; set; } = string.Empty;
 
+        [JsonProperty("title_key")] public string TitleKey { get; set; } = string.Empty;
+
         [JsonProperty("items")] public IList<Work> Items { get; set; } = new List<Work>();
+
+        [JsonProperty("total")] public int Total { get; set; }
     }
 
     /// <summary>One rail of <c>GET /api/v1/home/rails/preferences</c>: every rail the admin enabled, in the caller's order.</summary>
@@ -604,6 +610,8 @@ namespace Playarr.Core.Models
     public sealed class HomeRailsResponse
     {
         [JsonProperty("rails")] public IList<HomeRail> Rails { get; set; } = new List<HomeRail>();
+
+        [JsonProperty("lang")] public string Lang { get; set; } = string.Empty;
     }
 
     /// <summary>Card captions, matching the web's <c>lib/workYear.ts</c>.</summary>

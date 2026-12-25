@@ -255,8 +255,12 @@ export function getCatalogKinds(): Promise<ApiResult<WorkKind[]>> {
 }
 
 /** `GET /api/v1/home/rails`: the server-curated Home rails (web TV Home renders these). */
-export function getHomeRails(): Promise<ApiResult<HomeRailsResponse>> {
-  return getPlayarrClient().getJson<HomeRailsResponse>(homeRailsUrl());
+export function getHomeRails(lang?: string): Promise<ApiResult<HomeRailsResponse>> {
+  const parts: string[] = [];
+  if (lang !== undefined && lang.length > 0) {
+    appendQueryPart(parts, 'lang', lang);
+  }
+  return getPlayarrClient().getJson<HomeRailsResponse>(homeRailsUrl() + queryStringFromParts(parts));
 }
 
 /**

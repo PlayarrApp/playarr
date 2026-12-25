@@ -67,7 +67,7 @@ namespace Playarr.Core.Networking
         /// <summary>Works similar to <paramref name="id"/> (<c>/api/v1/catalog/{id}/similar</c>), used for end-of-playback suggestions.</summary>
         Task<IList<Work>> GetSimilarWorksAsync(Guid id, int? limit = null, CancellationToken cancellationToken = default);
 
-        Task<HomeRailsResponse> GetHomeRailsAsync(CancellationToken cancellationToken = default);
+        Task<HomeRailsResponse> GetHomeRailsAsync(string? lang = null, CancellationToken cancellationToken = default);
 
         Task<IList<MediaChapter>> GetMediaChaptersAsync(Guid mediaFileId, CancellationToken cancellationToken = default);
 
@@ -379,8 +379,13 @@ namespace Playarr.Core.Networking
         }
 
         /// <summary><c>GET /api/v1/home/rails</c>: the caller's ordered, non-empty Home rails.</summary>
-        public Task<HomeRailsResponse> GetHomeRailsAsync(CancellationToken cancellationToken = default) =>
-            GetAsync<HomeRailsResponse>("/api/v1/home/rails", null, authenticated: true, cancellationToken);
+        public Task<HomeRailsResponse> GetHomeRailsAsync(string? lang = null, CancellationToken cancellationToken = default)
+        {
+            var query = string.IsNullOrWhiteSpace(lang)
+                ? null
+                : new Dictionary<string, string> { ["lang"] = lang! };
+            return GetAsync<HomeRailsResponse>("/api/v1/home/rails", query, authenticated: true, cancellationToken);
+        }
 
         /// <summary><c>GET /api/v1/home/rails/preferences</c>: Settings > Customise Home.</summary>
         public Task<RailPreferencesResponse> GetRailPreferencesAsync(CancellationToken cancellationToken = default) =>

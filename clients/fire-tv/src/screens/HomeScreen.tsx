@@ -112,6 +112,18 @@ export function workKindLabel(work: Pick<Work, 'kind'>, t: ReturnType<typeof use
   }
 }
 
+export function buildFallbackRails(
+  items: ReadonlyArray<Work>,
+  labels: {movies: string; series: string; music: string},
+): HomeRail[] {
+  const groups: HomeRail[] = [
+    {id: 'fallback-movie', title: labels.movies, items: items.filter((w) => w.kind === 'movie')},
+    {id: 'fallback-series', title: labels.series, items: items.filter((w) => w.kind === 'series')},
+    {id: 'fallback-artist', title: labels.music, items: items.filter((w) => w.kind === 'artist')},
+  ];
+  return groups.filter((rail) => rail.items.length > 0);
+}
+
 const EMPTY: Work[] = [];
 
 /** Longest Home holds its first render for the On Deck detail calls (the web's `ON_DECK_WAIT_MS`). */
@@ -127,8 +139,15 @@ export function HomeScreen(): React.ReactElement {
   useTvBackNavigation();
 
   const railsState = useHomeRails(client, {lang: language});
+  const needsFallback = railsState.status === 'empty' || railsState.status === 'error';
+  const fallbackState = useCatalogBrowse(
+    client,
+    {available_only: true, sort: 'recent', limit: 48},
+    {enabled: needsFallback},
+  );
   const siteState = useCatalogBrowse(client, {kind: 'site', available_only: true, sort: 'recent', limit: 36});
   const serverRails = railsState.status === 'ready' ? railsState.data.rails : [];
+  const fallbackItems = fallbackState.status === 'ready' ? fallbackState.data.items : EMPTY;
   const siteItems = siteState.status === 'ready' ? siteState.data.items : EMPTY;
 
   const [onDeck, setOnDeck] = useState<OnDeckEntry[]>([]);
@@ -174,21 +193,33 @@ export function HomeScreen(): React.ReactElement {
       }
       return taken;
     };
-    const all = mergeRecent(...serverRails.map((rail) => rail.items as Work[]), siteItems as Work[]);
+    const all = mergeRecent(
+      ...serverRails.map((rail) => rail.items as Work[]),
+      fallbackItems as Work[],
+      siteItems as Work[],
+    );
     const onDeckItems = onDeck.map((entry) => entry.work);
+    const activeServerRails: HomeRail[] =
+      serverRails.length > 0
+        ? serverRails.map((rail) => ({id: rail.id, title: rail.title, items: rail.items as Work[]}))
+        : buildFallbackRails(fallbackItems as Work[], {
+            movies: t('pages.home.workKind.movie'),
+            series: t('pages.home.workKind.series'),
+            music: t('pages.home.workKind.artist'),
+          });
     const definitions: HomeRail[] = [
       {
         id: 'primary',
         title: onDeckItems.length > 0 ? t('pages.home.rail.onDeck') : t('pages.home.rail.startWatching'),
         items: onDeckItems.length > 0 ? takeUnused(onDeckItems, 10) : takeUnused(all, 8),
       },
-      ...serverRails.map((rail) => ({id: rail.id, title: rail.title, items: rail.items as Work[]})),
+      ...activeServerRails,
       {id: 'sites-new', title: t('pages.home.rail.newSites'), items: takeUnused(siteItems as Work[], 12)},
       {id: 'sites-more', title: t('pages.home.rail.moreSites'), items: takeUnused(siteItems as Work[], 12)},
     ];
     return definitions.filter((rail) => rail.items.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [railsState, siteState, onDeck, t]);
+  }, [railsState, fallbackState, siteState, onDeck, t]);
 
   const [focus, setFocus] = useState<{rail: number; item: number}>({rail: 0, item: 0});
   // Settings > Appearance > Home screen artwork; re-read whenever Home is shown again.

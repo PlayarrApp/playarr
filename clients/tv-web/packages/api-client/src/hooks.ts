@@ -161,10 +161,11 @@ function sameAsyncState<T>(a: AsyncState<T>, b: AsyncState<T>): boolean {
 export function useCatalogBrowse(
   client: ApiClient,
   params: BrowseCatalogParams = {},
-  options: Pick<UseAsyncDataOptions<CatalogPage>, "subscribe" | "retryKey"> = {}
+  options: Pick<UseAsyncDataOptions<CatalogPage>, "enabled" | "subscribe" | "retryKey"> = {}
 ): AsyncState<CatalogPage> {
   const key = JSON.stringify(params);
   return useAsyncData(() => client.browseCatalog(params), [client, key], {
+    enabled: options.enabled,
     isEmpty: (data) => data.items.length === 0,
     subscribe: options.subscribe,
     retryKey: options.retryKey,

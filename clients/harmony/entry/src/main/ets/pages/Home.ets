@@ -608,12 +608,20 @@ export struct Home {
     const firstNavItem = navRailItems[0];
     this.topRailFocusUpId = firstNavItem !== undefined ? `${firstNavItem.id}-nav-tile` : '';
 
+    let serverRailItemCount: number = 0;
+    if (homeRailsResult.kind === 'ok') {
+      for (const rail of homeRailsResult.value.rails) {
+        serverRailItemCount += rail.items.length;
+      }
+    }
+
     const totalCount =
       continueWatchingEntries.length +
       newMovieWorks.length +
       newSeriesWorks.length +
       moreMovieWorks.length +
-      moreSeriesWorks.length;
+      moreSeriesWorks.length +
+      serverRailItemCount;
 
     if (totalCount === 0) {
       // Brief 9: "If every rail comes back empty, fall back to the Library

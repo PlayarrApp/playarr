@@ -170,6 +170,20 @@ namespace Playarr.Xbox.ViewModels
             }
         }
 
+        /// <summary>Fallback rails for older servers where <c>/api/v1/home/rails</c> returns 404 or empty.</summary>
+        private async Task<List<HomeRail>> LoadFallbackRailsAsync()
+        {
+            var page = await _environment.ApiClient.BrowseCatalogAsync(sort: "recent", limit: 48, availableOnly: true);
+            var movies = page.Items.Where(w => w.Kind == WorkKind.Movie).ToList();
+            var series = page.Items.Where(w => w.Kind == WorkKind.Series).ToList();
+            var music = page.Items.Where(w => w.Kind == WorkKind.Artist).ToList();
+            var result = new List<HomeRail>();
+            if (movies.Count > 0) result.Add(new HomeRail { Id = "fallback-movie", Kind = "recently_added", Library = "movie", Title = "Movies", Items = movies, Total = movies.Count });
+            if (series.Count > 0) result.Add(new HomeRail { Id = "fallback-series", Kind = "recently_added", Library = "series", Title = "Series", Items = series, Total = series.Count });
+            if (music.Count > 0) result.Add(new HomeRail { Id = "fallback-artist", Kind = "recently_added", Library = "artist", Title = "Music", Items = music, Total = music.Count });
+            return result;
+        }
+
         /// <summary>Retries a failed load. Wired to HomePage's retry button.</summary>
         public void Retry() => _ = LoadAsync();
 
@@ -183,8 +197,23 @@ namespace Playarr.Xbox.ViewModels
                 // The same server-computed rails the web Home renders, in the same order, led by On deck.
                 var progressTask = _environment.ApiClient.ListWatchProgressAsync();
                 var onDeck = LoadOnDeckAsync(progressTask);
-                var response = await _environment.ApiClient.GetHomeRailsAsync();
-                var rails = new List<HomeRail>(response.Rails);
+                List<HomeRail> rails;
+                try
+                {
+                    var response = await _environment.ApiClient.GetHomeRailsAsync(
+                        lang: System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+                    rails = new List<HomeRail>(response.Rails.Where(r => r.Items.Count > 0));
+                }
+                catch (ApiException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)
+                {
+                    rails = new List<HomeRail>();
+                }
+
+                if (rails.Count == 0)
+                {
+                    rails = await LoadFallbackRailsAsync();
+                }
+
                 await MarkWatchStateAsync(rails, progressTask);
                 // The web waits at most this long for On deck before showing the rest, then adds it when it arrives.
                 var first = await Task.WhenAny(onDeck, Task.Delay(OnDeckWait));

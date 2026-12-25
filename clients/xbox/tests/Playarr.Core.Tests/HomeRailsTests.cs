@@ -10,11 +10,15 @@ namespace Playarr.Core.Tests
         public void ParsesRailsWithTheirWorks()
         {
             var response = JsonCoding.Deserialize<HomeRailsResponse>(
-                "{\"rails\":[{\"id\":\"continue\",\"kind\":\"continue\",\"title\":\"Start watching\",\"items\":[" +
+                "{\"rails\":[{\"id\":\"continue\",\"kind\":\"continue\",\"library\":\"series\",\"title\":\"Start watching\",\"title_key\":\"continue\",\"items\":[" +
                 "{\"id\":\"00000000-0000-0000-0000-000000000001\",\"kind\":\"series\",\"title\":\"Sample Series 1\"," +
-                "\"release_date\":\"2013-06-01\",\"end_date\":\"2016-05-01\"}],\"total\":1}],\"lang\":\"en\"}");
-            var rail = Assert.Single(response!.Rails);
+                "\"release_date\":\"2013-06-01\",\"end_date\":\"2016-05-01\"}],\"total\":4}],\"lang\":\"en\"}");
+            Assert.Equal("en", response!.Lang);
+            var rail = Assert.Single(response.Rails);
             Assert.Equal("Start watching", rail.Title);
+            Assert.Equal("continue", rail.TitleKey);
+            Assert.Equal("series", rail.Library);
+            Assert.Equal(4, rail.Total);
             Assert.Equal("Series · 2013–2016", WorkLabels.KindWithYear(rail.Items[0]));
         }
 
