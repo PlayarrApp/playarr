@@ -1688,11 +1688,12 @@ sub rememberWorkingRelayPort()
 end sub
 
 sub acceptTokenResponse(data as Object)
+    deviceId = DecodeJwtDeviceId(data.access_token)
+    if deviceId = "" then deviceId = m.deviceId
+    if not SaveTokens(data.access_token, data.refresh_token, deviceId) then return
     m.accessToken = data.access_token
     m.refreshToken = data.refresh_token
-    deviceId = DecodeJwtDeviceId(m.accessToken)
-    if deviceId <> "" then m.deviceId = deviceId
-    SaveTokens(m.accessToken, m.refreshToken, m.deviceId)
+    m.deviceId = deviceId
     publishArtAuthHeaders()
     rememberWorkingRelayPort()
 end sub

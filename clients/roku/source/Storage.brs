@@ -88,16 +88,19 @@ end sub
 
 ' The rotated pair is written and flushed as one section before the caller uses the new access token, then read back: a channel killed
 ' between the server rotating the token and this save would present a retired token on the next start and be signed out.
-sub SaveTokens(accessToken as String, refreshToken as String, deviceId as String)
+' Returns true only when both tokens read back cleanly from the registry.
+function SaveTokens(accessToken as String, refreshToken as String, deviceId as String) as Boolean
     for attempt = 1 to 3
         section = SessionRegistry()
         section.Write("access_token", accessToken)
         section.Write("refresh_token", refreshToken)
         section.Write("device_id", deviceId)
         section.Flush()
-        if SessionRegistry().Read("refresh_token") = refreshToken then exit for
+        verify = SessionRegistry()
+        if verify.Read("refresh_token") = refreshToken and verify.Read("access_token") = accessToken then return true
     end for
-end sub
+    return false
+end function
 
 ' Remembers that the viewer typed their own server address (instead of using
 ' the hosted broker), so a later re-pair goes to that server directly.

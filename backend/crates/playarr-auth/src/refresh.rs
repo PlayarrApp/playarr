@@ -1114,6 +1114,84 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// Client is killed mid-refresh after the server rotated `t0 -> t1` and
+    /// before persisting `t1`, and the server also restarts (clearing the
+    /// in-memory `recent_grace` cache) before the client relaunches and
+    /// retries `t0` within the persisted grace window. The retry must
+    /// succeed without revoking the family or extending the grace deadline.
+    #[tokio::test]
+    async fn killed_mid_refresh_retry_inside_grace_window_survives_server_restart() {
+        use playarr_db::{connect, run_migrations};
+        let path = std::env::temp_dir().join(format!(
+            "playarr-killed-refresh-restart-{}.db",
+            Uuid::new_v4()
+        ));
+        let url = format!("sqlite://{}", path.display());
+        let secret = b"restart-secret-key-at-least-32-bytes!!";
+        let devices: Arc<dyn DeviceRepo> = Arc::new(FakeDeviceRepo::default());
+        let d = device(Uuid::new_v4());
+        devices.upsert(&d).await.unwrap();
+
+        let pool = connect(&url).await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        let store_before = Arc::new(SqlxRefreshTokenRepo::new(pool.clone()));
+        let jwt_before = Arc::new(JwtIssuer::new(secret, "playarr", Duration::minutes(15)));
+        let before = RefreshTokenService::new(
+            store_before.clone(),
+            devices.clone(),
+            jwt_before,
+            Duration::days(30),
+        )
+        .with_reuse_grace(Duration::seconds(120));
+
+        let (session, t0) = before.issue(d.clone(), Duration::days(30)).await.unwrap();
+        let (_, _t1) = before
+            .rotate(session.device_id, &t0.refresh_token)
+            .await
+            .unwrap();
+        let original_deadline = store_before
+            .get(session.device_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .previous_grace_until
+            .expect("grace deadline persisted");
+        drop(before);
+        pool.close().await;
+
+        // Server restarts: fresh service has an empty `recent_grace` cache.
+        let pool = connect(&url).await.unwrap();
+        run_migrations(&pool).await.unwrap();
+        let store_after = Arc::new(SqlxRefreshTokenRepo::new(pool.clone()));
+        let jwt_after = Arc::new(JwtIssuer::new(secret, "playarr", Duration::minutes(15)));
+        let after =
+            RefreshTokenService::new(store_after.clone(), devices, jwt_after, Duration::days(30))
+                .with_reuse_grace(Duration::seconds(120));
+
+        let (retried_session, recovered) = after
+            .rotate(session.device_id, &t0.refresh_token)
+            .await
+            .expect("retry of previous token inside grace window must survive server restart");
+        assert_eq!(retried_session.id, session.id);
+
+        let after_record = store_after.get(session.device_id).await.unwrap().unwrap();
+        assert!(!after_record.revoked);
+        assert_eq!(
+            after_record.previous_grace_until,
+            Some(original_deadline),
+            "post-restart grace retry must not extend the persisted grace deadline"
+        );
+
+        let (_, next) = after
+            .rotate(session.device_id, &recovered.refresh_token)
+            .await
+            .expect("recovered token must continue rotating cleanly");
+        assert_ne!(next.refresh_token, recovered.refresh_token);
+
+        pool.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// Many clients (tabs, native authenticators, the live-events stream)
     /// redeem the same token at once, repeatedly: nobody is rejected and
     /// the family survives.

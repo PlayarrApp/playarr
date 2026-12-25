@@ -113,4 +113,24 @@ describe("TokenStore", () => {
     expect(syncSession).toHaveBeenNthCalledWith(1, JSON.stringify(session));
     expect(syncSession).toHaveBeenNthCalledWith(2, "");
   });
+
+  it("does not update memory fallback or host bridge when localStorage write fails", () => {
+    const syncSession = vi.fn();
+    vi.stubGlobal("PlayarrAndroidMobile", { syncSession });
+
+    const failingStorage = createMemoryLocalStorage();
+    const setItem = vi.spyOn(failingStorage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    vi.stubGlobal("localStorage", failingStorage);
+
+    const store = new TokenStore();
+    expect(() => store.set(session)).toThrow("QuotaExceededError");
+    expect(syncSession).not.toHaveBeenCalled();
+
+    // Switching to memory fallback must still not expose the unpersisted session.
+    setItem.mockRestore();
+    vi.stubGlobal("localStorage", undefined);
+    expect(store.get()).toBeUndefined();
+  });
 });
