@@ -275,6 +275,18 @@ export interface StreamingHttpCallbacks {
   onEnd(cleanClose: boolean): void;
 }
 
+class ManagedStreamingHttpHandle implements StreamingHttpHandle {
+  private readonly onCancel: () => void;
+
+  constructor(onCancel: () => void) {
+    this.onCancel = onCancel;
+  }
+
+  cancel(): void {
+    this.onCancel();
+  }
+}
+
 /**
  * Opens a long-lived streaming GET request (for `GET /api/v1/events` SSE)
  * using `@kit.NetworkKit`'s `requestInStream`. Each call owns its own
@@ -350,20 +362,18 @@ export function openStreamingGetRequest(
     finish(false);
   });
 
-  return {
-    cancel(): void {
-      if (closed) {
-        return;
-      }
-      closed = true;
-      try {
-        client.off('headersReceive');
-        client.off('dataReceive');
-        client.off('dataEnd');
-      } catch {
-        // Ignore unsubscribe errors during teardown.
-      }
-      client.destroy();
-    },
-  };
+  return new ManagedStreamingHttpHandle((): void => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    try {
+      client.off('headersReceive');
+      client.off('dataReceive');
+      client.off('dataEnd');
+    } catch {
+      // Ignore unsubscribe errors during teardown.
+    }
+    client.destroy();
+  });
 }

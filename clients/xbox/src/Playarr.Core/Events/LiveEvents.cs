@@ -497,7 +497,7 @@ namespace Playarr.Core.Events
         public async Task<LiveEventsStreamResponse> OpenAsync(long? lastEventId, CancellationToken cancellationToken)
         {
             var session = await _tokenStore.GetSessionAsync(cancellationToken).ConfigureAwait(false);
-            var token = session?.AccessToken?.ExposeSecret();
+            var token = session?.AccessToken.ExposeSecret();
             var request = LiveEventsClassifier.BuildRequest(_baseUrl, token, lastEventId);
             var response = await SharedClient
                 .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)

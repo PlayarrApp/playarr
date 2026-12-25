@@ -22,9 +22,94 @@ import {
   buildLiveEventHeaders,
 } from '../core/LiveEvents.ts';
 import { AccessTokenProvider, ActiveServerProvider } from './PlayarrClient';
-import { openStreamingGetRequest } from './HttpTransport';
+import {
+  StreamingHttpCallbacks,
+  StreamingHttpHandle,
+  openStreamingGetRequest,
+} from './HttpTransport';
 
 const STREAM_TIMEOUT_MS: number = 360000;
+
+class EmptyStreamingHandle implements LiveStreamOpenHandle {
+  cancel(): void {
+  }
+}
+
+class WrappedStreamingHandle implements LiveStreamOpenHandle {
+  private readonly handle: StreamingHttpHandle;
+
+  constructor(handle: StreamingHttpHandle) {
+    this.handle = handle;
+  }
+
+  cancel(): void {
+    this.handle.cancel();
+  }
+}
+
+class LiveEventsStreamCallbacks implements StreamingHttpCallbacks {
+  private readonly callbacks: LiveStreamCallbacks;
+  private readonly decoder: util.TextDecoder;
+
+  constructor(callbacks: LiveStreamCallbacks, decoder: util.TextDecoder) {
+    this.callbacks = callbacks;
+    this.decoder = decoder;
+  }
+
+  onHeaders(status: number, contentType: string | null): void {
+    this.callbacks.onOpen(status, contentType);
+  }
+
+  onChunk(bytes: ArrayBuffer): void {
+    const text = this.decoder.decodeWithStream(new Uint8Array(bytes), { stream: true });
+    if (text.length > 0) {
+      this.callbacks.onChunk(text);
+    }
+  }
+
+  onEnd(cleanClose: boolean): void {
+    this.callbacks.onEnd(cleanClose);
+  }
+}
+
+class LiveEventsStreamTransport implements LiveStreamTransport {
+  private readonly serverProvider: ActiveServerProvider;
+  private readonly tokenProvider: AccessTokenProvider;
+  private readonly clientPlatform: string;
+  private readonly decoder: util.TextDecoder;
+
+  constructor(
+    serverProvider: ActiveServerProvider,
+    tokenProvider: AccessTokenProvider,
+    clientPlatform: string,
+    decoder: util.TextDecoder
+  ) {
+    this.serverProvider = serverProvider;
+    this.tokenProvider = tokenProvider;
+    this.clientPlatform = clientPlatform;
+    this.decoder = decoder;
+  }
+
+  open(lastEventId: number | null, callbacks: LiveStreamCallbacks): LiveStreamOpenHandle {
+    const baseUrl = this.serverProvider.getActiveBaseUrl();
+    const token = this.tokenProvider.getAccessToken();
+    if (baseUrl === null || baseUrl.length === 0 || token === null || token.length === 0) {
+      callbacks.onEnd(false);
+      return new EmptyStreamingHandle();
+    }
+    const url = absoluteUrl(baseUrl, liveEventsUrl());
+    const baseHeaders = buildHeaders(this.clientPlatform, clientVersion, token);
+    const headers = buildLiveEventHeaders(baseHeaders, lastEventId);
+
+    const handle = openStreamingGetRequest(
+      url,
+      headers,
+      STREAM_TIMEOUT_MS,
+      new LiveEventsStreamCallbacks(callbacks, this.decoder)
+    );
+    return new WrappedStreamingHandle(handle);
+  }
+}
 
 export class LiveEventsService {
   private readonly coordinator: LiveEventsCoordinator;
@@ -40,40 +125,12 @@ export class LiveEventsService {
     isTv: boolean
   ) {
     const decoder = util.TextDecoder.create('utf-8', { ignoreBOM: true });
-
-    const transport: LiveStreamTransport = {
-      open(lastEventId: number | null, callbacks: LiveStreamCallbacks): LiveStreamOpenHandle {
-        const baseUrl = serverProvider.getActiveBaseUrl();
-        const token = tokenProvider.getAccessToken();
-        if (baseUrl === null || baseUrl.length === 0 || token === null || token.length === 0) {
-          callbacks.onEnd(false);
-          return { cancel(): void {} };
-        }
-        const url = absoluteUrl(baseUrl, liveEventsUrl());
-        const baseHeaders = buildHeaders(clientPlatform, clientVersion, token);
-        const headers = buildLiveEventHeaders(baseHeaders, lastEventId);
-
-        const handle = openStreamingGetRequest(url, headers, STREAM_TIMEOUT_MS, {
-          onHeaders: (status: number, contentType: string | null): void => {
-            callbacks.onOpen(status, contentType);
-          },
-          onChunk: (bytes: ArrayBuffer): void => {
-            const text = decoder.decodeWithStream(new Uint8Array(bytes), { stream: true });
-            if (text.length > 0) {
-              callbacks.onChunk(text);
-            }
-          },
-          onEnd: (cleanClose: boolean): void => {
-            callbacks.onEnd(cleanClose);
-          },
-        });
-        return {
-          cancel(): void {
-            handle.cancel();
-          },
-        };
-      },
-    };
+    const transport: LiveStreamTransport = new LiveEventsStreamTransport(
+      serverProvider,
+      tokenProvider,
+      clientPlatform,
+      decoder
+    );
 
     this.coordinator = new LiveEventsCoordinator({
       transport: transport,

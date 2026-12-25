@@ -382,7 +382,7 @@ export class LiveEventsCoordinator {
     this.randomFn = options.random !== undefined ? options.random : (): number => Math.random();
     this.scheduleTimerFn = options.scheduleTimer !== undefined
       ? options.scheduleTimer
-      : (fn: () => void, delayMs: number): number => setTimeout(fn, delayMs) as number;
+      : (fn: () => void, delayMs: number): number => Number(setTimeout(fn, delayMs));
     this.clearTimerFn = options.clearTimer !== undefined
       ? options.clearTimer
       : (handle: number): void => { clearTimeout(handle); };

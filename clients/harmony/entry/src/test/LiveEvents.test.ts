@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { liveEventsUrl } from "../main/ets/core/Endpoints.ts";
+import { liveEventsUrl } from "../main/ets/core/Endpoints";
 import {
   LIVE_STATE_CONNECTED,
   LIVE_STATE_UNSUPPORTED,
@@ -13,13 +13,13 @@ import {
   isTransientLiveStatus,
   mapChangeToInvalidations,
   parseLiveEvent,
-} from "../main/ets/core/LiveEvents.ts";
+} from "../main/ets/core/LiveEvents";
 import type {
   LiveInvalidation,
   LiveStreamCallbacks,
   LiveStreamOpenHandle,
   LiveStreamTransport,
-} from "../main/ets/core/LiveEvents.ts";
+} from "../main/ets/core/LiveEvents";
 
 test("liveEventsUrl builds path with optional after cursor", () => {
   assert.equal(liveEventsUrl(), "/api/v1/events");
