@@ -634,10 +634,12 @@ struct SettingsView: View {
     }
 
     private func saveServer() {
-        do {
-            let corrected = try LoginServerURL.normalise(serverURL)
-            serverURL = corrected.absoluteString; environment.serverBaseURL = corrected
-        } catch { errorMessage = "Enter a valid HTTP or HTTPS server URL." }
+        Task {
+            do {
+                let corrected = try await LoginServerURL.resolve(serverURL)
+                serverURL = corrected.absoluteString; environment.serverBaseURL = corrected
+            } catch { errorMessage = "Enter a valid HTTP or HTTPS server URL." }
+        }
     }
 
     private func show(_ error: Error) {

@@ -601,7 +601,7 @@ struct LoginView: View {
         errorMessage = nil
         Task {
             do {
-                let correctedURL = try LoginServerURL.normalise(serverURL)
+                let correctedURL = try await LoginServerURL.resolve(serverURL)
                 serverURL = correctedURL.absoluteString
                 try await environment.signIn(
                     serverURL: correctedURL.absoluteString,
@@ -736,7 +736,7 @@ private struct SignupView: View {
         errorMessage = nil
         Task {
             do {
-                let url = try LoginServerURL.normalise(serverURL)
+                let url = try await LoginServerURL.resolve(serverURL)
                 if url != environment.serverBaseURL { environment.prepareServerForSignIn(url) }
                 _ = try await environment.apiClient.signup(
                     SignupRequest(

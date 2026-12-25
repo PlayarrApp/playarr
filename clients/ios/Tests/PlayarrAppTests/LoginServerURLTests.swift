@@ -73,24 +73,33 @@ final class LoginServerURLTests: XCTestCase {
     }
 
     func testPublicIPv4FormsUseSecureDirectRelay() throws {
+        let memory = InMemoryRelayPortMemory()
         for value in [
             "11.22.33.44",
-            "11.22.33.44:8080",
             "http://11.22.33.44",
-            "https://11.22.33.44:9443",
-            "//11.22.33.44:8080",
+            "https://11.22.33.44",
+            "//11.22.33.44",
             "v4-11-22-33-44.relay.playarr.app",
         ] {
             XCTAssertEqual(
-                try LoginServerURL.normalise(value).absoluteString,
+                try LoginServerURL.normalise(value, portMemory: memory).absoluteString,
                 "https://v4-11-22-33-44.relay.playarr.app"
             )
         }
     }
 
-    func testExplicitLegacyRelayPortIsPreserved() throws {
+    func testExplicitPortsArePreservedVerbatim() throws {
+        let memory = InMemoryRelayPortMemory()
         XCTAssertEqual(
-            try LoginServerURL.normalise("http://11.22.33.44:8484").absoluteString,
+            try LoginServerURL.normalise("11.22.33.44:8080", portMemory: memory).absoluteString,
+            "https://v4-11-22-33-44.relay.playarr.app:8080"
+        )
+        XCTAssertEqual(
+            try LoginServerURL.normalise("https://11.22.33.44:9443", portMemory: memory).absoluteString,
+            "https://v4-11-22-33-44.relay.playarr.app:9443"
+        )
+        XCTAssertEqual(
+            try LoginServerURL.normalise("http://11.22.33.44:8484", portMemory: memory).absoluteString,
             "https://v4-11-22-33-44.relay.playarr.app:8484"
         )
     }

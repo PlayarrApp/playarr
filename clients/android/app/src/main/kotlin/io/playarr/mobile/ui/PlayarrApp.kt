@@ -307,7 +307,7 @@ internal class LoginViewModel @Inject constructor(
     fun login(serverUrl: String, username: String, password: String, isTelevision: Boolean) {
         if (_state.value == LoginState.Submitting) return
         viewModelScope.launch {
-            val normalisedUrl = runCatching { normaliseServerUrl(serverUrl) }.getOrElse {
+            val normalisedUrl = runCatching { resolveRelayAddress(serverUrl) }.getOrElse {
                 _state.value = LoginState.Failed(LoginFailure.InvalidServer)
                 return@launch
             }
@@ -350,7 +350,8 @@ internal class LoginViewModel @Inject constructor(
             clientPlatform = ClientPlatform.AndroidTv,
             prepareServer = { claim ->
                 // The token poll goes to the server the phone chose; no URL is ever typed.
-                serverConfigStore.setBaseUrl(claim.serverUrl)
+                val resolvedUrl = runCatching { resolveRelayAddress(claim.serverUrl) }.getOrDefault(claim.serverUrl)
+                serverConfigStore.setBaseUrl(resolvedUrl)
                 tokenStore.clearCurrent()
             },
         )
@@ -395,62 +396,6 @@ internal class LoginViewModel @Inject constructor(
         current?.let { tokenStore.saveIdentity(it.id, it.displayName, claim.serverUrl) }
         _pairing.value = PairingState.Idle
     }
-}
-
-internal fun normaliseServerUrl(value: String): String {
-    val trimmed = value.trim()
-    require(trimmed.isNotEmpty())
-    val candidate = if (SCHEME_PATTERN.containsMatchIn(trimmed)) trimmed else "http://$trimmed"
-    val uri = runCatching { URI(candidate) }.getOrElse { throw IllegalArgumentException("Invalid server URL", it) }
-    require(uri.scheme == "http" || uri.scheme == "https")
-    require(!uri.host.isNullOrBlank())
-    return publicIpv4RelayUrl(uri) ?: candidate.trimEnd('/')
-}
-
-private val SCHEME_PATTERN = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
-private val RELAY_HOST_PATTERN = Regex(
-    "^v4-(\\d{1,3})-(\\d{1,3})-(\\d{1,3})-(\\d{1,3})\\.relay\\.playarr\\.app$",
-    RegexOption.IGNORE_CASE,
-)
-private const val RELAY_DOMAIN = "relay.playarr.app"
-private const val PLAYARR_PORT = 8484
-
-private fun publicIpv4RelayUrl(uri: URI): String? {
-    val hostname = uri.host ?: return null
-    val encodedAddress = RELAY_HOST_PATTERN.matchEntire(hostname)
-        ?.groupValues
-        ?.drop(1)
-        ?.joinToString(".")
-    val octets = publicIpv4Octets(encodedAddress ?: hostname) ?: return null
-    val suffix = buildString {
-        uri.rawPath?.takeUnless { it.isEmpty() || it == "/" }?.let(::append)
-        uri.rawQuery?.let { append('?').append(it) }
-        uri.rawFragment?.let { append('#').append(it) }
-    }
-    val port = if (uri.port == PLAYARR_PORT) ":$PLAYARR_PORT" else ""
-    return "https://v4-${octets.joinToString("-")}.$RELAY_DOMAIN$port$suffix"
-}
-
-private fun publicIpv4Octets(hostname: String): List<Int>? {
-    val octets = hostname.split('.').mapNotNull { it.toIntOrNull() }
-    if (octets.size != 4 || octets.any { it !in 0..255 }) return null
-    val (first, second, third) = octets
-    if (
-        first == 0 ||
-        first == 10 ||
-        first == 127 ||
-        (first == 100 && second in 64..127) ||
-        (first == 169 && second == 254) ||
-        (first == 172 && second in 16..31) ||
-        (first == 192 && second == 0 && third in setOf(0, 2)) ||
-        (first == 192 && second == 88 && third == 99) ||
-        (first == 192 && second == 168) ||
-        (first == 198 && second in 18..19) ||
-        (first == 198 && second == 51 && third == 100) ||
-        (first == 203 && second == 0 && third == 113) ||
-        first >= 224
-    ) return null
-    return octets
 }
 
 private fun loginFailure(error: Exception): LoginFailure = when {

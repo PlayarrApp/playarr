@@ -1,3 +1,22 @@
+sub RememberRelayPort(hostname as String, port as String)
+    if hostname = "" or (port <> "443" and port <> "8484") then return
+    ports = LoadRelayPorts()
+    ports[LCase(hostname)] = port
+    section = SessionRegistry()
+    section.Write("relay_ports", FormatJson(ports))
+    section.Flush()
+end sub
+
+function LoadRelayPorts() as Object
+    section = SessionRegistry()
+    stored = section.Read("relay_ports")
+    if stored <> ""
+        parsed = ParseJson(stored)
+        if parsed <> invalid and type(parsed) = "roAssociativeArray" then return parsed
+    end if
+    return {}
+end function
+
 function SessionRegistry() as Object
     return CreateObject("roRegistrySection", "playarr.session")
 end function

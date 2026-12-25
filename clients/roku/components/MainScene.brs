@@ -488,6 +488,24 @@ sub updateClock()
 end sub
 
 sub connectToServer()
+    ' For a port-less relay URL, try 443 first and fall back to 8484 if 443 does not answer.
+    m.serverUrl = PublicIpv4RelayUrl(m.serverUrl, LoadRelayPorts())
+    if m.relayFallbackUrl = invalid then m.relayFallbackUrl = ""
+    if m.relayProbeHost = invalid then m.relayProbeHost = ""
+    if m.relayProbePort = invalid then m.relayProbePort = ""
+    if IsPortlessRelayUrl(m.serverUrl) and m.relayProbePort = ""
+        host = RelayHostname(m.serverUrl)
+        remembered = LoadRelayPorts()[host]
+        if remembered = "443"
+            m.relayProbeHost = ""
+            m.relayProbePort = ""
+            m.relayFallbackUrl = ""
+        else
+            m.relayProbeHost = host
+            m.relayProbePort = "443"
+            m.relayFallbackUrl = RelayFallbackUrl(m.serverUrl)
+        end if
+    end if
     ' Stay on pairing chrome (no fullscreen Loading wall).
     showPairingBusy("Connecting…", "Checking " + m.serverUrl + "…")
     sendApi("version", "GET", "/api/system/version", invalid, false)
@@ -501,6 +519,9 @@ end sub
 function tryNextServerAddress() as Boolean
     if m.serverIndex + 1 >= m.serverAddresses.Count() then return false
     m.serverIndex += 1
+    m.relayFallbackUrl = ""
+    m.relayProbeHost = ""
+    m.relayProbePort = ""
     m.serverUrl = m.serverAddresses[m.serverIndex]
     connectToServer()
     return true
@@ -523,10 +544,18 @@ sub onServerDialogButton(event as Object)
         m.top.dialog.message = ["Use one or more full addresses such as https://playarr.example.invalid"]
         return
     end if
-    m.serverAddresses = candidates
+    relayPorts = LoadRelayPorts()
+    normalised = []
+    for each candidate in candidates
+        normalised.Push(PublicIpv4RelayUrl(candidate, relayPorts))
+    end for
+    m.serverAddresses = normalised
     m.serverIndex = 0
-    m.serverUrl = candidates[0]
-    SaveServerAddresses(candidates)
+    m.relayFallbackUrl = ""
+    m.relayProbeHost = ""
+    m.relayProbePort = ""
+    m.serverUrl = normalised[0]
+    SaveServerAddresses(normalised)
     m.directPairing = true
     SaveDirectPairing(true)
     m.top.dialog.close = true
@@ -645,9 +674,26 @@ sub acceptHostedLinkClaim(data as Object)
     m.hostedLinkTimer.control = "stop"
     servers = data.server_urls
     if servers = invalid or servers.Count() = 0 then servers = [data.server_url]
-    m.serverAddresses = servers
+    relayPorts = LoadRelayPorts()
+    normalisedServers = []
+    for each candidate in servers
+        normalisedServers.Push(PublicIpv4RelayUrl(candidate, relayPorts))
+    end for
+    primary = PublicIpv4RelayUrl(data.server_url, relayPorts)
+    m.serverAddresses = normalisedServers
     m.serverIndex = 0
-    m.serverUrl = data.server_url
+    m.serverUrl = primary
+    m.relayFallbackUrl = ""
+    m.relayProbeHost = ""
+    m.relayProbePort = ""
+    if IsPortlessRelayUrl(primary)
+        host = RelayHostname(primary)
+        if relayPorts[host] <> "443"
+            m.relayProbeHost = host
+            m.relayProbePort = "443"
+            m.relayFallbackUrl = RelayFallbackUrl(primary)
+        end if
+    end if
     SaveServerAddresses(m.serverAddresses)
     m.directPairing = false
     SaveDirectPairing(false)
@@ -741,6 +787,15 @@ sub onApiResult(event as Object)
             return
         end if
         if action = "version"
+            if m.relayFallbackUrl <> invalid and m.relayFallbackUrl <> ""
+                m.serverUrl = m.relayFallbackUrl
+                m.relayFallbackUrl = ""
+                m.relayProbePort = "8484"
+                connectToServer()
+                return
+            end if
+            m.relayProbeHost = ""
+            m.relayProbePort = ""
             if tryNextServerAddress() then return
         end if
         if action = "hostedLinkPoll" and result.status = 404
@@ -765,6 +820,7 @@ sub onApiResult(event as Object)
             acceptHostedLinkClaim(result.data)
         end if
     else if action = "version"
+        rememberWorkingRelayPort()
         if m.refreshToken <> "" and m.deviceId <> ""
             refreshSession()
         else
@@ -915,6 +971,13 @@ sub handleApiFailure(action as String, result as Object)
     end if
     if action = "watchlist" or action = "requests" or action = "calendar" or action = "railPrefs"
         acceptPageFailure(action, result)
+        return
+    end if
+    if action = "deviceToken" and result.data = invalid and m.relayFallbackUrl <> invalid and m.relayFallbackUrl <> ""
+        m.serverUrl = m.relayFallbackUrl
+        m.relayFallbackUrl = ""
+        m.relayProbePort = "8484"
+        pollDeviceToken()
         return
     end if
     if action = "deviceToken" and result.data <> invalid
@@ -1611,6 +1674,19 @@ sub pollDeviceToken()
     }, false)
 end sub
 
+sub rememberWorkingRelayPort()
+    if m.relayProbeHost <> invalid and m.relayProbeHost <> "" and m.relayProbePort <> invalid and m.relayProbePort <> ""
+        RememberRelayPort(m.relayProbeHost, m.relayProbePort)
+        if m.serverIndex >= 0 and m.serverIndex < m.serverAddresses.Count()
+            m.serverAddresses[m.serverIndex] = m.serverUrl
+            SaveServerAddresses(m.serverAddresses)
+        end if
+        m.relayProbeHost = ""
+        m.relayProbePort = ""
+        m.relayFallbackUrl = ""
+    end if
+end sub
+
 sub acceptTokenResponse(data as Object)
     m.accessToken = data.access_token
     m.refreshToken = data.refresh_token
@@ -1618,6 +1694,7 @@ sub acceptTokenResponse(data as Object)
     if deviceId <> "" then m.deviceId = deviceId
     SaveTokens(m.accessToken, m.refreshToken, m.deviceId)
     publishArtAuthHeaders()
+    rememberWorkingRelayPort()
 end sub
 
 ' Global art auth for PosterCard: MarkupGrid/RowList itemContent binding does
