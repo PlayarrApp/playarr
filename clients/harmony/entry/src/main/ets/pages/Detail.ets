@@ -2471,7 +2471,7 @@ struct Detail {
         Text('Resume ' + seriesTitle)
           .fontSize(20)
           .fontWeight(FontWeight.Bold)
-          .fontColor(activeColors().ink)
+          .fontColor(toResourceColor(activeColors().ink))
           .width('100%')
         Text('Where would you like to continue?')
           .fontSize(13)
@@ -2487,7 +2487,7 @@ struct Detail {
               Text(resumeOptionTitle(option))
                 .fontSize(15)
                 .fontWeight(FontWeight.Medium)
-                .fontColor(activeColors().ink)
+                .fontColor(toResourceColor(activeColors().ink))
             }
             .alignItems(HorizontalAlign.Start)
             .width('100%')
@@ -2504,7 +2504,7 @@ struct Detail {
           .width('100%')
           .borderRadius(8)
           .backgroundColor(Color.Transparent)
-          .fontColor(activeColors().ink)
+          .fontColor(toResourceColor(activeColors().ink))
           .onClick((): void => {
             this.resumeChooserOpen = false;
           })
@@ -2513,7 +2513,7 @@ struct Detail {
       .constraintSize({ maxWidth: 520 })
       .padding(24)
       .borderRadius(14)
-      .backgroundColor(activeColors().surface)
+      .backgroundColor(toResourceColor(activeColors().surface))
     }
     .width('100%')
     .height('100%')

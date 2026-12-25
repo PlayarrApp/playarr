@@ -1,8 +1,8 @@
 import type {ResumeOption, ResumeOptionKind, ResumePlan} from '@playarr-tv/api-client';
-import type {TranslationKey} from '../i18n/translations';
+import type {TranslationKey} from '../i18n/LanguageProvider';
 
 /** True when Home must show the series as a stacked card and ask there (the web's `isStackedPlan`). */
-export function isStackedPlan(plan: ResumePlan | undefined): plan is ResumePlan {
+export function isStackedPlan(plan: ResumePlan | undefined): boolean {
   return plan !== undefined && plan.needs_choice && plan.options.length > 1;
 }
 
