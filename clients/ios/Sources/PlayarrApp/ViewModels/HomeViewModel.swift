@@ -43,6 +43,7 @@ public final class HomeViewModel {
     public private(set) var continueWatching: [ProgressItem] = []
     public private(set) var rails: [Rail] = []
     public private(set) var progressByWorkID: [UUID: WatchProgress] = [:]
+    public private(set) var stackedPlansByWorkID: [UUID: SeriesResumePlan] = [:]
 
     public var featuredWork: Work? { rails.first?.works.first ?? recentlyAdded.first }
 
@@ -60,6 +61,7 @@ public final class HomeViewModel {
             async let seriesRequest = browse(kind: .series)
             async let sitesRequest = browse(kind: .site)
             async let progressRequest = apiClient.listWatchProgress()
+            async let plansRequest = apiClient.listResumePlans()
             let (movies, series, sites) = try await (
                 moviesRequest,
                 seriesRequest,
@@ -70,7 +72,9 @@ public final class HomeViewModel {
             loadState = .loaded
 
             let progress = (try? await progressRequest) ?? []
+            let plans = (try? await plansRequest) ?? []
             progressByWorkID = Self.indexLatestProgress(progress)
+            stackedPlansByWorkID = Self.indexStackedPlans(plans)
 
             var workByID = Dictionary(uniqueKeysWithValues: recentlyAdded.map { ($0.id, $0) })
             var seenWorkIDs = Set<UUID>()
@@ -122,11 +126,15 @@ public final class HomeViewModel {
               let serverRails = optionalRails,
               !serverRails.isEmpty
         else { return false }
-        let progress = (try? await apiClient.listWatchProgress()) ?? []
+        async let progressRequest = apiClient.listWatchProgress()
+        async let plansRequest = apiClient.listResumePlans()
+        let progress = (try? await progressRequest) ?? []
+        let plans = (try? await plansRequest) ?? []
         progressByWorkID = Self.indexLatestProgress(progress)
+        stackedPlansByWorkID = Self.indexStackedPlans(plans)
         // Like Web, a "Start watching" (or "On deck") rail leads the server rails.
         let merged = serverRails.flatMap(\.items).sorted { $0.addedAt > $1.addedAt }
-        let onDeck = await resumableWorks(progress: progress, known: merged)
+        let onDeck = await resumableWorks(progress: progress, stackedPlans: stackedPlansByWorkID, known: merged)
         var used = Set<UUID>()
         func take(_ source: [Work], count: Int) -> [Work] {
             var result: [Work] = []
@@ -147,8 +155,12 @@ public final class HomeViewModel {
         return true
     }
 
-    /// Works with part-watched progress, newest first, resolved from `known` or the catalogue.
-    private func resumableWorks(progress: [WatchProgress], known: [Work]) async -> [Work] {
+    /// Works with part-watched progress or stacked resume plans, newest first, resolved from `known` or the catalogue.
+    private func resumableWorks(
+        progress: [WatchProgress],
+        stackedPlans: [UUID: SeriesResumePlan],
+        known: [Work]
+    ) async -> [Work] {
         var workByID = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var seen = Set<UUID>()
         let resumable = progress
@@ -156,10 +168,24 @@ public final class HomeViewModel {
             .sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
             .filter { seen.insert($0.workID).inserted }
             .prefix(10)
-        for item in resumable where workByID[item.workID] == nil {
-            if let work = try? await apiClient.fetchWork(id: item.workID).work { workByID[item.workID] = work }
+        var orderedIDs = resumable.map(\.workID)
+        for seriesID in stackedPlans.keys where seen.insert(seriesID).inserted && orderedIDs.count < 10 {
+            orderedIDs.append(seriesID)
         }
-        return resumable.compactMap { workByID[$0.workID] }
+        for workID in orderedIDs where workByID[workID] == nil {
+            if let work = try? await apiClient.fetchWork(id: workID).work { workByID[workID] = work }
+        }
+        return orderedIDs.compactMap { workByID[$0] }
+    }
+
+    nonisolated private static func indexStackedPlans(_ plans: [SeriesResumePlan]) -> [UUID: SeriesResumePlan] {
+        var result: [UUID: SeriesResumePlan] = [:]
+        for plan in plans where plan.isStacked {
+            if let seriesID = plan.seriesWorkID {
+                result[seriesID] = plan
+            }
+        }
+        return result
     }
 
     private func browse(kind: WorkKind) async throws -> [Work] {

@@ -209,7 +209,8 @@ struct HomeView: View {
                                 unseen: viewModel.progressByWorkID[work.id] == nil,
                                 focused: keyFocus.map { $0.rail == railIndex && $0.card == index } ?? (focusedWork.map { $0 == work.id } ?? phoneRailFocused(first: first, index: index, count: rail.works.count)),
                                 cover: homeView == "cover",
-                                progress: resumeFraction(work)
+                                progress: resumeFraction(work),
+                                stackCount: viewModel.stackedPlansByWorkID[work.id]?.options.count ?? 0
                             )
                         }
                         .id(work.id)

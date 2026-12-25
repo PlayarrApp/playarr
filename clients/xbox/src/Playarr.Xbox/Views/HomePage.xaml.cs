@@ -5,6 +5,7 @@ using System.ComponentModel;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Controls;
 using Windows.UI.Xaml.Navigation;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Xbox.ViewModels;
 
@@ -260,8 +261,90 @@ namespace Playarr.Xbox.Views
         {
             if (e.ClickedItem is FrameworkElement tile && tile.Tag is Guid workId)
             {
+                var stacked = FindStackedWork(workId);
+                if (stacked?.StackedResumePlan is { IsStacked: true } plan)
+                {
+                    OpenResumeChooser(stacked, plan);
+                    return;
+                }
+
                 App.Navigation.Navigate(typeof(WorkDetailPage), workId);
             }
+        }
+
+        private Work? FindStackedWork(Guid workId)
+        {
+            foreach (var rail in _viewModel.Rails)
+            {
+                foreach (var work in rail.Items)
+                {
+                    if (work.Id == workId && work.StackedResumePlan is { IsStacked: true })
+                    {
+                        return work;
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private void OpenResumeChooser(Work work, ResumePlan plan)
+        {
+            var body = new StackPanel();
+            foreach (var option in plan.Options)
+            {
+                var picked = option;
+                var caption = picked.Kind switch
+                {
+                    "unfinished" => Lang.T("components.resumeChooser.unfinished"),
+                    "missed_episode" => Lang.T("components.resumeChooser.missedEpisode"),
+                    "continue_from_last_watched" => Lang.T("components.resumeChooser.continueFromLast"),
+                    "next_in_series" => Lang.T("components.resumeChooser.nextInSeries"),
+                    _ => Lang.T("components.resumeChooser.startOver"),
+                };
+                var text = new StackPanel();
+                text.Children.Add(Ui.Text(caption.ToUpperInvariant(), 9, Windows.UI.Text.FontWeights.Bold, "PlayarrInkSoft", new Thickness(0, 0, 0, 4)));
+                text.Children.Add(Ui.Text(string.IsNullOrEmpty(picked.Title) ? picked.Label : picked.Label + " \u00b7 " + picked.Title, 14, Windows.UI.Text.FontWeights.SemiBold, "PlayarrInk"));
+                if (picked.Kind == "unfinished")
+                {
+                    text.Children.Add(Ui.Text($"{picked.ProgressPercent}% watched", 10, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0, 4, 0, 0)));
+                }
+
+                var button = new Button
+                {
+                    Margin = new Thickness(0, 0, 0, 10),
+                    Padding = new Thickness(22, 14, 16, 14),
+                    HorizontalAlignment = HorizontalAlignment.Stretch,
+                    HorizontalContentAlignment = HorizontalAlignment.Left,
+                    CornerRadius = new CornerRadius(6),
+                    Background = Ui.Res("PlayarrSurface"),
+                    BorderBrush = Ui.Res("PlayarrLine"),
+                    BorderThickness = new Thickness(1),
+                    Content = text,
+                    FocusVisualPrimaryBrush = Theme.FocusRing,
+                    FocusVisualPrimaryThickness = new Thickness(3),
+                    FocusVisualSecondaryThickness = new Thickness(0),
+                };
+                button.Click += async (s, e) =>
+                {
+                    Drawer.TryCloseCurrent();
+                    try
+                    {
+                        await App.Environment.ApiClient.RecordResumeChoiceAsync(work.Id, picked);
+                    }
+                    catch (Exception)
+                    {
+                        // Recording is best effort; the pick still plays.
+                    }
+
+                    long? resumeMs = picked.PositionMs > 0 ? picked.PositionMs : null;
+                    var title = string.IsNullOrEmpty(picked.Label) ? work.Title : $"{work.Title} \u00b7 {picked.Label}";
+                    App.Navigation.Navigate(typeof(PlayerPage), new PlayerNavigationParameter(picked.MediaFileId, resumePositionMs: resumeMs, title: title, workId: work.Id));
+                };
+                body.Children.Add(button);
+            }
+
+            Drawer.Open((Panel)Content, Lang.T("components.resumeChooser.subtitle"), Lang.T("components.resumeChooser.title", "title", work.Title), body);
         }
 
         private void RetryButton_Click(object sender, RoutedEventArgs e) => _viewModel.Retry();

@@ -59,8 +59,10 @@ import {
   viewsUrl,
   viewResolveUrl,
   playbackProgressListUrl,
+  playbackResumePlansUrl,
 } from '../core/Endpoints.ts';
 import { catalogPageSize, searchLimit, similarLimit } from '../core/AppConfig.ts';
+import { isStackedPlan } from '../core/ResumePlan.ts';
 import { rankSimilarCandidates } from '../core/SimilarScore.ts';
 import { selectContinueWatching } from '../core/WatchProgressSort.ts';
 
@@ -125,6 +127,7 @@ interface CatalogPageWire {
 export interface ContinueWatchingEntry {
   progress: WatchProgress;
   work: Work;
+  stackCount?: number;
 }
 
 /**
@@ -415,29 +418,84 @@ export function listWatchProgress(): Promise<ApiResult<WatchProgress[]>> {
   return getPlayarrClient().getJson<WatchProgress[]>(playbackProgressListUrl());
 }
 
+/** `GET /api/v1/playback/resume-plans`: series that currently need a resume choice. */
+export function listResumePlans(): Promise<ApiResult<ResumePlan[]>> {
+  return getPlayarrClient().getJson<ResumePlan[]>(playbackResumePlansUrl());
+}
+
 /**
  * The Home screen's continue-watching rail (brief 4.8 / 4.12): lists
- * `GET /api/v1/playback/progress`, selects/dedupes/caps it via
- * `core/WatchProgressSort.ts#selectContinueWatching`, then hydrates each
- * surviving row's `Work` via `getWorkDetail`. A row whose work has since
- * become inaccessible (a restricted library silently dropping it, a
- * deleted title, ...) is quietly skipped rather than failing the whole
- * rail -- an empty (or shorter) result is a legitimate policy outcome here,
- * never a bug.
+ * `GET /api/v1/playback/progress` and `GET /api/v1/playback/resume-plans`,
+ * selects/dedupes/caps it via `core/WatchProgressSort.ts#selectContinueWatching`,
+ * then hydrates each surviving row's `Work` via `getWorkDetail`. A row whose work
+ * has since become inaccessible (a restricted library silently dropping it, a
+ * deleted title, ...) is quietly skipped rather than failing the whole rail --
+ * an empty (or shorter) result is a legitimate policy outcome here, never a bug.
  */
 export async function getContinueWatching(): Promise<ApiResult<ContinueWatchingEntry[]>> {
-  const progressResult = await getPlayarrClient().getJson<WatchProgress[]>(playbackProgressListUrl());
+  const results = await Promise.all([
+    getPlayarrClient().getJson<WatchProgress[]>(playbackProgressListUrl()),
+    listResumePlans(),
+  ]);
+  const progressResult = results[0];
+  const plansResult = results[1];
   if (progressResult.kind !== 'ok') {
     return progressResult;
   }
 
+  const stackedBySeries = new Map<string, ResumePlan>();
+  if (plansResult.kind === 'ok') {
+    for (const plan of plansResult.value) {
+      if (isStackedPlan(plan)) {
+        stackedBySeries.set(plan.series_work_id, plan);
+      }
+    }
+  }
+
   const selected = selectContinueWatching(progressResult.value, MAX_CONTINUE_WATCHING_ENTRIES);
   const entries: ContinueWatchingEntry[] = [];
+  const seenWorkIds = new Set<string>();
 
   for (const progress of selected) {
     const detailResult = await getWorkDetail(progress.work_id);
     if (detailResult.kind === 'ok') {
-      const entry: ContinueWatchingEntry = { progress: progress, work: detailResult.value.work };
+      seenWorkIds.add(progress.work_id);
+      const stackedPlan = stackedBySeries.get(progress.work_id);
+      const entry: ContinueWatchingEntry = {
+        progress: progress,
+        work: detailResult.value.work,
+        stackCount: stackedPlan !== undefined ? stackedPlan.options.length : 0,
+      };
+      entries.push(entry);
+    }
+  }
+
+  const stackedEntries: ResumePlan[] = [];
+  stackedBySeries.forEach((plan: ResumePlan, seriesId: string): void => {
+    if (!seenWorkIds.has(seriesId)) {
+      stackedEntries.push(plan);
+    }
+  });
+  for (const plan of stackedEntries) {
+    if (entries.length >= MAX_CONTINUE_WATCHING_ENTRIES) {
+      break;
+    }
+    const detailResult = await getWorkDetail(plan.series_work_id);
+    if (detailResult.kind === 'ok') {
+      const target = plan.target;
+      const syntheticProgress: WatchProgress = {
+        work_id: plan.series_work_id,
+        media_file_id: target !== undefined && target !== null ? target.media_file_id : '',
+        position_ms: target !== undefined && target !== null ? target.position_ms : 0,
+        duration_ms: target !== undefined && target !== null ? target.duration_ms : 0,
+        status: 'part_watched',
+        updated_at: '',
+      };
+      const entry: ContinueWatchingEntry = {
+        progress: syntheticProgress,
+        work: detailResult.value.work,
+        stackCount: plan.options.length,
+      };
       entries.push(entry);
     }
   }
