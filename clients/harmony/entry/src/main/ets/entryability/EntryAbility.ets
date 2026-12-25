@@ -36,7 +36,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 
-import { bootstrapAppContainer } from '../AppContainer';
+import { bootstrapAppContainer, setLiveEventsActive } from '../AppContainer';
 import { initSandbox, cleanupStaleSandboxFiles } from '../util/Sandbox';
 import { downloadEngine } from '../download/DownloadEngine';
 import { logError } from '../util/Log';
@@ -89,9 +89,11 @@ export default class EntryAbility extends UIAbility {
 
   onForeground(): void {
     hilog.info(LOG_DOMAIN, LOG_TAG, '%{public}s', 'onForeground');
+    setLiveEventsActive(true);
   }
 
   onBackground(): void {
     hilog.info(LOG_DOMAIN, LOG_TAG, '%{public}s', 'onBackground');
+    setLiveEventsActive(false);
   }
 }

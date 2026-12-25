@@ -264,3 +264,116 @@ export async function sendHttpRequest(url: string, options: HttpRequestOptions):
     client.destroy();
   }
 }
+
+export interface StreamingHttpHandle {
+  cancel(): void;
+}
+
+export interface StreamingHttpCallbacks {
+  onHeaders(status: number, contentType: string | null): void;
+  onChunk(bytes: ArrayBuffer): void;
+  onEnd(cleanClose: boolean): void;
+}
+
+class ManagedStreamingHttpHandle implements StreamingHttpHandle {
+  private readonly onCancel: () => void;
+
+  constructor(onCancel: () => void) {
+    this.onCancel = onCancel;
+  }
+
+  cancel(): void {
+    this.onCancel();
+  }
+}
+
+/**
+ * Opens a long-lived streaming GET request (for `GET /api/v1/events` SSE)
+ * using `@kit.NetworkKit`'s `requestInStream`. Each call owns its own
+ * `http.createHttp()` instance and destroys it on end or cancel.
+ */
+export function openStreamingGetRequest(
+  url: string,
+  headers: Map<string, string>,
+  timeoutMs: number,
+  callbacks: StreamingHttpCallbacks
+): StreamingHttpHandle {
+  const client = http.createHttp();
+  let closed = false;
+  let headersDelivered = false;
+
+  const finish = (cleanClose: boolean): void => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    try {
+      client.off('headersReceive');
+      client.off('dataReceive');
+      client.off('dataEnd');
+    } catch {
+      // Ignore unsubscribe errors during teardown.
+    }
+    client.destroy();
+    callbacks.onEnd(cleanClose);
+  };
+
+  client.on('headersReceive', (headerObj: Object): void => {
+    if (closed || headersDelivered) {
+      return;
+    }
+    headersDelivered = true;
+    const headerMap = toHeaderMap(headerObj);
+    const contentType = findHeader(headerMap, 'content-type');
+    callbacks.onHeaders(200, contentType);
+  });
+
+  client.on('dataReceive', (chunk: ArrayBuffer): void => {
+    if (closed) {
+      return;
+    }
+    callbacks.onChunk(chunk);
+  });
+
+  client.on('dataEnd', (): void => {
+    finish(true);
+  });
+
+  const options: http.HttpRequestOptions = {
+    method: http.RequestMethod.GET,
+    header: toHeaderObject(headers),
+    expectDataType: http.HttpDataType.ARRAY_BUFFER,
+    connectTimeout: timeoutMs,
+    readTimeout: timeoutMs,
+  };
+
+  client.requestInStream(url, options).then((statusCode: number): void => {
+    if (closed) {
+      return;
+    }
+    if (!headersDelivered) {
+      headersDelivered = true;
+      callbacks.onHeaders(Number(statusCode), null);
+    } else if (Number(statusCode) !== 200) {
+      callbacks.onHeaders(Number(statusCode), null);
+    }
+    finish(Number(statusCode) === 200);
+  }).catch((): void => {
+    finish(false);
+  });
+
+  return new ManagedStreamingHttpHandle((): void => {
+    if (closed) {
+      return;
+    }
+    closed = true;
+    try {
+      client.off('headersReceive');
+      client.off('dataReceive');
+      client.off('dataEnd');
+    } catch {
+      // Ignore unsubscribe errors during teardown.
+    }
+    client.destroy();
+  });
+}

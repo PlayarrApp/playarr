@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Windows.ApplicationModel;
 using Windows.Storage;
 using Playarr.Core.Auth;
+using Playarr.Core.Events;
 using Playarr.Core.Models;
 using Playarr.Core.Networking;
 using Playarr.Xbox.Services;
@@ -64,6 +65,8 @@ namespace Playarr.Xbox
 
         private IPlayarrApiClient _apiClient = null!;
         private DeviceFlowClient _deviceFlowClient = null!;
+        private LiveEventsCoordinator? _liveEvents;
+        private bool _appActive = true;
         private Uri _serverUrl;
         private string _serverAddress;
         private PairingState _pairingState = PairingState.SignedOut;
@@ -78,6 +81,9 @@ namespace Playarr.Xbox
 
         /// <summary>The typed Playarr API client, rebuilt whenever <see cref="ServerUrl"/> changes.</summary>
         public IPlayarrApiClient ApiClient => _apiClient;
+
+        /// <summary>Per-account live events subscription (<c>GET /api/v1/events</c>).</summary>
+        public LiveEventsCoordinator LiveEvents => _liveEvents!;
 
         public PairingState PairingState
         {
@@ -238,6 +244,8 @@ namespace Playarr.Xbox
                     cancellationToken).ConfigureAwait(false);
                 await _serverGroupStore.RecordSuccessAsync(TrimTrailingSlash(ServerUrl), DateTimeOffset.UtcNow, cancellationToken).ConfigureAwait(false);
                 PairingState = PairingState.SignedIn;
+                _liveEvents?.Reset();
+                SyncLiveEvents();
             }
             catch (OperationCanceledException)
             {
@@ -314,6 +322,8 @@ namespace Playarr.Xbox
                 await _tokenStore.StoreSessionAsync(session, cancellationToken).ConfigureAwait(false);
 
                 PairingState = PairingState.SignedIn;
+                _liveEvents?.Reset();
+                SyncLiveEvents();
             }
             catch (OperationCanceledException)
             {
@@ -333,12 +343,25 @@ namespace Playarr.Xbox
         public void SignOut()
         {
             PairingState = PairingState.SignedOut;
+            _liveEvents?.Stop();
 
             // Fire-and-forget: PasswordVaultTokenStore's clear is a local,
             // fast, non-blocking operation, and every caller of SignOut
             // treats the state transition above as the observable effect --
             // nobody awaits SignOut() to know the vault entry is gone.
             _ = _tokenStore.ClearSessionAsync();
+        }
+
+        /// <summary>Updates live-event subscription activity on app suspend/resume.</summary>
+        public void SetLiveEventsActive(bool active)
+        {
+            _appActive = active;
+            SyncLiveEvents();
+        }
+
+        private void SyncLiveEvents()
+        {
+            _liveEvents?.SetActive(_appActive && PairingState == PairingState.SignedIn);
         }
 
         /// <summary>
@@ -426,6 +449,15 @@ namespace Playarr.Xbox
         {
             _apiClient = BuildApiClient(ServerUrl);
             _deviceFlowClient = new DeviceFlowClient(ServerUrl, clientPlatform: ClientPlatform.Xbox);
+            var transport = new HttpLiveEventsTransport(ServerUrl, _tokenStore);
+            if (_liveEvents == null)
+            {
+                _liveEvents = new LiveEventsCoordinator(transport, LiveBackoff.TvPollIntervalMs);
+            }
+            else
+            {
+                _liveEvents.UpdateTransport(transport, resetCursor: true);
+            }
         }
 
         private IPlayarrApiClient BuildApiClient(Uri baseUrl)

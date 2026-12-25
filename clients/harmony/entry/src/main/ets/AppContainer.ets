@@ -82,6 +82,7 @@ import type { ThemeOverride } from './auth/SettingsStore';
 import { ServerDirectory } from './auth/ServerDirectory';
 import { SessionManager } from './auth/SessionManager';
 import { PlayarrClient } from './net/PlayarrClient';
+import { LiveEventsService } from './net/LiveEventsService';
 import { DeviceAuthService } from './auth/DeviceAuthService';
 import { installDeviceProfileService, DEVICE_PROFILE_STORAGE_KEY } from './device/DeviceProfileService';
 
@@ -89,6 +90,7 @@ let serverDirectoryInstance: ServerDirectory | null = null;
 let sessionManagerInstance: SessionManager | null = null;
 let playarrClientInstance: PlayarrClient | null = null;
 let deviceAuthServiceInstance: DeviceAuthService | null = null;
+let liveEventsServiceInstance: LiveEventsService | null = null;
 
 /**
  * The `clientPlatform` wire name to boot with: the `DeviceProfile`
@@ -119,15 +121,18 @@ export async function bootstrapAppContainer(context: common.Context, windowStage
   const session = new SessionManager(directory, clientPlatform);
   const client = new PlayarrClient(directory, session, clientPlatform);
   const deviceAuth = new DeviceAuthService(client, directory, session);
+  const liveEvents = new LiveEventsService(directory, session, clientPlatform, clientPlatform.indexOf('tv') !== -1);
 
   serverDirectoryInstance = directory;
   sessionManagerInstance = session;
   playarrClientInstance = client;
   deviceAuthServiceInstance = deviceAuth;
+  liveEventsServiceInstance = liveEvents;
 
   await directory.initialize();
   await session.initialize();
   session.startProactiveRefreshTimer();
+  liveEvents.setActive(session.getAccessToken() !== null);
 }
 
 function requireInstance<T>(instance: T | null, accessorName: string): T {
@@ -157,6 +162,18 @@ export function getPlayarrClient(): PlayarrClient {
  * `auth/DeviceAuthService.ets` itself. */
 export function getDeviceAuthService(): DeviceAuthService {
   return requireInstance(deviceAuthServiceInstance, 'getDeviceAuthService');
+}
+
+/** The single `LiveEventsService` instance used for `/api/v1/events` push updates. */
+export function getLiveEventsService(): LiveEventsService {
+  return requireInstance(liveEventsServiceInstance, 'getLiveEventsService');
+}
+
+/** Safe lifecycle hook for `EntryAbility#onForeground` / `onBackground`. */
+export function setLiveEventsActive(active: boolean): void {
+  if (liveEventsServiceInstance !== null) {
+    liveEventsServiceInstance.setActive(active);
+  }
 }
 
 /** Settings > Appearance > Colour theme, kept for the next start (web keeps it in storage). Pages may not

@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct PlayarrTVApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var environment = TVAppEnvironment()
     @State private var displayPreferences = TVDisplayPreferences()
 
@@ -14,6 +15,9 @@ struct PlayarrTVApp: App {
                 .environment(environment)
                 .environment(displayPreferences)
                 .preferredColorScheme(TVParityLaunch.theme ?? displayPreferences.colorScheme)
+                .onChange(of: scenePhase) { _, newPhase in
+                    environment.setLiveEventsActive(newPhase == .active)
+                }
                 // A parity capture shows the settled screen: no animation frame (focus fades, drawer slides, text opacity) may be
                 // caught part-way, which moved glyph edges by one level between two identical runs.
                 .transaction { transaction in

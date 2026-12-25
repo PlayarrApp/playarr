@@ -792,12 +792,15 @@
     <Timer id="browseKeyArtTimer" duration="0.5" repeat="false" />
     <!-- Delay Home hero detail hydration until remote focus settles on a work. -->
     <Timer id="homeHeroDetailTimer" duration="0.35" repeat="false" />
+    <!-- 60s TV fallback poll for /api/v1/events (roUrlTransfer has no streaming HTTPS SSE reader). -->
+    <Timer id="liveEventsTimer" duration="60" repeat="true" />
   </children>
   <script type="text/brightscript" uri="pkg:/source/Fonts.brs" />
   <script type="text/brightscript" uri="pkg:/source/Theme.brs" />
   <script type="text/brightscript" uri="pkg:/source/Config.brs" />
   <script type="text/brightscript" uri="pkg:/source/Storage.brs" />
   <script type="text/brightscript" uri="pkg:/source/Api.brs" />
+  <script type="text/brightscript" uri="pkg:/source/LiveEvents.brs" />
   <script type="text/brightscript" uri="pkg:/source/DeviceCaps.brs" />
   <script type="text/brightscript" uri="pkg:/source/PairingPrefs.brs" />
   <script type="text/brightscript" uri="pkg:/components/Pages.brs" />

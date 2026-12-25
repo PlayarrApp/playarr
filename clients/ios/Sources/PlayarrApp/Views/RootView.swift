@@ -234,6 +234,7 @@ struct RootView: View {
             await updateViewModel.checkForUpdate()
         }
         .onChange(of: scenePhase) { _, newPhase in
+            environment.setLiveEventsActive(newPhase == .active)
             guard newPhase == .active else { return }
             Task { await updateViewModel.checkForUpdate() }
             environment.downloadRepository.sweepExpiredDownloads()
