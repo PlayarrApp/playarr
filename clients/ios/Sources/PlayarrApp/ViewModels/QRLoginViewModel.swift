@@ -94,9 +94,9 @@ public final class QRLoginViewModel {
     }
 
     /// Extra grace seconds after displayed code expiry so a last-second claim still lands.
-    public static let claimRedemptionGrace: TimeInterval = 30
+    public nonisolated static let claimRedemptionGrace: TimeInterval = 30
     /// Caps the on-screen countdown to 5 minutes, matching web and Android.
-    public static let maxDisplayedLifetimeSeconds = 5 * 60
+    public nonisolated static let maxDisplayedLifetimeSeconds = 5 * 60
 
     public private(set) var mode: Mode = .password
     public private(set) var state: State = .idle
@@ -204,7 +204,7 @@ public final class QRLoginViewModel {
         pairingTask = nil
     }
 
-    public static func displayedVerificationURI(for uri: String) -> String {
+    public nonisolated static func displayedVerificationURI(for uri: String) -> String {
         let trimmed = uri.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let url = URL(string: trimmed), url.host != nil else {
             return "https://playarr.app/link"
@@ -212,11 +212,11 @@ public final class QRLoginViewModel {
         return trimmed
     }
 
-    public static func displayedLifetimeSeconds(for code: DeviceCodeResponse) -> Int {
+    public nonisolated static func displayedLifetimeSeconds(for code: DeviceCodeResponse) -> Int {
         min(maxDisplayedLifetimeSeconds, max(1, Int(code.expiresIn)))
     }
 
-    public static func formatCountdown(_ totalSeconds: Int) -> String {
+    public nonisolated static func formatCountdown(_ totalSeconds: Int) -> String {
         let clamped = max(0, totalSeconds)
         let minutes = clamped / 60
         let seconds = clamped % 60
