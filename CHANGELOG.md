@@ -1040,6 +1040,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Shared TV UI (`@playarr-tv/ui-tv`, used by the VIDAA fallback app) now renders server-computed `/api/v1/home/rails` shelves with an automatic `/api/v1/catalog` fallback when the endpoint returns 404 or empty. (mo-1e9ak5, 29.245)
+- Fire TV Vega and Xbox Home now fall back cleanly to recent catalog rails when `/api/v1/home/rails` returns 404 or empty; Xbox also forwards the caller's UI language and decodes `library`, `title_key`, `total`, and `lang`. (mo-1e9ak5, 29.245)
+- Harmony `getHomeRails` now accepts an optional `lang` query parameter and Home counts server rail items toward its empty-page check. (mo-1e9ak5, 29.245)
 - Show server-negotiated dub tracks with consistent language, codec, and channel-layout labels in the audio picker across Apple TV, iOS, HarmonyOS, and Xbox, and renegotiate playback when selecting a dub track on Apple TV (`mo-iy9mui`, `30.196`).
 - Clients (iOS, Apple TV, Harmony, Xbox and Roku): add `/api/v1/events` live event subscriptions with SSE frame parsing, `Last-Event-ID` cursor resume, jittered 1–30 s reconnect backoff, unsupported-server detection, invalidation mapping and foreground/sign-in lifecycle wiring; Roku documents its `roUrlTransfer` streaming limitation and runs the 60 s TV fallback poll (`mo-1f0deg`, `26.276`).
 - Android (mobile and TV): verify PIN-protected saved profiles via `/api/v1/users/profiles/{id}/verify-pin` before locking or leaving the current profile, reusing the verified PIN to unlock lease-gated sessions when needed (`mo-lcwdms`, `31.110`).

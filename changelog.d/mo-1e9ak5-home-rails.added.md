@@ -1,3 +1,0 @@
-- Shared TV UI (`@playarr-tv/ui-tv`, used by the VIDAA fallback app) now renders server-computed `/api/v1/home/rails` shelves with an automatic `/api/v1/catalog` fallback when the endpoint returns 404 or empty. (mo-1e9ak5, 29.245)
-- Fire TV Vega and Xbox Home now fall back cleanly to recent catalog rails when `/api/v1/home/rails` returns 404 or empty; Xbox also forwards the caller's UI language and decodes `library`, `title_key`, `total`, and `lang`. (mo-1e9ak5, 29.245)
-- Harmony `getHomeRails` now accepts an optional `lang` query parameter and Home counts server rail items toward its empty-page check. (mo-1e9ak5, 29.245)
