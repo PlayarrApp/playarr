@@ -301,6 +301,8 @@ internal data class CalendarActionsState(
     /** Local watchlist overrides keyed by snapshot; absent means "as the server said". */
     val listed: Map<TitleSnapshot, Boolean> = emptyMap(),
     val busy: Set<TitleSnapshot> = emptySet(),
+    /** Per-snapshot errors so a failure on one entry does not show under another entry. */
+    val errors: Map<TitleSnapshot, PlayarrMessage> = emptyMap(),
     val error: PlayarrMessage? = null,
 )
 
@@ -308,30 +310,56 @@ internal class CalendarActionsHolder(
     private val scope: CoroutineScope,
     private val repository: CalendarRepository,
     private val failureMessage: (PlayarrError) -> PlayarrMessage = ::calendarFailure,
+    private val onChanged: () -> Unit = {},
 ) {
     private val _state = MutableStateFlow(CalendarActionsState())
     val state: StateFlow<CalendarActionsState> = _state.asStateFlow()
 
-    fun request(snapshot: TitleSnapshot) = run(snapshot) {
-        when (val result = runCatchingPlayarr { repository.requestTitle(snapshot) }) {
-            is PlayarrResult.Success -> _state.update { it.copy(requested = it.requested + snapshot) }
-            is PlayarrResult.Failure -> _state.update { it.copy(error = failureMessage(result.error)) }
+    fun request(snapshot: TitleSnapshot) {
+        if (snapshot in _state.value.requested) return
+        run(snapshot) {
+            when (val result = runCatchingPlayarr { repository.requestTitle(snapshot) }) {
+                is PlayarrResult.Success -> {
+                    _state.update { it.copy(requested = it.requested + snapshot) }
+                    onChanged()
+                }
+                is PlayarrResult.Failure -> {
+                    val message = failureMessage(result.error)
+                    _state.update { it.copy(errors = it.errors + (snapshot to message), error = message) }
+                }
+            }
         }
     }
 
     /** Flips the watchlist for [snapshot]; [currentlyListed] is the state the reader is looking at. */
     fun toggleWatchlist(snapshot: TitleSnapshot, currentlyListed: Boolean) = run(snapshot) {
         when (val result = runCatchingPlayarr { repository.setWatchlisted(snapshot, !currentlyListed) }) {
-            is PlayarrResult.Success -> _state.update { it.copy(listed = it.listed + (snapshot to !currentlyListed)) }
-            is PlayarrResult.Failure -> _state.update { it.copy(error = failureMessage(result.error)) }
+            is PlayarrResult.Success -> {
+                _state.update { it.copy(listed = it.listed + (snapshot to !currentlyListed)) }
+                onChanged()
+            }
+            is PlayarrResult.Failure -> {
+                val message = failureMessage(result.error)
+                _state.update { it.copy(errors = it.errors + (snapshot to message), error = message) }
+            }
         }
     }
 
-    fun clearError() = _state.update { it.copy(error = null) }
+    fun clearError(snapshot: TitleSnapshot? = null) = _state.update { state ->
+        if (snapshot == null) {
+            state.copy(errors = emptyMap(), error = null)
+        } else {
+            val remaining = state.errors - snapshot
+            state.copy(errors = remaining, error = remaining.values.lastOrNull())
+        }
+    }
 
     private fun run(snapshot: TitleSnapshot, block: suspend () -> Unit) {
         if (snapshot in _state.value.busy) return
-        _state.update { it.copy(busy = it.busy + snapshot, error = null) }
+        _state.update { state ->
+            val remaining = state.errors - snapshot
+            state.copy(busy = state.busy + snapshot, errors = remaining, error = remaining.values.lastOrNull())
+        }
         scope.launch {
             try {
                 block()
@@ -356,7 +384,7 @@ internal class CalendarViewModel @Inject constructor(
         initialUrlState = savedState.get<String>(QUERY_KEY)?.let(::parseCalendarQuery),
     )
     val subscription = CalendarSubscriptionHolder(viewModelScope, repository)
-    val actions = CalendarActionsHolder(viewModelScope, repository)
+    val actions = CalendarActionsHolder(viewModelScope, repository, onChanged = calendar::refresh)
 
     init {
         calendar.load()

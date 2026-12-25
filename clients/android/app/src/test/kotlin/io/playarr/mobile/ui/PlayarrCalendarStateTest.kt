@@ -252,7 +252,90 @@ class PlayarrCalendarStateTest {
         val actions = CalendarActionsHolder(scope, repo, message)
         actions.request(snapshot)
         assertNotNull(actions.state.value.error)
+        assertNotNull(actions.state.value.errors[snapshot])
         assertFalse(snapshot in actions.state.value.requested)
+    }
+
+    @Test
+    fun `request and watchlist failures are scoped per snapshot and cleared cleanly`() {
+        val other = TitleSnapshot(kind = "movie", title = "Test Movie B", year = 2026)
+        val repo = FakeCalendarRepository().apply { failure = IOException("offline") }
+        var refreshed = 0
+        val actions = CalendarActionsHolder(scope, repo, message, onChanged = { refreshed++ })
+
+        actions.toggleWatchlist(snapshot, currentlyListed = false)
+        assertNotNull(actions.state.value.errors[snapshot])
+        assertNull(actions.state.value.errors[other])
+        assertNull(actions.state.value.listed[snapshot])
+        assertEquals(0, refreshed)
+
+        actions.clearError(snapshot)
+        assertNull(actions.state.value.errors[snapshot])
+        assertNull(actions.state.value.error)
+
+        repo.failure = null
+        actions.request(snapshot)
+        actions.request(snapshot)
+        assertEquals(listOf(snapshot), repo.requested)
+        assertEquals(1, refreshed)
+
+        actions.toggleWatchlist(other, currentlyListed = false)
+        assertEquals(true, actions.state.value.listed[other])
+        assertEquals(2, refreshed)
+    }
+
+    @Test
+    fun `planCalendarActions follows server-computed actions and preserves disabled reasons`() {
+        val base = entry("m1", "2026-10-05", kind = "movie").copy(snapshot = snapshot)
+        val plan = planCalendarActions(
+            base.copy(
+                actions = listOf(
+                    CalendarAction(CalendarAction.REQUEST, enabled = false, reason = "Requests are disabled"),
+                    CalendarAction(CalendarAction.WATCHLIST, enabled = false, reason = "Watchlist unavailable"),
+                ),
+            ),
+        )
+        assertNull(plan.openWorkId)
+        assertNull(plan.play)
+        assertEquals(PlannedRequestAction(enabled = false, reason = "Requests are disabled", requested = false), plan.request)
+        assertEquals(PlannedWatchlistAction(enabled = false, reason = "Watchlist unavailable", listed = false), plan.watchlist)
+        assertEquals(snapshot, plan.snapshot)
+
+        val requested = planCalendarActions(
+            base.copy(
+                actions = listOf(
+                    CalendarAction(CalendarAction.REQUEST, enabled = true, active = true),
+                    CalendarAction(CalendarAction.WATCHLIST, enabled = true, active = true),
+                ),
+            ),
+        )
+        assertEquals(PlannedRequestAction(enabled = false, reason = null, requested = true), requested.request)
+        assertEquals(PlannedWatchlistAction(enabled = true, reason = null, listed = true), requested.watchlist)
+    }
+
+    @Test
+    fun `planItemActions prefers resume over play over first entry for grouped episodes`() {
+        val ep1 = entry("e1", "2026-10-05").copy(
+            seasonNumber = 1,
+            episodeNumber = 1,
+            actions = listOf(
+                CalendarAction(CalendarAction.OPEN, enabled = true, workId = "w1"),
+                CalendarAction(CalendarAction.PLAY, enabled = true, workId = "w1", mediaFileId = "f1"),
+            ),
+        )
+        val ep2 = entry("e2", "2026-10-05").copy(
+            seasonNumber = 1,
+            episodeNumber = 2,
+            actions = listOf(
+                CalendarAction(CalendarAction.OPEN, enabled = true, workId = "w1"),
+                CalendarAction(CalendarAction.RESUME, enabled = true, workId = "w1", mediaFileId = "f2", positionMs = 5000),
+            ),
+        )
+        val group = CalendarItem.Series(key = "s1", title = "Sample Series 1", entries = listOf(ep1, ep2), codes = "S01E01–E02")
+        val (plan, target) = planItemActions(group)
+        assertEquals("e2", target.id)
+        assertEquals(PlannedPlayAction(mediaFileId = "f2", resume = true), plan.play)
+        assertEquals("w1", plan.openWorkId)
     }
 
     @Test

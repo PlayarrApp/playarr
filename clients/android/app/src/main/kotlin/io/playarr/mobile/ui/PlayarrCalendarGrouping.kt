@@ -1,8 +1,93 @@
 package io.playarr.mobile.ui
 
+import io.playarr.shared.data.model.CalendarAction
 import io.playarr.shared.data.model.CalendarEntry
 import io.playarr.shared.data.model.CalendarMediaKind
+import io.playarr.shared.data.model.TitleSnapshot
 import java.time.ZoneId
+
+/** Resolved playback action from the server's calendar actions. */
+internal data class PlannedPlayAction(
+    val mediaFileId: String,
+    val resume: Boolean,
+)
+
+/** Resolved request action from the server's calendar actions. */
+internal data class PlannedRequestAction(
+    val enabled: Boolean,
+    val reason: String?,
+    val requested: Boolean,
+)
+
+/** Resolved watchlist action from the server's calendar actions. */
+internal data class PlannedWatchlistAction(
+    val enabled: Boolean,
+    val reason: String?,
+    val listed: Boolean,
+)
+
+/** Server-computed actions for one calendar entry (mirror of web `CalendarActionPlan`). */
+internal data class CalendarActionPlan(
+    val openWorkId: String?,
+    val play: PlannedPlayAction?,
+    val request: PlannedRequestAction?,
+    val watchlist: PlannedWatchlistAction?,
+    val snapshot: TitleSnapshot?,
+)
+
+/**
+ * Resolves the actions for [entry] solely from what the server computed for the signed-in user.
+ * Nothing is inferred from library state: an absent action is not offered, and disabled actions
+ * keep their server-supplied reason.
+ */
+internal fun planCalendarActions(entry: CalendarEntry): CalendarActionPlan {
+    val open = entry.action(CalendarAction.OPEN)
+    val resume = entry.action(CalendarAction.RESUME)
+    val play = entry.action(CalendarAction.PLAY)
+    val request = entry.action(CalendarAction.REQUEST)
+    val watchlist = entry.action(CalendarAction.WATCHLIST)
+    val playable = listOfNotNull(resume, play)
+        .firstOrNull { it.enabled && !it.mediaFileId.isNullOrBlank() }
+    val openWorkId = open?.takeIf { it.enabled }?.workId?.takeIf(String::isNotBlank)
+    return CalendarActionPlan(
+        openWorkId = openWorkId,
+        play = playable?.let {
+            PlannedPlayAction(
+                mediaFileId = it.mediaFileId.orEmpty(),
+                resume = it.action == CalendarAction.RESUME,
+            )
+        },
+        request = request?.let {
+            PlannedRequestAction(
+                enabled = it.enabled && !it.active,
+                reason = it.reason?.takeIf(String::isNotBlank),
+                requested = it.active,
+            )
+        },
+        watchlist = watchlist?.let {
+            PlannedWatchlistAction(
+                enabled = it.enabled,
+                reason = it.reason?.takeIf(String::isNotBlank),
+                listed = it.active,
+            )
+        },
+        snapshot = entry.snapshot,
+    )
+}
+
+/**
+ * Actions for [item] and the entry they target. For a grouped series day, an episode with progress
+ * (`resume`) wins, otherwise the earliest playable episode, otherwise the first entry.
+ */
+internal fun planItemActions(item: CalendarItem): Pair<CalendarActionPlan, CalendarEntry> = when (item) {
+    is CalendarItem.Single -> planCalendarActions(item.entry) to item.entry
+    is CalendarItem.Series -> {
+        val candidates = item.entries.map { planCalendarActions(it) to it }
+        candidates.firstOrNull { it.first.play?.resume == true }
+            ?: candidates.firstOrNull { it.first.play != null }
+            ?: candidates.first()
+    }
+}
 
 /** One calendar row: a standalone entry, or episodes of one series released together. */
 internal sealed interface CalendarItem {

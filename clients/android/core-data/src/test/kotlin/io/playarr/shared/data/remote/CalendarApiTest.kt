@@ -202,4 +202,72 @@ class CalendarApiTest {
         assertNull(entry("2026-10-05T00:00:00Z").releaseAt)
         assertEquals(Instant.parse("2026-10-05T01:00:00Z"), entry("2026-10-05T01:00:00Z").releaseAt)
     }
+
+    @Test
+    fun `request and watchlist endpoints post the server snapshot verbatim`() = runBlocking {
+        val server = MockWebServer()
+        val snapshot = io.playarr.shared.data.model.TitleSnapshot(
+            kind = "movie",
+            title = "Test Movie A",
+            year = 2026,
+            externalRefs = listOf(
+                io.playarr.shared.data.model.ExternalRef(
+                    provider = io.playarr.shared.data.model.ExternalProvider.Tmdb,
+                    externalId = "603",
+                ),
+            ),
+        )
+        val resolvedBody = """
+            {
+              "title": {
+                "title_key": "movie:tmdb:603",
+                "kind": "movie",
+                "title": "Test Movie A",
+                "year": 2026,
+                "external_refs": [{"provider": "tmdb", "external_id": "603"}],
+                "in_watchlist": true
+              },
+              "in_watchlist": true,
+              "actions": []
+            }
+        """.trimIndent()
+        server.enqueue(jsonResponse("""{"status":"requested","provider_instance_id":"inst-1","request_id":"req-1"}"""))
+        server.enqueue(jsonResponse(resolvedBody))
+        server.enqueue(jsonResponse(resolvedBody))
+        server.enqueue(MockResponse().setResponseCode(204))
+        server.start()
+        try {
+            val api = PlayarrHttpClient.create(
+                baseUrlProvider = { server.url("/").toString() },
+                clientPlatform = ClientPlatform.AndroidMobile,
+                clientVersion = "0.0.0",
+                accessTokenProvider = { "token" },
+            )
+            val requestResult = api.requestTitle(snapshot)
+            assertEquals("requested", requestResult.status)
+            assertTrue(api.addToWatchlist(snapshot).inWatchlist)
+            val titleKey = api.resolveTitle(snapshot).title.titleKey
+            assertTrue(api.removeFromWatchlist(titleKey).isSuccessful)
+
+            val req = server.takeRequest()
+            assertEquals("POST", req.method)
+            assertEquals("/api/v1/discover/request", req.path)
+            assertTrue(req.body.readUtf8().contains(""""external_id":"603""""))
+
+            val add = server.takeRequest()
+            assertEquals("POST", add.method)
+            assertEquals("/api/v1/watchlist", add.path)
+            assertTrue(add.body.readUtf8().contains(""""external_id":"603""""))
+
+            val resolve = server.takeRequest()
+            assertEquals("POST", resolve.method)
+            assertEquals("/api/v1/discover/resolve", resolve.path)
+
+            val remove = server.takeRequest()
+            assertEquals("DELETE", remove.method)
+            assertEquals("/api/v1/watchlist/movie:tmdb:603", remove.path)
+        } finally {
+            server.close()
+        }
+    }
 }
