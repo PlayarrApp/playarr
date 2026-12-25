@@ -1341,13 +1341,36 @@ public struct PlaybackAudioTrackOption: Codable, Hashable, Sendable, Identifiabl
     public var label: String
     public var language: String?
     public var codec: String?
+    /// Profile-refined codec name for display (e.g. "DTS-HD MA"); preferred over `codec`.
+    public var codecLabel: String?
     public var channels: Int32?
     public var isDefault: Bool
 
     enum CodingKeys: String, CodingKey {
         case id, label, language, codec, channels
         case streamIndex = "stream_index"
+        case codecLabel = "codec_label"
         case isDefault = "is_default"
+    }
+
+    public init(
+        id: String,
+        streamIndex: Int32,
+        label: String,
+        language: String? = nil,
+        codec: String? = nil,
+        codecLabel: String? = nil,
+        channels: Int32? = nil,
+        isDefault: Bool = false
+    ) {
+        self.id = id
+        self.streamIndex = streamIndex
+        self.label = label
+        self.language = language
+        self.codec = codec
+        self.codecLabel = codecLabel
+        self.channels = channels
+        self.isDefault = isDefault
     }
 }
 

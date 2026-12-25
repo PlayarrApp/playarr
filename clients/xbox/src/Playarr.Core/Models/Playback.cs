@@ -47,9 +47,20 @@ namespace Playarr.Core.Models
     {
         [JsonProperty("id")] public string Id { get; set; } = string.Empty;
 
+        [JsonProperty("stream_index")] public int StreamIndex { get; set; }
+
         [JsonProperty("label")] public string? Label { get; set; }
 
         [JsonProperty("language")] public string? Language { get; set; }
+
+        [JsonProperty("codec")] public string? Codec { get; set; }
+
+        /// <summary>Profile-refined codec name for display (e.g. "DTS-HD MA"); preferred over <see cref="Codec"/>.</summary>
+        [JsonProperty("codec_label")] public string? CodecLabel { get; set; }
+
+        [JsonProperty("channels")] public int? Channels { get; set; }
+
+        [JsonProperty("is_default")] public bool IsDefault { get; set; }
     }
 
     public sealed class PlaybackQualityOption

@@ -11,6 +11,7 @@ import type { ActionItem } from '../design/components/ActionList';
 import { activeColors, toResourceColor } from '../design/Theme';
 import { tv } from '../design/Metrics';
 import type { AudioTrack, SubtitleTrack } from '../core/Types/Playback.ts';
+import { audioTrackLabel } from '../core/TrackLabels';
 import { t } from '../core/Language';
 
 const HEADING_SIZE: number = 14;
@@ -44,7 +45,7 @@ export struct PlayerTracksDrawer {
   private audioActions(): ActionItem[] {
     const items: ActionItem[] = [];
     for (const track of this.audioTracks) {
-      items.push({ id: 'aud:' + track.id, glyph: this.selectedAudioId === track.id ? TICK : '', label: track.label });
+      items.push({ id: 'aud:' + track.id, glyph: this.selectedAudioId === track.id ? TICK : '', label: audioTrackLabel(track) });
     }
     return items;
   }

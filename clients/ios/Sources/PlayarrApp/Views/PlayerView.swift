@@ -625,9 +625,10 @@ struct PlayerView: View {
             case .audio:
                 PlayerPanel(heading: "Audio") {
                     ForEach(viewModel.audioTracks) { track in
+                        let display = AudioTrackLabels.audio(track)
                         PlayerOptionRow(
-                            title: track.label,
-                            detail: [track.language, track.codec].compactMap { $0 }.joined(separator: " · "),
+                            title: display,
+                            detail: display == track.label ? nil : track.label,
                             selected: track.id == (viewModel.selectedAudioTrackID ?? viewModel.audioTracks.first?.id)
                         ) {
                             activeMenu = nil
