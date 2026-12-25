@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Acceptable use policy
+    url: https://playarr.app/legal/acceptable-use
+    about: Playarr connects only to your own self-hosted server. Read our acceptable-use policy before opening a question about content or media sources.

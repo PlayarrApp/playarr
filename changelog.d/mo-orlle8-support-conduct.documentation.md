@@ -1,0 +1,1 @@
+- Add `.github/ISSUE_TEMPLATE/config.yml` linking the acceptable-use policy, add maintainer saved replies in `docs/operations/support-saved-replies.md`, and note in iOS App Store review notes that Playarr connects only to the user's own self-hosted server and reaches no third-party media catalogue or streaming service (`mo-orlle8`, `60.10078`).

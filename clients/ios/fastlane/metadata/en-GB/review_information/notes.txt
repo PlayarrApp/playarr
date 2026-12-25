@@ -1,4 +1,4 @@
-Playarr is a client for a Playarr Server that each user runs themselves. It has no content of its own, and the Playarr project does not provide, host or operate servers for users or reviewers. There is no demonstration server and no review account.
+Playarr is a client for a Playarr Server that each user runs themselves. It has no content of its own, and the Playarr project does not provide, host or operate servers for users or reviewers. There is no demonstration server and no review account. Playarr connects only to the user's own self-hosted server and reaches no third-party media catalogue or streaming service.
 
 On first launch the app asks for the address of the user's own server (Add server). Without a server the app stops at that screen by design. On Apple TV, sign-in uses an on-screen short code that the user approves from a browser on their own server.
 
