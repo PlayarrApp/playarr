@@ -3962,6 +3962,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Documentation
 
+- Add `.github/ISSUE_TEMPLATE/config.yml` linking the acceptable-use policy, add maintainer saved replies in `docs/operations/support-saved-replies.md`, and note in iOS App Store review notes that Playarr connects only to the user's own self-hosted server and reaches no third-party media catalogue or streaming service (`mo-orlle8`, `60.10078`).
 - Record the iOS parity reference-radius blocker and outstanding exporter validation requirements for task 17.484.
 - Correct Sailfish parity acceptance documentation: identify unmeasured layout metadata, missing calendar-link coverage, a full-frame player mask and the required measurement repairs for task 61.10082.
 - Document the provenance-checked selective capture review and merge flow.
