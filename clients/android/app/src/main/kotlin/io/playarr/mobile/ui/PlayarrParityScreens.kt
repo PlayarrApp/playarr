@@ -3032,7 +3032,7 @@ internal class ParitySettingsViewModel @Inject constructor(
         runCatching {
             val profileUserId = tokenStore.currentUserId.first()
                 ?: throw SettingsServerInputException(SettingsServerInputFailure.SignInRequired)
-            val targetUrl = runCatching { normaliseServerUrl(serverUrl) }
+            val targetUrl = runCatching { resolveRelayAddress(serverUrl) }
                 .getOrElse { throw SettingsServerInputException(SettingsServerInputFailure.InvalidUrl) }
             val primaryUrl = normaliseServerUrl(serverConfigStore.baseUrl.first())
             if (targetUrl == primaryUrl) {
@@ -3113,7 +3113,7 @@ internal class ParitySettingsViewModel @Inject constructor(
             }
     }
     fun changeServer(value: String) = viewModelScope.launch {
-        runCatching { normaliseServerUrl(value) }
+        runCatching { resolveRelayAddress(value) }
             .onSuccess { serverConfigStore.setBaseUrl(it); tokenStore.clearCurrent() }
             .onFailure {
                 _message.value = SettingsNotice(

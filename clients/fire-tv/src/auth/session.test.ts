@@ -24,7 +24,14 @@ import {
   type AsyncStorageLike,
 } from '../platform/storage/localStorageShim';
 import type {HostedLinkClaim, HostedLinkCode} from './hostedLink';
-import {commitLinkedSession, completeServerDeviceLink, ensureFireTvAccessToken, publicIpv4RelayUrl} from './session';
+import {
+  commitLinkedSession,
+  completeServerDeviceLink,
+  ensureFireTvAccessToken,
+  probeRelayCandidate,
+  publicIpv4RelayUrl,
+  resolveRelayAddress,
+} from './session';
 
 /** Minimal in-memory stand-in for the real AsyncStorage default export -- same shape `localStorageShim.test.ts` uses. */
 function createFakeAsyncStorage(): AsyncStorageLike {
@@ -77,7 +84,36 @@ const HOSTED_CODE: HostedLinkCode = {
 };
 
 describe('publicIpv4RelayUrl', () => {
-  it('rewrites a public IPv4 address onto the encoded relay hostname, defaulting to the Streamarr port', () => {
+  beforeEach(async () => {
+    await hydrateLocalStorage(createFakeAsyncStorage());
+  });
+
+  afterEach(() => {
+    resetLocalStorageShimForTests();
+  });
+
+  it.each([
+    '11.22.33.44',
+    'http://11.22.33.44',
+    'https://11.22.33.44',
+    '//11.22.33.44',
+    '  11.22.33.44  ',
+  ])('normalises bare public IPv4 form %s to the port-less relay address (443)', (value) => {
+    expect(publicIpv4RelayUrl(value)).toBe('https://v4-11-22-33-44.relay.playarr.app');
+  });
+
+  it.each([
+    ['11.22.33.44:8080', ':8080'],
+    ['http://11.22.33.44:8080', ':8080'],
+    ['https://11.22.33.44:9443', ':9443'],
+    ['//11.22.33.44:8080', ':8080'],
+    ['https://11.22.33.44:443', ':443'],
+    ['v4-11-22-33-44.relay.playarr.app:8484', ':8484'],
+  ])('respects the explicit port typed in %s exactly', (value, port) => {
+    expect(publicIpv4RelayUrl(value)).toBe(`https://v4-11-22-33-44.relay.playarr.app${port}`);
+  });
+
+  it('rewrites a public IPv4 address with an explicit legacy port onto the encoded relay hostname', () => {
     expect(publicIpv4RelayUrl('http://8.8.8.8:8484')).toBe('https://v4-8-8-8-8.relay.playarr.app:8484');
   });
 
@@ -95,6 +131,10 @@ describe('publicIpv4RelayUrl', () => {
     expect(publicIpv4RelayUrl('http://127.0.0.1:8484')).toBe('http://127.0.0.1:8484');
   });
 
+  it('leaves a documentation-range IPv4 address unchanged', () => {
+    expect(publicIpv4RelayUrl('http://203.0.113.10:8484')).toBe('http://203.0.113.10:8484');
+  });
+
   it('leaves a hostname (not a bare IPv4 literal) unchanged', () => {
     expect(publicIpv4RelayUrl('https://streamarr.example.test')).toBe('https://streamarr.example.test');
   });
@@ -106,6 +146,97 @@ describe('publicIpv4RelayUrl', () => {
 
   it('returns the original value unchanged for an unparseable input', () => {
     expect(publicIpv4RelayUrl('not a url at all::')).toBe('not a url at all::');
+  });
+});
+
+describe('resolveRelayAddress (443 then 8484 fallback)', () => {
+  const BARE = 'https://v4-11-22-33-44.relay.playarr.app';
+  const only = (...answering: string[]) => jest.fn(async (url: string) => answering.includes(url));
+
+  beforeEach(async () => {
+    await hydrateLocalStorage(createFakeAsyncStorage());
+  });
+
+  afterEach(() => {
+    resetLocalStorageShimForTests();
+  });
+
+  it('tries 443 first and keeps it when it answers', async () => {
+    const probe = only(BARE);
+    expect(await resolveRelayAddress('11.22.33.44', {probe})).toBe(BARE);
+    expect(probe.mock.calls.map((call) => call[0])).toEqual([BARE]);
+  });
+
+  it('falls back to 8484 when 443 does not answer, trying 443 first', async () => {
+    const probe = only(`${BARE}:8484`);
+    expect(await resolveRelayAddress('11.22.33.44', {probe})).toBe(`${BARE}:8484`);
+    expect(probe.mock.calls.map((call) => call[0])).toEqual([BARE, `${BARE}:8484`]);
+  });
+
+  it('keeps the path when falling back', async () => {
+    const probe = only(`${BARE}:8484/base`);
+    expect(await resolveRelayAddress('http://11.22.33.44/base', {probe})).toBe(`${BARE}:8484/base`);
+  });
+
+  it('returns the 443 address when neither port answers without persisting', async () => {
+    const probe = only();
+    expect(await resolveRelayAddress('11.22.33.44', {probe})).toBe(BARE);
+    expect(probe).toHaveBeenCalledTimes(2);
+    expect(publicIpv4RelayUrl('11.22.33.44')).toBe(BARE);
+  });
+
+  it('persists the working 8484 port: later calls, sync and async, go straight there', async () => {
+    await resolveRelayAddress('11.22.33.44', {probe: only(`${BARE}:8484`)});
+    const probe = only();
+    expect(await resolveRelayAddress('11.22.33.44', {probe})).toBe(`${BARE}:8484`);
+    expect(probe).not.toHaveBeenCalled();
+    expect(publicIpv4RelayUrl('11.22.33.44')).toBe(`${BARE}:8484`);
+    expect(publicIpv4RelayUrl(BARE)).toBe(`${BARE}:8484`);
+  });
+
+  it('persists a working 443 and never probes again', async () => {
+    await resolveRelayAddress('11.22.33.44', {probe: only(BARE)});
+    const probe = only();
+    expect(await resolveRelayAddress('11.22.33.44', {probe})).toBe(BARE);
+    expect(probe).not.toHaveBeenCalled();
+  });
+
+  it.each(['11.22.33.44:8080', '11.22.33.44:8484', 'https://11.22.33.44:443'])(
+    'respects an explicit port exactly and never probes: %s',
+    async (value) => {
+      const probe = only();
+      expect(await resolveRelayAddress(value, {probe})).toBe(publicIpv4RelayUrl(value));
+      expect(probe).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(['192.168.1.20', 'http://192.168.1.20:8484', 'http://localhost:8484', 'http://203.0.113.10'])(
+    'leaves local and private address %s unchanged and unprobed',
+    async (value) => {
+      const probe = only();
+      expect(await resolveRelayAddress(value, {probe})).toBe(value);
+      expect(probe).not.toHaveBeenCalled();
+    }
+  );
+});
+
+describe('probeRelayCandidate', () => {
+  it('requests /api/system/version and is true only for an OK answer', async () => {
+    const urls: string[] = [];
+    const ok = async (request: Request) => {
+      urls.push(request.url);
+      return new Response('{}', {status: 200});
+    };
+    expect(await probeRelayCandidate('https://h.example.com:8484/', ok)).toBe(true);
+    expect(urls).toEqual(['https://h.example.com:8484/api/system/version']);
+    expect(await probeRelayCandidate('https://h.example.com', async () => new Response('', {status: 404}))).toBe(false);
+    expect(await probeRelayCandidate('https://h.example.com', async () => { throw new TypeError('refused'); })).toBe(false);
+  });
+
+  it('gives up after the timeout', async () => {
+    const hang = (request: Request) =>
+      new Promise<Response>((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('aborted'))));
+    expect(await probeRelayCandidate('https://h.example.com', hang, 20)).toBe(false);
   });
 });
 

@@ -41,23 +41,55 @@ import {APP_CONFIG} from '../config/appConfig';
 import type {HostedLinkClaim, HostedLinkCode} from './hostedLink';
 
 // ---------------------------------------------------------------------
-// publicIpv4RelayUrl -- ported from clients/tv-web/web/src/lib/loginServerUrl.ts
+// publicIpv4RelayUrl & resolveRelayAddress -- ported from clients/tv-web/web/src/lib/loginServerUrl.ts
 // ---------------------------------------------------------------------
+
+type RelayPortMemory = Record<string, '443' | '8484'>;
+
+const PUBLIC_IPV4_RELAY_HOSTNAME = 'relay.playarr.app';
+const LEGACY_RELAY_PORT = '8484';
+const RELAY_PORT_MEMORY_KEY = 'playarr:relayPort.v1';
+const RELAY_PROBE_TIMEOUT_MS = 3000;
+
+function readRelayPortMemory(): RelayPortMemory {
+  try {
+    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(RELAY_PORT_MEMORY_KEY) ?? '{}');
+    return parsed && typeof parsed === 'object' ? (parsed as RelayPortMemory) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Remember which port answered for a port-less relay name, so later launches go straight there. */
+function rememberRelayPort(hostname: string, port: '443' | '8484'): void {
+  try {
+    globalThis.localStorage?.setItem(
+      RELAY_PORT_MEMORY_KEY,
+      JSON.stringify({...readRelayPortMemory(), [hostname.toLowerCase()]: port})
+    );
+  } catch {
+    // Storage may be unavailable; the next launch simply probes again.
+  }
+}
+
+/** The port the user typed, read from the raw text because `URL` hides the default one (443). */
+function typedPort(candidate: string): string | undefined {
+  return candidate.match(/^[a-z][a-z\d+.-]*:\/\/(?:[^/?#@]*@)?[^/?#:]*:(\d+)(?:[/?#]|$)/i)?.[1];
+}
 
 /**
  * PORTED, not imported, from `clients/tv-web/web/src/lib/loginServerUrl.ts`
  * -- the same "lives in `web/src/lib`, unreachable via this project's Metro
  * aliases" reasoning as `hostedLink.ts`'s own top comment explains, applied
- * to one function this time rather than a whole file (the rest of that
- * module, `initialLoginServerUrl`, is a server-URL-text-field prefill
- * concern with no Fire TV equivalent -- this app has no such field). Logic
- * unchanged from the original: give a public IPv4 Streamarr server a
+ * to the relay URL helpers here. Give a public IPv4 Playarr server a
  * deterministic, TLS-eligible DNS name that resolves straight back to the
  * encoded address, so a claim naming e.g. `http://203.0.113.9:8484`
  * doesn't force plaintext HTTP to a public address (design doc §9.2's R8
- * risk) or a self-signed certificate warning. Private/loopback/link-local/
- * documentation-range addresses (the common case: most Streamarr servers
- * are a bare LAN address) are returned unchanged.
+ * risk) or a self-signed certificate warning. An explicit port is preserved
+ * exactly. Without one, port 443 is used by default (and `resolveRelayAddress`
+ * falls back to 8484 if 443 does not answer, remembering the winning port).
+ * Private/loopback/link-local/documentation-range addresses are returned
+ * unchanged.
  */
 export function publicIpv4RelayUrl(value: string): string {
   const input = value.trim();
@@ -77,14 +109,94 @@ export function publicIpv4RelayUrl(value: string): string {
 
     const hostname = `v4-${octets.join('-')}.${PUBLIC_IPV4_RELAY_HOSTNAME}`;
     const path = url.pathname === '/' ? '' : url.pathname;
-    return `https://${hostname}:${STREAMARR_PORT}${path}${url.search}${url.hash}`;
+    const explicitPort = url.port || typedPort(candidate);
+    const rememberedPort = explicitPort ? undefined : readRelayPortMemory()[hostname];
+    const port = explicitPort
+      ? `:${explicitPort}`
+      : rememberedPort === '8484'
+        ? `:${LEGACY_RELAY_PORT}`
+        : '';
+    return `https://${hostname}${port}${path}${url.search}${url.hash}`;
   } catch {
     return value;
   }
 }
 
-const PUBLIC_IPV4_RELAY_HOSTNAME = 'relay.playarr.app';
-const STREAMARR_PORT = '8484';
+/** True for a normalised relay URL with no port, which means 443 and may fall back to 8484. */
+function isPortlessRelayUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      url.protocol === 'https:' &&
+      url.port === '' &&
+      encodedPublicIpv4Octets(url.hostname) !== undefined &&
+      !typedPort(value)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/** A real `GET /api/system/version`, short timeout; true only for an OK answer. */
+export async function probeRelayCandidate(
+  baseUrl: string,
+  fetchImpl: (input: Request) => Promise<Response> = (input) => fetch(input),
+  timeoutMs: number = RELAY_PROBE_TIMEOUT_MS
+): Promise<boolean> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // Race the timeout rather than rely on the abort alone: a fetch that ignores the signal must still give up in time.
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, timeoutMs);
+  });
+  try {
+    const response = await Promise.race([
+      fetchImpl(new Request(`${baseUrl.replace(/\/+$/, '')}/api/system/version`, {signal: controller.signal})),
+      timeout,
+    ]);
+    return response !== null && response.ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * `publicIpv4RelayUrl` plus the connection fallback. A bare public address (no port typed) has two
+ * candidates: the relay name on 443, then on 8484 (the default `PLAYARR_HTTP_BIND_ADDR`) when 443 does
+ * not connect, fails TLS or times out. The port that worked is remembered. An explicit port, a
+ * remembered port, and a private/non-relay address are returned without any probe.
+ */
+export async function resolveRelayAddress(
+  value: string,
+  options: {
+    probe?: (baseUrl: string) => Promise<boolean>;
+  } = {}
+): Promise<string> {
+  const primary = publicIpv4RelayUrl(value);
+  if (!isPortlessRelayUrl(primary)) return primary;
+  const hostname = new URL(primary).hostname;
+  if (readRelayPortMemory()[hostname.toLowerCase()] === '443') return primary;
+
+  const probe = options.probe ?? ((url: string) => probeRelayCandidate(url));
+  const split = primary.match(/^(https:\/\/[^/?#]+)(.*)$/);
+  if (!split) return primary;
+  const [, origin, rest] = split;
+  if (await probe(primary)) {
+    rememberRelayPort(hostname, '443');
+    return primary;
+  }
+  const fallback = `${origin}:${LEGACY_RELAY_PORT}${rest}`;
+  if (await probe(fallback)) {
+    rememberRelayPort(hostname, '8484');
+    return fallback;
+  }
+  return primary;
+}
 
 function publicIpv4Octets(hostname: string): [number, number, number, number] | undefined {
   const rawOctets = hostname.split('.');
@@ -147,9 +259,10 @@ function encodedPublicIpv4Octets(hostname: string): [number, number, number, num
 export async function completeServerDeviceLink(
   claim: HostedLinkClaim,
   hostedCode: HostedLinkCode,
-  options: {signal?: AbortSignal} = {}
+  options: {signal?: AbortSignal; probe?: (baseUrl: string) => Promise<boolean>} = {}
 ): Promise<DeviceTokenSuccess> {
-  const serverClient = createApiClient(claim.server_url);
+  const serverUrl = await resolveRelayAddress(claim.server_url, {probe: options.probe});
+  const serverClient = createApiClient(serverUrl);
   return pollForToken(
     serverClient,
     {

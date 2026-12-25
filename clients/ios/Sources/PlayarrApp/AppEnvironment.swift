@@ -138,7 +138,7 @@ public final class AppEnvironment {
     }
 
     public func signIn(serverURL: String, username: String, password: String) async throws {
-        let url = try LoginServerURL.normalise(serverURL)
+        let url = try await LoginServerURL.resolve(serverURL)
 
         if url != serverBaseURL {
             prepareServerForSignIn(url)
