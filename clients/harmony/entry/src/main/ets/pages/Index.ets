@@ -61,6 +61,8 @@ import { AsyncState, AsyncStateKind } from '../design/components/AsyncState';
 
 import { ROUTES } from '../navigation/Routes';
 import { installNavStack, pushRoute } from '../navigation/NavStack';
+import { MiniPlayerOverlay } from '../player/MiniPlayerOverlay';
+import { MINI_PLAYER_VISIBLE_KEY } from '../player/PlayerSessionStore';
 
 import { logWarn } from '../util/Log';
 
@@ -73,6 +75,7 @@ struct Index {
   // design/Theme.ets's own header comment for this exact pattern.
   @StorageProp('colorMode') private sysColorMode: ColorMode = ColorMode.LIGHT;
   @StorageProp('themeModeSetting') private themeSetting: ThemeModeSetting = 'system';
+  @StorageProp(MINI_PLAYER_VISIBLE_KEY) private miniPlayerVisible: boolean = false;
 
   // The ONE shared NavPathStack for the whole app, obtained here, at
   // construction, exactly once, see navigation/NavStack.ets's own header
@@ -168,20 +171,28 @@ struct Index {
   }
 
   build() {
-    Navigation(this.navPathStack) {
-      Column({ space: Spacing.lg }) {
-        AsyncState({ kind: AsyncStateKind.Loading })
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      Navigation(this.navPathStack) {
+        Column({ space: Spacing.lg }) {
+          AsyncState({ kind: AsyncStateKind.Loading })
+        }
+        .width('100%')
+        .height('100%')
+        .padding(Spacing.xl)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .backgroundColor(toResourceColor(activeColors().bg))
       }
-      .width('100%')
-      .height('100%')
-      .padding(Spacing.xl)
-      .justifyContent(FlexAlign.Center)
-      .alignItems(HorizontalAlign.Center)
-      .backgroundColor(toResourceColor(activeColors().bg))
+      // Stack, never Auto: at TV and tablet widths Auto splits off an empty 240 vp nav bar beside every page.
+      .mode(NavigationMode.Stack)
+      .hideTitleBar(true)
+
+      if (this.miniPlayerVisible) {
+        MiniPlayerOverlay()
+      }
     }
-    // Stack, never Auto: at TV and tablet widths Auto splits off an empty 240 vp nav bar beside every page.
-    .mode(NavigationMode.Stack)
-    .hideTitleBar(true)
+    .width('100%')
+    .height('100%')
   }
 }
 

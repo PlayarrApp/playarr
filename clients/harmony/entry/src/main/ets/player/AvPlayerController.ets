@@ -219,6 +219,7 @@ export class AvPlayerController {
   private currentPositionMs: number = 0;
   private pendingLocalSeekMs: number | null = null;
   private currentAudioRendererInfo: audio.AudioRendererInfo | null = null;
+  private suppressSurfaceTeardown: boolean = false;
 
   constructor() {
     this.surfaceController = new PlaybackSurfaceController(this);
@@ -226,10 +227,24 @@ export class AvPlayerController {
 
   // -- Surface lifecycle (called only by PlaybackSurfaceController) --------
 
+  /** Allows a fullscreen-to-mini-player surface handoff without releasing the live AVPlayer. */
+  public setSurfaceTeardownSuppressed(suppressed: boolean): void {
+    this.suppressSurfaceTeardown = suppressed;
+  }
+
   /** Called only by `PlaybackSurfaceController#onSurfaceCreated`. Not meant for a page to call directly. */
   public handleSurfaceCreated(surfaceId: string): void {
     logInfo(LOG_TAG, 'XComponent surface created');
     this.surfaceId = surfaceId;
+    const player = this.player;
+    if (player !== null) {
+      try {
+        player.surfaceId = surfaceId;
+      } catch (err) {
+        const asError = err as Error;
+        logWarn(LOG_TAG, 'failed to rebind surface id onto active AVPlayer: ' + asError.message);
+      }
+    }
     const waiters = this.surfaceWaiters;
     this.surfaceWaiters = [];
     for (const waiter of waiters) {
@@ -253,8 +268,12 @@ export class AvPlayerController {
    * strictly safer than risking a dangling native surface reference.
    */
   public handleSurfaceDestroyed(surfaceId: string): void {
-    logWarn(LOG_TAG, 'XComponent surface destroyed; tearing down the AVPlayer as a safety net');
     this.surfaceId = null;
+    if (this.suppressSurfaceTeardown) {
+      logInfo(LOG_TAG, 'XComponent surface destroyed during minimised handoff; keeping AVPlayer alive');
+      return;
+    }
+    logWarn(LOG_TAG, 'XComponent surface destroyed; tearing down the AVPlayer as a safety net');
     // teardown() never throws (every awaited step inside it is individually
     // try/caught and logged) -- fire-and-forget is safe here.
     void this.teardown();

@@ -151,6 +151,7 @@ import type { RgbaColor } from '../core/Tokens';
 import { toResourceColor, toResourceColorWithAlpha } from '../design/Theme';
 import { INTERACTION_CURVE, INTERACTION_CARD_MS, FADE_OPACITY_MS } from '../design/Motion';
 import { FOCUS_LIFT, effectiveFocusPercent, DEFAULT_ACTIVE_RAIL_FACTOR } from '../design/components/FocusLift';
+import { t } from '../core/Language';
 
 // -- Fixed dark-mode-only palette (brief 5.6) -- see this file's header. --
 
@@ -436,6 +437,8 @@ export struct PlayerChrome {
   onSeekBack: () => void = () => {};
   onSeekForward: () => void = () => {};
   onBack: () => void = () => {};
+  /** Shrinks the player to the corner mini-player while keeping playback alive. */
+  onMinimise: () => void = () => {};
   /** Subtitles and audio: the CC button (TV) shows only when the file has something to choose. */
   @Prop hasTracks: boolean = false;
   onOpenTracks: () => void = () => {};
@@ -458,6 +461,7 @@ export struct PlayerChrome {
   @State private chromeOpacity: number = 1;
   @State private visible: boolean = true;
   @State private focusedCount: number = 0;
+  @State private minimiseFocused: boolean = false;
   private autoHideTimerHandle: number | null = null;
 
   aboutToAppear(): void {
@@ -642,20 +646,45 @@ export struct PlayerChrome {
         // web: the Minimise pill (glass, hairline) beside the round close button
         Row({ space: tv(10) }) {
           Image($r('app.media.player_minimize')).width(tv(20)).height(tv(20))
-          Text('Minimise').fontFamily(nunitoAt(700, tv(11.2))).fontSize(tv(11.2)).letterSpacing((isTvMetrics() ? 0.146 : 0)).lineHeight(webLineHeight(tv(11.2))).halfLeading(true).fontWeight(FontWeight.Bold).fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).maxLines(1)
+          Text(t('components.player.surface.minimiseButtonLabel', 'Minimise'))
+            .fontFamily(nunitoAt(700, tv(11.2)))
+            .fontSize(tv(11.2))
+            .letterSpacing((isTvMetrics() ? 0.146 : 0))
+            .lineHeight(webLineHeight(tv(11.2)))
+            .halfLeading(true)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY))
+            .maxLines(1)
         }
         .width(tv(124))
         .height(tv(TV_CLOSE_SIZE))
-        .accessibilityText('Minimise player').accessibilityRole(AccessibilityRoleType.BUTTON).accessibilityGroup(true)
+        .accessibilityText(t('components.player.surface.minimiseButtonAriaLabel', 'Minimise player'))
+        .accessibilityRole(AccessibilityRoleType.BUTTON)
+        .accessibilityGroup(true)
         .justifyContent(FlexAlign.Center)
         .alignItems(VerticalAlign.Center)
         .borderRadius(tv(TV_CLOSE_SIZE / 2))
-        .backgroundColor(toResourceColorWithAlpha(CHROME_GLASS, 0.78))
-        .border({ width: 1, color: toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, 0.2) })
+        .backgroundColor(toResourceColorWithAlpha(CHROME_GLASS, this.minimiseFocused ? 0.94 : 0.78))
+        .border({
+          width: this.minimiseFocused ? 2 : 1,
+          color: toResourceColorWithAlpha(CHROME_TEXT_PRIMARY, this.minimiseFocused ? 0.92 : 0.2),
+        })
         .shadow({ radius: tv(24), color: toResourceColorWithAlpha(CHROME_GLASS, 0.35), offsetY: tv(8) })
+        .scale({
+          x: this.minimiseFocused ? FOCUS_LIFT.button.scale : 1,
+          y: this.minimiseFocused ? FOCUS_LIFT.button.scale : 1,
+        })
         .focusable(true)
+        .onFocus(() => {
+          this.minimiseFocused = true;
+          this.setChildFocused(true);
+        })
+        .onBlur(() => {
+          this.minimiseFocused = false;
+          this.setChildFocused(false);
+        })
         .onClick(() => {
-          this.onBack();
+          this.onMinimise();
         })
         ChromeButton({
           label: '',
@@ -827,7 +856,15 @@ export struct PlayerChrome {
   @Builder
   private touchBar(): void {
     Stack({ alignContent: Alignment.TopStart }) {
-      this.phoneButton('Minimise player', $r('app.media.player_minimize'), 20, this.onBack, true, 248, 14)
+      this.phoneButton(
+        t('components.player.surface.minimiseButtonAriaLabel', 'Minimise player'),
+        $r('app.media.player_minimize'),
+        20,
+        this.onMinimise,
+        true,
+        248,
+        14
+      )
       this.phoneButton('Close player', $r('app.media.player_close'), 22, this.onBack, true, 300, 14)
       if (!this.isLive()) {
         Column() {
