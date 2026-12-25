@@ -9,7 +9,7 @@ import {
   writePlayerDefaults,
   type PlayerDefaults,
 } from "../../lib/playerDefaults";
-import { Select, SegmentedControl } from "../../components/ui";
+import { Button, Select, SegmentedControl } from "../../components/ui";
 import { QualityMatrix } from "../../components/QualityMatrix";
 import { SettingsSectionLayout } from "./SettingsSectionLayout";
 
@@ -268,15 +268,15 @@ export function SettingsPlayerPage() {
             <h3>{t("settings.playerPreferences.resumeAnswersTitle")}</h3>
             <p>{t("settings.playerPreferences.resumeAnswersDescription")}</p>
           </div>
-          <button
+          <Button
             type="button"
-            className="btn-secondary"
+            variant="secondary"
             data-navigation-focus-key="settings:player:forget-resume-answers"
             disabled={resumeResetState.status === "saving"}
             onClick={() => void handleForgetResumeAnswers()}
           >
             {t("settings.playerPreferences.resumeAnswersAction")}
-          </button>
+          </Button>
           {resumeResetState.status === "done" && (
             <p className="player-preference-status" aria-live="polite">
               {resumeResetState.removed > 0
