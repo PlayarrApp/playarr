@@ -3,17 +3,18 @@
  * HarmonyOS NEXT. Matches Web, Android, Apple, Fire TV, and Roku copy.
  */
 
-import { Radii, Spacing } from '../core/Tokens';
+import { Radii, Spacing } from '../../core/Tokens';
 import {
   HouseholdBlockState,
   householdApprovalSubject,
   householdBlockDescription,
   householdBlockTitle,
   householdRemainingLabel,
-} from '../core/Household.ts';
-import { activeColors, toResourceColor } from '../design/Theme';
-import { nunito } from '../design/Typography';
-import { createHouseholdApproval } from '../data/HouseholdRepository';
+} from '../../core/Household';
+import { activeColors, toResourceColor } from '../Theme';
+import { nunito } from '../Typography';
+import { ApiResult } from '../../net/ApiResult';
+import { createHouseholdApproval, HouseholdApprovalResponse } from '../../data/HouseholdRepository';
 
 @Component
 export struct HouseholdBlockedOverlay {
@@ -35,7 +36,7 @@ export struct HouseholdBlockedOverlay {
     }
     this.requestState = 'sending';
     const block = this.currentBlock();
-    const res = await createHouseholdApproval(householdApprovalSubject(block.kind));
+    const res: ApiResult<HouseholdApprovalResponse> = await createHouseholdApproval(householdApprovalSubject(block.kind));
     if (res.kind === 'ok') {
       this.requestState = 'sent';
     } else {

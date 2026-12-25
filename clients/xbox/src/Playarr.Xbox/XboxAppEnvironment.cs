@@ -65,9 +65,9 @@ namespace Playarr.Xbox
                     return;
                 }
                 _householdStatus = value;
-                RaisePropertyChanged();
-                RaisePropertyChanged(nameof(HouseholdBlock));
-                RaisePropertyChanged(nameof(HouseholdRemainingMinutes));
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HouseholdBlock));
+                OnPropertyChanged(nameof(HouseholdRemainingMinutes));
             }
         }
         private HouseholdStatus? _householdStatus;
@@ -86,7 +86,7 @@ namespace Playarr.Xbox
                     return;
                 }
                 _householdRequestState = value;
-                RaisePropertyChanged();
+                OnPropertyChanged();
             }
         }
         private string _householdRequestState = "idle";
