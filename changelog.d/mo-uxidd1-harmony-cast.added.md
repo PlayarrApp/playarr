@@ -1,1 +1,0 @@
-- Harmony TV player: add the Cast ("Play on another device") drawer, server remote-handoff repository, pure cast state machine with pairing/polling/cancel/unavailable handling, and core unit tests (`mo-uxidd1`, `20.10113`).

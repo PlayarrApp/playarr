@@ -13,6 +13,12 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Harden refresh-token rotation against apps killed mid-refresh (`mo-jksjfo`, `2.10080`):
+  - **Roku**: verify both `refresh_token` and `access_token` read back from the registry in `SaveTokens` (returning a boolean) and persist before adopting the rotated pair in memory in `acceptTokenResponse`.
+  - **Web / tv-web / Fire TV**: persist to `localStorage` before updating `memoryFallback` or notifying `PlayarrAndroidMobile.syncSession` in `TokenStore.set` and `clear`, so storage write failures never adopt unpersisted tokens.
+  - **Harmony**: persist `refresh_token` before `access_token` in `SessionManager.applyRefreshSuccess` so an interruption between keystore writes never leaves a new access token paired with an older refresh token.
+  - **Sailfish**: check `QSettings::status()` in `Api::save` and roll back the in-memory profile tokens in `Api::refresh` and `Api::unlockProfile` if durable persistence fails.
+  - **Server (`playarr-auth`)**: add a regression test verifying that retrying the previous refresh token within the grace window survives a server restart without revoking the family or extending the grace deadline.
 - Native clients (Android, iOS, tvOS, Roku, Fire TV): a public IPv4 server address or port-less relay hostname now tries HTTPS port 443 first, falls back to port 8484 when 443 does not answer, remembers the working port, and preserves explicitly typed ports verbatim (`mo-wm67sq`, `2.9930`).
 - **Fire TV and Xbox:** QR sign-in on Fire TV now retries transient network errors and HTTP 408/429/5xx responses silently with exponential backoff (2 s doubling to 30 s), matching Web and Android without showing an error banner until a non-transient failure occurs; Xbox already had silent backoff retry in `QrPairingFlow` and now has an explicit backoff-schedule regression test (`mo-bgt8lr`, `14.773`).
 - Android: remove the unused `AvailabilityLagNone` ("No availability data yet") localisation key and guard against it in `PlayarrCalendarStringsTest`, aligning all native clients with the web series page behaviour (`mo-c8y770`, `3.9922`). tvOS (#590), Android rendering (#602), Roku (#844), and iOS (#1082) already hide the availability lag line when there are no samples.
@@ -1034,6 +1040,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Harmony TV player: add the Cast ("Play on another device") drawer, server remote-handoff repository, pure cast state machine with pairing/polling/cancel/unavailable handling, and core unit tests (`mo-uxidd1`, `20.10113`).
 - Added native QR code, pairing-code, and verification-link sign-in to iOS `LoginView` for iPhone and iPad using `HostedDeviceLinkClient` and `DeviceFlowClient`, with silent expiry renewal, exponential backoff retries, and password sign-in fallback (`mo-6lgdcm`, `25.291`).
 - Harmony TV player: wired the Minimise button next to Close to shrink active playback into a floating corner mini-player overlay that persists across page navigation with D-pad/click actions to restore full-screen playback or stop (mo-b1iniv, 20.10112).
 - Android Calendar now plans request and watchlist actions through a shared server-computed action helper (`planCalendarActions` / `planItemActions`) matching web, opens item details and actions when tapping an entry in the phone Agenda view, shows disabled reasons for both request and watchlist actions on mobile and TV, scopes action errors per title snapshot, prevents duplicate in-flight or already-requested submissions, refreshes the calendar window after a successful action, and adds unit tests covering state transitions, action planning, and API payloads (mo-l7b7rq, 28.223).

@@ -1,6 +1,0 @@
-- Harden refresh-token rotation against apps killed mid-refresh (`mo-jksjfo`, `2.10080`):
-  - **Roku**: verify both `refresh_token` and `access_token` read back from the registry in `SaveTokens` (returning a boolean) and persist before adopting the rotated pair in memory in `acceptTokenResponse`.
-  - **Web / tv-web / Fire TV**: persist to `localStorage` before updating `memoryFallback` or notifying `PlayarrAndroidMobile.syncSession` in `TokenStore.set` and `clear`, so storage write failures never adopt unpersisted tokens.
-  - **Harmony**: persist `refresh_token` before `access_token` in `SessionManager.applyRefreshSuccess` so an interruption between keystore writes never leaves a new access token paired with an older refresh token.
-  - **Sailfish**: check `QSettings::status()` in `Api::save` and roll back the in-memory profile tokens in `Api::refresh` and `Api::unlockProfile` if durable persistence fails.
-  - **Server (`playarr-auth`)**: add a regression test verifying that retrying the previous refresh token within the grace window survives a server restart without revoking the family or extending the grace deadline.
