@@ -1164,13 +1164,9 @@ mod tests {
         run_migrations(&pool).await.unwrap();
         let store_after = Arc::new(SqlxRefreshTokenRepo::new(pool.clone()));
         let jwt_after = Arc::new(JwtIssuer::new(secret, "playarr", Duration::minutes(15)));
-        let after = RefreshTokenService::new(
-            store_after.clone(),
-            devices,
-            jwt_after,
-            Duration::days(30),
-        )
-        .with_reuse_grace(Duration::seconds(120));
+        let after =
+            RefreshTokenService::new(store_after.clone(), devices, jwt_after, Duration::days(30))
+                .with_reuse_grace(Duration::seconds(120));
 
         let (retried_session, recovered) = after
             .rotate(session.device_id, &t0.refresh_token)
