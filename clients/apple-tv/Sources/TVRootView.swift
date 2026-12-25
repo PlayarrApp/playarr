@@ -218,6 +218,16 @@ struct TVRootView: View {
                 .allowsHitTesting(false)
                 .zIndex(80)
 
+            if !environment.householdBlocked, let minutes = environment.householdRemainingMinutes {
+                VStack {
+                    TVHouseholdRemainingBadge(minutes: minutes)
+                        .padding(.top, 24)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .zIndex(75)
+            }
+
             if TVParityLaunch.isLive {
                 EmptyView() // the profile is the nav's last tile (above)
             } else {
@@ -240,7 +250,7 @@ struct TVRootView: View {
     @ViewBuilder
     private func stageContent(tab: TVNavTab, detailWork: Work?) -> some View {
         if environment.householdBlocked {
-            TVHouseholdBlockedView()
+            TVHouseholdBlockedView(onSwitchProfile: nil)
         } else if TVParityLaunch.route == "playlist-detail" {
             TVParityLivePlaylistView()
         } else if TVParityLaunch.liveDetail != nil {

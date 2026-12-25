@@ -2681,6 +2681,7 @@ end sub
 sub acceptHouseholdStatus(data as Dynamic)
     if m.designPinned = true and m.householdBlock <> invalid then return ' design route /household: keep the staged gate screen
     m.householdBlock = invalid
+    m.householdRemainingMinutes = householdRemainingMinutes(data)
     if data <> invalid
         if data.state = "outside_schedule"
             m.householdBlock = { kind: "schedule", until: data.next_start_at }
@@ -2692,8 +2693,46 @@ sub acceptHouseholdStatus(data as Dynamic)
         if m.top.screenState <> "page" or m.pageKind <> "household"
             openPage("household")
         end if
-    else if m.top.screenState = "page" and m.pageKind = "household"
-        enterHome(m.currentProfileName)
+    else
+        m.householdNote = ""
+        m.householdSending = false
+        if m.top.screenState = "page" and m.pageKind = "household"
+            enterHome(m.currentProfileName)
+        end if
+    end if
+end sub
+
+function householdRemainingMinutes(data as Dynamic) as Integer
+    if data = invalid or data.state <> "allowed" then return -1
+    best = -1.0
+    if data.remaining_seconds <> invalid
+        best = data.remaining_seconds / 60.0
+    end if
+    if data.window_ends_at <> invalid and data.window_ends_at <> ""
+        endDt = CreateObject("roDateTime")
+        endDt.FromISO8601String(data.window_ends_at)
+        nowDt = CreateObject("roDateTime")
+        diffMin = (endDt.AsSeconds() - nowDt.AsSeconds()) / 60.0
+        if best < 0 or diffMin < best then best = diffMin
+    end if
+    if best < 0 then return -1
+    rounded = Int(best)
+    if best > rounded then rounded = rounded + 1
+    if rounded < 0 then rounded = 0
+    if rounded <= 60 then return rounded
+    return -1
+end function
+
+sub acceptHouseholdAsk(ok as Boolean)
+    m.householdSending = false
+    if ok
+        m.householdNote = "Request sent. A guardian can approve it on their profile."
+    else
+        m.householdNote = "Couldn't send the request. Try again."
+    end if
+    if m.top.screenState = "page" and m.pageKind = "household"
+        renderHousehold()
+        pageFocusRender()
     end if
 end sub
 
@@ -2736,10 +2775,12 @@ sub householdAction(item as Object)
     if item.action = "hhSwitch"
         loadProfiles()
     else if item.action = "hhAsk"
+        if m.householdSending = true then return
+        m.householdSending = true
         subject = "schedule"
         if m.householdBlock <> invalid and m.householdBlock.kind = "budget" then subject = "budget"
         sendApi("householdAsk", "POST", "/api/v1/household/approvals", { kind: "time", subject: subject }, true)
-        m.householdNote = "Request sent. A guardian can approve it on their profile."
+        m.householdNote = "Sending request..."
         renderHousehold()
         pageFocusRender()
     end if

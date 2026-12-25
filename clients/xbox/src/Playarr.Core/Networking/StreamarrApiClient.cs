@@ -118,6 +118,10 @@ namespace Playarr.Core.Networking
 
         Task<IList<AvailableProfile>> ListProfilesAsync(CancellationToken cancellationToken = default);
 
+        Task<HouseholdStatus> GetHouseholdStatusAsync(CancellationToken cancellationToken = default);
+
+        Task<HouseholdApprovalResponse> CreateHouseholdApprovalAsync(string subject, string kind = "time", string? note = null, CancellationToken cancellationToken = default);
+
         /// <summary><c>POST /api/v1/auth/unlock</c>: redeems a PIN-locked profile's refresh token with its PIN.</summary>
         Task<RefreshResponse> UnlockAsync(UnlockRequest request, CancellationToken cancellationToken = default);
 
@@ -530,6 +534,21 @@ namespace Playarr.Core.Networking
         public Task<IList<AvailableProfile>> ListProfilesAsync(CancellationToken cancellationToken = default) =>
             GetAsync<IList<AvailableProfile>>(
                 "/api/v1/users/profiles", null, authenticated: true, cancellationToken);
+
+        public Task<HouseholdStatus> GetHouseholdStatusAsync(CancellationToken cancellationToken = default) =>
+            GetAsync<HouseholdStatus>(
+                "/api/v1/household/status", null, authenticated: true, cancellationToken);
+
+        public Task<HouseholdApprovalResponse> CreateHouseholdApprovalAsync(
+            string subject,
+            string kind = "time",
+            string? note = null,
+            CancellationToken cancellationToken = default) =>
+            SendAsync<HouseholdApprovalResponse>(
+                HttpMethod.Post,
+                "/api/v1/household/approvals",
+                JsonCoding.Serialize(new HouseholdApprovalRequest { Kind = kind, Subject = subject, Note = note }),
+                cancellationToken);
 
         public Task<RefreshResponse> UnlockAsync(UnlockRequest request, CancellationToken cancellationToken = default) =>
             SendOnceAsync<RefreshResponse>(
