@@ -1,1 +1,0 @@
-- Add smart Start/Resume chooser dialogs, choice recording, and reset support on series detail screens across iOS, Apple TV, Fire TV Vega, HarmonyOS, and Roku (mo-hja6bd, 27.415).
