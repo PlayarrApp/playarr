@@ -263,6 +263,8 @@ sub init()
     m.clockDate = m.top.findNode("clockDate")
     m.clockTimer = m.top.findNode("clockTimer")
     m.heartbeatTimer = m.top.findNode("heartbeatTimer")
+    m.liveEventsTimer = m.top.findNode("liveEventsTimer")
+    m.liveEventsState = LiveEventsNewState()
     m.playerControls = m.top.findNode("playerControls")
     m.playerProgressTrack = m.top.findNode("playerProgressTrack")
     m.playerBufferedFill = m.top.findNode("playerBufferedFill")
@@ -380,6 +382,10 @@ sub init()
     m.clockTimer.ObserveField("fire", "updateClock")
     m.hostedLinkTimer.ObserveField("fire", "pollHostedLink")
     m.heartbeatTimer.ObserveField("fire", "sendHeartbeat")
+    if m.liveEventsTimer <> invalid
+        m.liveEventsTimer.ObserveField("fire", "onLiveEventsPollTick")
+        m.liveEventsTimer.control = "start"
+    end if
     m.video.ObserveField("state", "onVideoStateChanged")
     m.endCountdownTimer.ObserveField("fire", "onEndCountdownTick")
     m.endSuggestions.ObserveField("rowItemSelected", "onEndSuggestionSelected")
@@ -8202,5 +8208,13 @@ sub onParitySeekStep()
         else
             m.video.seek = m.paritySeekTarget
         end if
+    end if
+end sub
+
+' 60-second TV fallback poll for /api/v1/events (Roku roUrlTransfer lacks streaming SSE sockets).
+sub onLiveEventsPollTick()
+    if m.accessToken = invalid or m.accessToken = "" then return
+    if m.top.screenState = "home"
+        loadHomeRails()
     end if
 end sub

@@ -71,6 +71,12 @@ final class TVAppEnvironment {
     static let bootstrapPlaceholderURL = HostedDeviceLinkConfiguration.playarrAppOrigin
 
     private(set) var apiClient: PlayarrAPIClient
+    let liveEvents: LiveEventsCoordinator
+    /// Monotonic counter bumped whenever the server pushes a change or resync (views observe to refresh in place).
+    private(set) var liveEventsRevision: Int = 0
+    /// Most recent invalidations delivered by `/api/v1/events`.
+    private(set) var lastLiveInvalidations: [LiveInvalidation] = []
+    private(set) var liveEventsState: LiveConnectionState = .idle
     /// Library kinds the profile can browse; `nil` until loaded. A failed read (for example a
     /// household block) leaves the set empty, which hides the Series, Movies and Music tabs as on the web.
     private(set) var catalogKinds: Set<WorkKind>?
@@ -111,6 +117,7 @@ final class TVAppEnvironment {
     /// product directly) -- one address book for this install, independent
     /// of `serverURL` (the address currently in use).
     private let serverGroupStore: UserDefaultsKnownServerGroupStore
+    private var sceneIsActive = true
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -144,6 +151,11 @@ final class TVAppEnvironment {
 
         let store = Self.makeTokenStore(defaults: defaults, serverURL: effectiveURL)
         tokenStore = store
+        let eventsCoordinator = LiveEventsCoordinator(
+            transport: URLSessionLiveEventsTransport(baseURL: effectiveURL, tokenProvider: store),
+            pollIntervalMs: LiveBackoff.tvPollIntervalMs
+        )
+        liveEvents = eventsCoordinator
 
         let configuration = Self.apiConfiguration(serverURL: effectiveURL, deviceID: resolvedDeviceID)
         // Optional parity bootstrap: `-PlayarrAccessToken <jwt>` forces signed-in
@@ -203,6 +215,20 @@ final class TVAppEnvironment {
                 }
             }
         }
+        eventsCoordinator.onState { [weak self] next in
+            self?.liveEventsState = next
+        }
+        eventsCoordinator.onInvalidation { [weak self] items in
+            guard let self else { return }
+            self.lastLiveInvalidations = items
+            self.liveEventsRevision &+= 1
+        }
+        eventsCoordinator.onResync { [weak self] in
+            guard let self else { return }
+            self.lastLiveInvalidations = LiveArea.allCases.map { LiveInvalidation(area: $0, key: nil) }
+            self.liveEventsRevision &+= 1
+        }
+        syncLiveEvents()
     }
 
     /// Reads the browsable kinds and the household state for the shell (nav tabs, blocked screen).
@@ -426,6 +452,8 @@ final class TVAppEnvironment {
             serverGroupStore: serverGroupStore
         )
         pairingState = .signedIn
+        liveEvents.reset()
+        syncLiveEvents()
     }
 
     /// Tries `requestDeviceCode()` against `serverURL` first, then every
@@ -499,6 +527,23 @@ final class TVAppEnvironment {
         currentUserID = ""
         pairingState = .signedOut
         applyAvatar(nil)
+        liveEvents.stop()
+    }
+
+    /// Updates live-event subscription activity when the app moves between foreground and background.
+    func setLiveEventsActive(_ active: Bool) {
+        sceneIsActive = active
+        syncLiveEvents()
+    }
+
+    func syncLiveEvents() {
+        let isSignedIn: Bool
+        if case .signedIn = pairingState {
+            isSignedIn = true
+        } else {
+            isSignedIn = false
+        }
+        liveEvents.setActive(hasConfiguredServer && isSignedIn && sceneIsActive)
     }
 
     /// Household profiles for the current session (`GET /api/v1/users/profiles`).
@@ -643,6 +688,10 @@ final class TVAppEnvironment {
         )
         deviceAuthorizer = DeviceFlowClient(
             configuration: DeviceFlowConfiguration(baseURL: serverURL, clientPlatform: .ios)
+        )
+        liveEvents.updateTransport(
+            URLSessionLiveEventsTransport(baseURL: serverURL, tokenProvider: tokenStore),
+            resetCursor: true
         )
     }
 

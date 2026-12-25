@@ -41,6 +41,12 @@ public final class AppEnvironment {
     /// downloads" feature — constructed once here alongside every other
     /// shared service, per this type's own composition-root role.
     public private(set) var downloadRepository: DownloadRepository
+    public let liveEvents: LiveEventsCoordinator
+    /// Monotonic counter bumped whenever the server pushes a change or resync (views observe to refresh in place).
+    public private(set) var liveEventsRevision: Int = 0
+    /// Most recent invalidations delivered by `/api/v1/events`.
+    public private(set) var lastLiveInvalidations: [LiveInvalidation] = []
+    public private(set) var liveEventsState: LiveConnectionState = .idle
     public private(set) var isSignedIn = false
     public private(set) var sessionState: SessionState = .restoring
     public private(set) var currentUserName: String?
@@ -75,6 +81,7 @@ public final class AppEnvironment {
     @ObservationIgnored private let serverGroupStore: UserDefaultsKnownServerGroupStore
     @ObservationIgnored private let demoMode: Bool
     @ObservationIgnored private var suppressAutomaticSessionRestore = false
+    @ObservationIgnored private var sceneIsActive = true
 
     public init(userDefaults: UserDefaults = .standard) {
         self.userDefaults = userDefaults
@@ -125,7 +132,26 @@ public final class AppEnvironment {
         // stored property (including `downloadRepository` itself, still
         // mid-assignment on the very next line) is initialized.
         self.downloadRepository = DownloadRepository(apiClient: resolvedAPIClient)
+        let eventsCoordinator = LiveEventsCoordinator(
+            transport: URLSessionLiveEventsTransport(baseURL: resolvedURL, tokenProvider: tokenStore),
+            pollIntervalMs: LiveBackoff.phonePollIntervalMs
+        )
+        self.liveEvents = eventsCoordinator
         self.currentUserName = userDefaults.string(forKey: Self.userNameDefaultsKey(for: resolvedURL))
+
+        eventsCoordinator.onState { [weak self] next in
+            self?.liveEventsState = next
+        }
+        eventsCoordinator.onInvalidation { [weak self] items in
+            guard let self else { return }
+            self.lastLiveInvalidations = items
+            self.liveEventsRevision &+= 1
+        }
+        eventsCoordinator.onResync { [weak self] in
+            guard let self else { return }
+            self.lastLiveInvalidations = LiveArea.allCases.map { LiveInvalidation(area: $0, key: nil) }
+            self.liveEventsRevision &+= 1
+        }
 
         if demoMode {
             let previewAPIClient = PreviewAPIClient()
@@ -296,6 +322,7 @@ public final class AppEnvironment {
         currentUsername = nil
         currentAvatar = nil
         sessionState = .signedOut
+        liveEvents.stop()
     }
 
     public func setSession(
@@ -328,6 +355,7 @@ public final class AppEnvironment {
         }
         isSignedIn = true
         sessionState = .signedIn
+        syncLiveEvents()
     }
 
     public func restoreSessionState() async {
@@ -344,6 +372,7 @@ public final class AppEnvironment {
         }
         currentUserName = userDefaults.string(forKey: Self.userNameDefaultsKey(for: serverBaseURL))
         sessionState = isSignedIn ? .signedIn : .signedOut
+        syncLiveEvents()
         if isSignedIn {
             await refreshCurrentProfileName()
             await refreshCurrentAvatar()
@@ -376,6 +405,17 @@ public final class AppEnvironment {
         currentUsername = nil
         currentAvatar = nil
         sessionState = .signedOut
+        liveEvents.stop()
+    }
+
+    /// Updates live-event subscription activity when the app moves between foreground and background.
+    public func setLiveEventsActive(_ active: Bool) {
+        sceneIsActive = active
+        syncLiveEvents()
+    }
+
+    private func syncLiveEvents() {
+        liveEvents.setActive(!demoMode && isSignedIn && sceneIsActive)
     }
 
     public func refreshCurrentAvatar() async {
@@ -422,7 +462,12 @@ public final class AppEnvironment {
         // fresh group from that server's own `peer_addresses`.
         Task { await self.serverGroupStore.forget() }
         downloadRepository.updateAPIClient(apiClient)
+        liveEvents.updateTransport(
+            URLSessionLiveEventsTransport(baseURL: serverBaseURL, tokenProvider: tokenStore),
+            resetCursor: true
+        )
         isSignedIn = false
+        liveEvents.stop()
         currentUserID = nil
         currentAvatar = nil
         currentUserName = userDefaults.string(forKey: Self.userNameDefaultsKey(for: serverBaseURL))

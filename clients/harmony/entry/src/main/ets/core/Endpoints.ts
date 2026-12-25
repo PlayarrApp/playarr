@@ -321,6 +321,16 @@ export function remoteHandoffCancelUrl(id: string): string {
   return "/api/v1/remote/handoffs/" + encodeURIComponent(id) + "/cancel";
 }
 
+// -- Live events (SSE pointer stream) -----------------------------------------
+
+/** `GET /api/v1/events[?after=<seq>]`: per-account Server-Sent Events stream. */
+export function liveEventsUrl(after?: number): string {
+  if (after !== undefined && after > 0) {
+    return "/api/v1/events?after=" + String(Math.floor(after));
+  }
+  return "/api/v1/events";
+}
+
 // -- Hosted TV link broker (used before the client knows a server address) --
 
 export const HOSTED_LINK_ORIGIN = "https://playarr.app";
