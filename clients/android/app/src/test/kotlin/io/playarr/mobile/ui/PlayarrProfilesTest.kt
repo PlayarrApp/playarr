@@ -1,9 +1,17 @@
 package io.playarr.mobile.ui
 
+import io.playarr.shared.auth.PinRequiredException
 import io.playarr.shared.auth.SavedProfile
 import io.playarr.shared.data.model.AvailableProfile
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
 
 class PlayarrProfilesTest {
     @Test
@@ -104,6 +112,154 @@ class PlayarrProfilesTest {
             accountServerLabels(saved),
         )
         assertEquals(emptyMap<String, String>(), accountServerLabels(saved.drop(1)))
+    }
+
+    @Test
+    fun `profile switch mode selects verify, unlock, activate, or login`() {
+        assertEquals(ProfileSwitchMode.Login, resolveProfileSwitchMode(isSaved = false, pin = null, needsUnlockLease = false))
+        assertEquals(ProfileSwitchMode.Login, resolveProfileSwitchMode(isSaved = false, pin = "1234", needsUnlockLease = true))
+        assertEquals(ProfileSwitchMode.ActivateSaved, resolveProfileSwitchMode(isSaved = true, pin = null, needsUnlockLease = false))
+        assertEquals(ProfileSwitchMode.ActivateSaved, resolveProfileSwitchMode(isSaved = true, pin = null, needsUnlockLease = true))
+        assertEquals(ProfileSwitchMode.VerifyThenActivateSaved, resolveProfileSwitchMode(isSaved = true, pin = "1234", needsUnlockLease = false))
+        assertEquals(ProfileSwitchMode.UnlockSavedLease, resolveProfileSwitchMode(isSaved = true, pin = "1234", needsUnlockLease = true))
+    }
+
+    @Test
+    fun `saved pin switch verifies before locking and reuses pin for unlock lease`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val leaseMarked = mutableListOf<String>()
+        val leaseCleared = mutableListOf<String>()
+
+        performSavedProfileSwitch(
+            profileId = "user-b",
+            pin = "4821",
+            mode = ProfileSwitchMode.VerifyThenActivateSaved,
+            previousUserId = "user-a",
+            previousServer = "https://a.example",
+            targetServer = "https://a.example",
+            verifyPin = { id, pin ->
+                calls.add("verify:$id:$pin")
+                true
+            },
+            lockCurrentProfile = { calls.add("lock") },
+            activateProfile = { _, id ->
+                calls.add("activate:$id")
+                true
+            },
+            refreshNow = {
+                calls.add("refresh")
+                throw PinRequiredException()
+            },
+            unlockWithPin = { pin -> calls.add("unlock:$pin") },
+            markNeedsUnlockLease = { leaseMarked.add(it) },
+            clearNeedsUnlockLease = { leaseCleared.add(it) },
+        )
+
+        assertEquals(
+            listOf("verify:user-b:4821", "lock", "activate:user-b", "refresh", "unlock:4821"),
+            calls,
+        )
+        assertTrue(leaseMarked.isEmpty())
+        assertEquals(listOf("user-b"), leaseCleared)
+    }
+
+    @Test
+    fun `rejected or locked pin never locks or leaves the current profile`() = runBlocking {
+        var locked = false
+        var activated = false
+
+        var rejected: Throwable? = null
+        try {
+            performSavedProfileSwitch(
+                profileId = "user-b",
+                pin = "0000",
+                mode = ProfileSwitchMode.VerifyThenActivateSaved,
+                previousUserId = "user-a",
+                previousServer = "https://a.example",
+                targetServer = "https://a.example",
+                verifyPin = { _, _ -> false },
+                lockCurrentProfile = { locked = true },
+                activateProfile = { _, _ ->
+                    activated = true
+                    true
+                },
+                refreshNow = {},
+                unlockWithPin = {},
+                markNeedsUnlockLease = {},
+                clearNeedsUnlockLease = {},
+            )
+        } catch (failure: Throwable) {
+            rejected = failure
+        }
+        assertTrue(rejected is ProfilePinRejectedException)
+        assertFalse(locked)
+        assertFalse(activated)
+
+        val lockError = HttpException(
+            Response.error<Any>(
+                429,
+                """{"error":"pin_locked","message":"locked","details":{"retry_after_seconds":90}}"""
+                    .toResponseBody("application/json".toMediaType()),
+            ),
+        )
+        var thrownLock: Throwable? = null
+        try {
+            performSavedProfileSwitch(
+                profileId = "user-b",
+                pin = "0000",
+                mode = ProfileSwitchMode.VerifyThenActivateSaved,
+                previousUserId = "user-a",
+                previousServer = "https://a.example",
+                targetServer = "https://a.example",
+                verifyPin = { _, _ -> throw lockError },
+                lockCurrentProfile = { locked = true },
+                activateProfile = { _, _ ->
+                    activated = true
+                    true
+                },
+                refreshNow = {},
+                unlockWithPin = {},
+                markNeedsUnlockLease = {},
+                clearNeedsUnlockLease = {},
+            )
+        } catch (failure: Throwable) {
+            thrownLock = failure
+        }
+        assertEquals(lockError, thrownLock)
+        assertFalse(locked)
+        assertFalse(activated)
+    }
+
+    @Test
+    fun `activate saved restores previous session and marks lease on pin required`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val leaseMarked = mutableListOf<String>()
+        var thrown: Throwable? = null
+        try {
+            performSavedProfileSwitch(
+                profileId = "user-b",
+                pin = null,
+                mode = ProfileSwitchMode.ActivateSaved,
+                previousUserId = "user-a",
+                previousServer = "https://a.example",
+                targetServer = "https://a.example",
+                verifyPin = { _, _ -> error("must not verify") },
+                lockCurrentProfile = { calls.add("lock") },
+                activateProfile = { _, id ->
+                    calls.add("activate:$id")
+                    true
+                },
+                refreshNow = { throw PinRequiredException() },
+                unlockWithPin = { error("must not unlock") },
+                markNeedsUnlockLease = { leaseMarked.add(it) },
+                clearNeedsUnlockLease = {},
+            )
+        } catch (failure: Throwable) {
+            thrown = failure
+        }
+        assertTrue(thrown is PinRequiredException)
+        assertEquals(listOf("lock", "activate:user-b", "activate:user-a"), calls)
+        assertEquals(listOf("user-b"), leaseMarked)
     }
 
     private fun profile(

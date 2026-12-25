@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Icon
 import io.playarr.shared.designsystem.page.Surface
 import io.playarr.shared.designsystem.page.Text
@@ -149,7 +151,17 @@ internal fun PhoneProfileChoice(
                 .clickable(enabled = enabled, onClick = onClick, role = androidx.compose.ui.semantics.Role.Button),
         ) {
             PhoneProfileAvatarPlate(selected, Modifier.semantics { contentDescription = avatarDescription }) {
-                PlayarrProfileAvatar(userId = profile.id, preference = avatar, modifier = Modifier.fillMaxSize().parityBox("container", radius = 999f), artworkModifier = Modifier.parityBox("image"), artworkInset = 1.dp)
+                Box(Modifier.fillMaxSize()) {
+                    PlayarrProfileAvatar(userId = profile.id, preference = avatar, modifier = Modifier.fillMaxSize().parityBox("container", radius = 999f), artworkModifier = Modifier.parityBox("image"), artworkInset = 1.dp)
+                    if (profile.pinLocked) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Outlined.Lock,
+                            contentDescription = playarrString(PlayarrString.ProfilesStatusPinRequired),
+                            tint = Color.White,
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(12.dp).size(18.dp),
+                        )
+                    }
+                }
             }
             Text(
                 profile.displayName,

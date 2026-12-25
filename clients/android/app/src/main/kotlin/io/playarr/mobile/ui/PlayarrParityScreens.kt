@@ -130,6 +130,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.focused
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -183,6 +184,7 @@ import io.playarr.shared.data.model.PlaylistItem
 import io.playarr.shared.data.model.PlaylistMediaType
 import io.playarr.shared.data.model.ProfileAvatarPreference
 import io.playarr.shared.data.model.ProfileAvatarSetting
+import io.playarr.shared.data.model.VerifyProfilePinRequest
 import io.playarr.shared.data.model.ProfilePinSetting
 import io.playarr.shared.data.remote.apiErrorCode
 import io.playarr.shared.data.remote.pinLockSeconds
@@ -1430,6 +1432,91 @@ internal fun accountServerLabels(saved: List<SavedProfile>): Map<String, String>
     return saved.associate { it.userId to runCatching { URI(it.serverUrl).authority }.getOrNull().orEmpty().ifBlank { it.serverUrl } }
 }
 
+internal class ProfilePinRejectedException : Exception("profile PIN was not accepted")
+
+internal enum class ProfileSwitchMode {
+    /** Saved session, no PIN supplied (check unlock lease on refresh). */
+    ActivateSaved,
+    /** Saved session, server previously returned `403 pin_required` (call unlock directly). */
+    UnlockSavedLease,
+    /** Saved session, profile is `pin_locked` (verify PIN before leaving current profile, then activate). */
+    VerifyThenActivateSaved,
+    /** Not saved locally (or fresh login needed). */
+    Login,
+}
+
+internal fun resolveProfileSwitchMode(
+    isSaved: Boolean,
+    pin: String?,
+    needsUnlockLease: Boolean,
+): ProfileSwitchMode = when {
+    !isSaved -> ProfileSwitchMode.Login
+    pin == null -> ProfileSwitchMode.ActivateSaved
+    needsUnlockLease -> ProfileSwitchMode.UnlockSavedLease
+    else -> ProfileSwitchMode.VerifyThenActivateSaved
+}
+
+/**
+ * Executes a saved-profile switch in the order required by the server contract:
+ * - Pre-switch PIN verification (`POST /api/v1/users/profiles/{id}/verify-pin`)
+ *   runs *before* locking or leaving the current profile, so wrong PINs,
+ *   `429 pin_locked`, and `403 guardian_pin_required` never disturb the session.
+ * - If the target's saved session lacks an unlock lease (`403 pin_required`),
+ *   a verified pre-switch PIN is reused immediately against `/api/v1/auth/unlock`.
+ */
+internal suspend fun performSavedProfileSwitch(
+    profileId: String,
+    pin: String?,
+    mode: ProfileSwitchMode,
+    previousUserId: String?,
+    previousServer: String?,
+    targetServer: String,
+    verifyPin: suspend (profileId: String, pin: String) -> Boolean,
+    lockCurrentProfile: suspend () -> Unit,
+    activateProfile: suspend (serverUrl: String, profileId: String) -> Boolean,
+    refreshNow: suspend () -> Unit,
+    unlockWithPin: suspend (pin: String) -> Unit,
+    markNeedsUnlockLease: (String) -> Unit,
+    clearNeedsUnlockLease: (String) -> Unit,
+) {
+    if (mode == ProfileSwitchMode.VerifyThenActivateSaved) {
+        val verified = verifyPin(profileId, checkNotNull(pin))
+        if (!verified) throw ProfilePinRejectedException()
+    }
+    // Leaving a profile locks it (TASKS 115): a PIN-locked profile's saved
+    // session then needs its PIN again. Best effort, never blocks the switch.
+    if (previousUserId != null) runCatching { lockCurrentProfile() }
+    // Swaps the active session (tokens, server, device id) without credentials.
+    check(activateProfile(targetServer, profileId))
+    try {
+        when (mode) {
+            ProfileSwitchMode.UnlockSavedLease -> unlockWithPin(checkNotNull(pin))
+            ProfileSwitchMode.VerifyThenActivateSaved -> {
+                runCatching { refreshNow() }.onFailure { failure ->
+                    if (failure is PinRequiredException) {
+                        unlockWithPin(checkNotNull(pin))
+                    }
+                }
+            }
+            ProfileSwitchMode.ActivateSaved -> {
+                // Check the unlock lease now rather than on the next 401; an offline
+                // or failing server must not stop switching to a saved profile.
+                runCatching { refreshNow() }.onFailure { failure ->
+                    if (failure is PinRequiredException) throw failure
+                }
+            }
+            ProfileSwitchMode.Login -> error("performSavedProfileSwitch called for Login mode")
+        }
+        clearNeedsUnlockLease(profileId)
+    } catch (failure: Throwable) {
+        if (failure is PinRequiredException) markNeedsUnlockLease(profileId)
+        if (previousUserId != null && previousServer != null) {
+            activateProfile(previousServer, previousUserId)
+        }
+        throw failure
+    }
+}
+
 @HiltViewModel
 internal class ProfilesViewModel @Inject constructor(
     private val api: PlayarrApi,
@@ -1516,32 +1603,29 @@ internal class ProfilesViewModel @Inject constructor(
                 ?: currentServer
                 ?: serverConfigStore.baseUrl.first()
             val saved = tokenStore.isProfileSaved(serverUrl, profile.id)
-            if (saved && (pin == null || profile.id in pinLeaseProfileIds)) {
+            val mode = resolveProfileSwitchMode(
+                isSaved = saved,
+                pin = pin,
+                needsUnlockLease = profile.id in pinLeaseProfileIds,
+            )
+            if (mode != ProfileSwitchMode.Login) {
                 val previousUserId = tokenStore.currentUserId.first()?.takeIf { it != profile.id }
                 val previousServer = tokenStore.currentServerUrl.first()
-                // Leaving a profile locks it (TASKS 115): a PIN-locked profile's saved
-                // session then needs its PIN again. Best effort, never blocks the switch.
-                if (previousUserId != null) runCatching { api.lockProfile() }
-                // Swaps the active session (tokens, server, device id) without credentials.
-                check(tokenStore.activateProfile(serverUrl, profile.id))
-                try {
-                    if (pin != null) {
-                        sessionRefresher.unlockWithPin(pin)
-                    } else {
-                        // Check the unlock lease now rather than on the next 401; an offline
-                        // or failing server must not stop switching to a saved profile.
-                        runCatching { sessionRefresher.refreshNow() }.onFailure { failure ->
-                            if (failure is PinRequiredException) throw failure
-                        }
-                    }
-                    pinLeaseProfileIds.remove(profile.id)
-                } catch (failure: Throwable) {
-                    if (failure is PinRequiredException) pinLeaseProfileIds.add(profile.id)
-                    if (previousUserId != null && previousServer != null) {
-                        tokenStore.activateProfile(previousServer, previousUserId)
-                    }
-                    throw failure
-                }
+                performSavedProfileSwitch(
+                    profileId = profile.id,
+                    pin = pin,
+                    mode = mode,
+                    previousUserId = previousUserId,
+                    previousServer = previousServer,
+                    targetServer = serverUrl,
+                    verifyPin = { id, value -> api.verifyProfilePin(id, VerifyProfilePinRequest(value)).verified },
+                    lockCurrentProfile = { api.lockProfile() },
+                    activateProfile = { server, id -> tokenStore.activateProfile(server, id) },
+                    refreshNow = { sessionRefresher.refreshNow() },
+                    unlockWithPin = { value -> sessionRefresher.unlockWithPin(value) },
+                    markNeedsUnlockLease = { pinLeaseProfileIds.add(it) },
+                    clearNeedsUnlockLease = { pinLeaseProfileIds.remove(it) },
+                )
             } else {
                 val deviceId = tokenStore.deviceIdForLogin(serverUrl, profile.displayName, profile.id)
                 serverConfigStore.setBaseUrl(serverUrl)
@@ -1835,6 +1919,18 @@ internal fun ExperienceProfilesScreen(
     }
     pinProfile?.let { profile ->
         val busy = switchingProfileId == profile.id
+        val pinInputFocus = remember(profile.id) { FocusRequester() }
+        val submitPin: () -> Unit = {
+            if (pin.length == 4 && !busy) {
+                switchProfile(profile, pinAction, pin) { failure ->
+                    pinError = profilePinFailureMessage(failure)
+                        ?: failure.playarrMessage(PlayarrFailureSubject.Profile)
+                }
+            }
+        }
+        LaunchedEffect(profile.id) {
+            runCatching { pinInputFocus.requestFocus() }
+        }
         PlayarrPanel(
             onDismissRequest = { if (!busy) { pinProfile = null; pin = ""; pinError = null } },
             title = { Text(playarrString(PlayarrString.ProfilesSwitchProfile)) },
@@ -1857,13 +1953,23 @@ internal fun ExperienceProfilesScreen(
                         },
                         label = { Text(playarrString(PlayarrString.ProfilesEnterPin)) },
                         visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.NumberPassword,
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done,
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { submitPin() }),
+                        isError = pinError != null,
                         singleLine = true,
                         enabled = !busy,
-                        modifier = Modifier.fillMaxWidth().playarrSingleLineArrowNavigation(),
+                        modifier = Modifier.fillMaxWidth().focusRequester(pinInputFocus).playarrSingleLineArrowNavigation(),
                     )
                     pinError?.let {
-                        Text(playarrText(it), color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                        Text(
+                            playarrText(it),
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 11.sp,
+                            modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
+                        )
                     }
                     PlayarrButton(onClick = onAddProfile, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally), variant = PlayarrButtonVariant.Ghost) {
                         Text(playarrString(PlayarrString.ProfilesUseAccountSignIn))
@@ -1873,12 +1979,7 @@ internal fun ExperienceProfilesScreen(
             confirmButton = {
                 PlayarrButton(
                     enabled = pin.length == 4 && !busy,
-                    onClick = {
-                        switchProfile(profile, pinAction, pin) { failure ->
-                            pinError = profilePinFailureMessage(failure)
-                                ?: failure.playarrMessage(PlayarrFailureSubject.Profile)
-                        }
-                    },
+                    onClick = submitPin,
                 ) {
                     Text(playarrString(if (busy) PlayarrString.ProfilesChecking else PlayarrString.ProfilesContinue))
                 }
@@ -4715,6 +4816,9 @@ private fun <T> SettingChoiceOptions(
  * restricted profile switching up into a profile that has no PIN.
  */
 internal fun profilePinFailureMessage(failure: Throwable): PlayarrMessage? {
+    if (failure is ProfilePinRejectedException) {
+        return PlayarrMessage.Localized(PlayarrString.ProfilesPinNotAccepted)
+    }
     if (failure !is HttpException) return null
     failure.pinLockSeconds()?.let { seconds ->
         val minutes = ((seconds + 59) / 60).coerceAtLeast(1)

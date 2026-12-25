@@ -1645,6 +1645,7 @@ internal fun PlayarrExperience(
     }
     val household by viewModel.household.collectAsState()
     val householdBlock = householdBlockState(household)
+    var householdTick by remember(currentUserId) { mutableStateOf(0L) }
     // Poll every 30 s, and on every route change, so a spent budget or a
     // closing schedule window is noticed promptly; the server enforces either way.
     LaunchedEffect(currentUserId) {
@@ -1652,6 +1653,7 @@ internal fun PlayarrExperience(
         if (currentUserId == null) return@LaunchedEffect
         while (true) {
             viewModel.refreshHousehold()
+            householdTick += 1L
             kotlinx.coroutines.delay(30_000L)
         }
     }
@@ -1846,24 +1848,17 @@ internal fun PlayarrExperience(
                 playerViewModel,
             )
 
-            val remainingMinutes = householdRemainingMinutes(household, playarrInstant())
+            val remainingMinutes = remember(household, householdTick) {
+                householdRemainingMinutes(household, playarrInstant())
+            }
             if (remainingMinutes != null && !isPlayer && !isProfiles && householdBlock == null) {
                 HouseholdRemainingBadge(
                     minutes = remainingMinutes,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
             }
-            if (householdBlock != null && !isProfiles) {
-                HouseholdBlockedScreen(
-                    block = householdBlock,
-                    onAskGuardian = viewModel::askGuardian,
-                    onSwitchProfile = { navController.openExperienceTopLevel("profiles") },
-                    webPhone = !isTelevision,
-                    webTv = isTelevision,
-                )
-            }
 
-            if (!isPlayer && !isProfiles) {
+            if (!isPlayer && !isProfiles && householdBlock == null) {
                 val profileName = currentUserName ?: playarrString(PlayarrString.ProfileViewerFallback)
                 val profileDescription = playarrString(PlayarrString.ProfileControl, "name" to profileName)
                 if (isTelevision && visibleDestinations.isNotEmpty()) {
@@ -1911,6 +1906,15 @@ internal fun PlayarrExperience(
                     else Box(Modifier.align(Alignment.TopStart).padding(top = webVu(34f, 5.2f, 66f)).height((44f / LocalStageScale.current).dp).width(634.dp), contentAlignment = Alignment.CenterEnd) { ExperienceClock() }
                 }
             }
+            if (householdBlock != null && !isProfiles) {
+                HouseholdBlockedScreen(
+                    block = householdBlock,
+                    onAskGuardian = viewModel::askGuardian,
+                    onSwitchProfile = { navController.openExperienceTopLevel("profiles") },
+                    webPhone = !isTelevision,
+                    webTv = isTelevision,
+                )
+            }
         }
         if (isTelevision) {
             // Keep the TV layout tree and its focus order unchanged.
@@ -1946,7 +1950,7 @@ internal fun PlayarrExperience(
                     content = backgroundContent,
                 )
                 if (phoneDrawerNavigationAbovePane) PhoneDrawerHostPane(phoneDrawerHost, activeNavRoute)
-                if (phoneDrawerNavigationAbovePane && !isPlayer && !isProfiles) {
+                if (phoneDrawerNavigationAbovePane && !isPlayer && !isProfiles && householdBlock == null) {
                     val profileName = currentUserName ?: playarrString(PlayarrString.ProfileViewerFallback)
                     if (visibleDestinations.isNotEmpty()) {
                         ExperienceNavigation(

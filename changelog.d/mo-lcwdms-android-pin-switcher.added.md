@@ -1,0 +1,2 @@
+- Android (mobile and TV): verify PIN-protected saved profiles via `/api/v1/users/profiles/{id}/verify-pin` before locking or leaving the current profile, reusing the verified PIN to unlock lease-gated sessions when needed (`mo-lcwdms`, `31.110`).
+- Android (mobile and TV): auto-focus and support Done submission in the profile PIN prompt, add the lock indicator to mobile PIN-locked avatars, and keep the remaining-time pill refreshed while ensuring the household blocked screen covers navigation chrome (`mo-lcwdms`, `31.110`).
