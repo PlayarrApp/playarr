@@ -77,7 +77,7 @@ void Api::load()
             m_active = i;
 }
 
-void Api::save()
+bool Api::save()
 {
     m_settings.setValue(QStringLiteral("theme"), m_theme);
     m_settings.setValue(QStringLiteral("active"), m_active >= 0 ? m_profiles.at(m_active).userId : QString());
@@ -97,6 +97,7 @@ void Api::save()
     }
     m_settings.endArray();
     m_settings.sync();
+    return m_settings.status() == QSettings::NoError;
 }
 
 QString Api::serverUrl() const { return m_active >= 0 ? m_profiles.at(m_active).server : QString(); }
@@ -340,11 +341,17 @@ void Api::refresh()
         QList<Req> queue = m_waiting;
         m_waiting.clear();
         if (status == 200 && idx >= 0) {
+            const Profile previous = m_profiles.at(idx);
             Profile &q = m_profiles[idx];
             q.access = o.value(QStringLiteral("access_token")).toString();
             q.refresh = o.value(QStringLiteral("refresh_token")).toString();
             q.expiresAt = QDateTime::currentMSecsSinceEpoch() + qint64(o.value(QStringLiteral("expires_in")).toDouble(3600) * 1000);
-            save();
+            if (!save()) {
+                m_profiles[idx] = previous;
+                for (const Req &r : queue)
+                    finish(r, 0, QVariant());
+                return;
+            }
             for (const Req &r : queue)
                 send(r);
             return;
@@ -441,16 +448,26 @@ void Api::unlockProfile(const QString &userId, const QString &pin, const QJSValu
         QVariantMap out;
         out[QStringLiteral("retryAfter")] = o.value(QStringLiteral("retry_after_seconds")).toInt();
         if (status == 200) {
+            int updatedIdx = -1;
+            Profile previous;
+            const int previousActive = m_active;
             for (int i = 0; i < m_profiles.size(); ++i) {
                 if (m_profiles.at(i).userId != userId)
                     continue;
+                previous = m_profiles.at(i);
+                updatedIdx = i;
                 Profile &q = m_profiles[i];
                 q.access = o.value(QStringLiteral("access_token")).toString();
                 q.refresh = o.value(QStringLiteral("refresh_token")).toString();
                 q.expiresAt = QDateTime::currentMSecsSinceEpoch() + qint64(o.value(QStringLiteral("expires_in")).toDouble(3600) * 1000);
                 m_active = i;
             }
-            save();
+            if (updatedIdx >= 0 && !save()) {
+                m_profiles[updatedIdx] = previous;
+                m_active = previousActive;
+                finish(r, 0, out);
+                return;
+            }
             emit sessionChanged();
         }
         finish(r, status, out);

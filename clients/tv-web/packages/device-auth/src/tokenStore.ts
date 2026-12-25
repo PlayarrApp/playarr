@@ -101,14 +101,16 @@ export class TokenStore {
   }
 
   set(session: StoredSession): void {
-    memoryFallback = session;
+    // Persist before updating in-memory fallback or notifying the host bridge so
+    // a storage write failure never adopts an unpersisted rotated token pair.
     writePersisted(session);
+    memoryFallback = session;
     syncAndroidMobileSession(session);
   }
 
   clear(): void {
-    memoryFallback = undefined;
     writePersisted(undefined);
+    memoryFallback = undefined;
     syncAndroidMobileSession(undefined);
   }
 
