@@ -54,6 +54,79 @@ namespace Playarr.Xbox
     /// </remarks>
     public sealed class XboxAppEnvironment : ObservableObject
     {
+        /// <summary>Latest household status snapshot, refreshed on demand and during polling.</summary>
+        public HouseholdStatus? HouseholdStatus
+        {
+            get => _householdStatus;
+            private set
+            {
+                if (ReferenceEquals(_householdStatus, value))
+                {
+                    return;
+                }
+                _householdStatus = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HouseholdBlock));
+                OnPropertyChanged(nameof(HouseholdRemainingMinutes));
+            }
+        }
+        private HouseholdStatus? _householdStatus;
+
+        public HouseholdBlockState? HouseholdBlock => HouseholdState.BlockFromStatus(_householdStatus);
+
+        public int? HouseholdRemainingMinutes => HouseholdState.RemainingMinutes(_householdStatus, DateTimeOffset.UtcNow);
+
+        public string HouseholdRequestState
+        {
+            get => _householdRequestState;
+            private set
+            {
+                if (_householdRequestState == value)
+                {
+                    return;
+                }
+                _householdRequestState = value;
+                OnPropertyChanged();
+            }
+        }
+        private string _householdRequestState = "idle";
+
+        public async Task RefreshHouseholdStatusAsync(CancellationToken cancellationToken = default)
+        {
+            try
+            {
+                var status = await ApiClient.GetHouseholdStatusAsync(cancellationToken).ConfigureAwait(false);
+                HouseholdStatus = status;
+                if (HouseholdBlock == null)
+                {
+                    HouseholdRequestState = "idle";
+                }
+            }
+            catch
+            {
+                // Keep last known household state on transient failures; the server enforces regardless.
+            }
+        }
+
+        public async Task AskGuardianForMoreTimeAsync(CancellationToken cancellationToken = default)
+        {
+            var block = HouseholdBlock;
+            if (block == null || HouseholdRequestState == "sending" || HouseholdRequestState == "sent")
+            {
+                return;
+            }
+            HouseholdRequestState = "sending";
+            try
+            {
+                await ApiClient.CreateHouseholdApprovalAsync(block.ApprovalSubject, "time", null, cancellationToken).ConfigureAwait(false);
+                HouseholdRequestState = "sent";
+            }
+            catch
+            {
+                HouseholdRequestState = "error";
+            }
+        }
+
         private const string ServerUrlSettingsKey = "ServerUrl";
         private const string DeviceIdSettingsKey = "DeviceId";
         private static readonly Uri DefaultServerUrl = new Uri("http://localhost:8484");

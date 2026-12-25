@@ -53,11 +53,18 @@ import type { DeviceProfile } from '../core/DeviceProfile';
 import { DEVICE_PROFILE_STORAGE_KEY } from '../device/DeviceProfileService';
 
 import { getSystemVersion } from '../data/SystemRepository';
+import { getHouseholdStatus } from '../data/HouseholdRepository';
+import {
+  HouseholdBlockState,
+  householdBlockFromStatus,
+  householdRemainingMinutes,
+} from '../core/Household.ts';
 
 import { Spacing } from '../core/Tokens';
 import { activeColors, setThemeModeSetting, toResourceColor } from '../design/Theme';
 import type { ThemeModeSetting } from '../design/Theme';
 import { AsyncState, AsyncStateKind } from '../design/components/AsyncState';
+import { HouseholdBlockedOverlay, HouseholdRemainingBadge } from '../design/components/HouseholdOverlay';
 
 import { ROUTES } from '../navigation/Routes';
 import { installNavStack, pushRoute } from '../navigation/NavStack';
@@ -76,6 +83,11 @@ struct Index {
   @StorageProp('colorMode') private sysColorMode: ColorMode = ColorMode.LIGHT;
   @StorageProp('themeModeSetting') private themeSetting: ThemeModeSetting = 'system';
   @StorageProp(MINI_PLAYER_VISIBLE_KEY) private miniPlayerVisible: boolean = false;
+  @State private householdBlocked: boolean = false;
+  @State private householdBlockKind: string = 'outside_schedule';
+  @State private householdBlockUntil: string = '';
+  @State private householdRemainingMin: number = -1;
+  private householdPollTimer: number = -1;
 
   // The ONE shared NavPathStack for the whole app, obtained here, at
   // construction, exactly once, see navigation/NavStack.ets's own header
@@ -99,6 +111,47 @@ struct Index {
       this.getUIContext().getFocusController().activate(true, false);
     }
     this.runBoot();
+  }
+
+  aboutToDisappear(): void {
+    if (this.householdPollTimer >= 0) {
+      clearInterval(this.householdPollTimer);
+      this.householdPollTimer = -1;
+    }
+  }
+
+  private async refreshHouseholdStatus(): Promise<void> {
+    if (getSessionManager().getAccessToken() === null) {
+      this.householdBlocked = false;
+      this.householdRemainingMin = -1;
+      return;
+    }
+    const res = await getHouseholdStatus();
+    if (res.kind !== 'ok') {
+      return;
+    }
+    const block: HouseholdBlockState | null = householdBlockFromStatus(res.value);
+    if (block !== null) {
+      this.householdBlocked = true;
+      this.householdBlockKind = block.kind;
+      this.householdBlockUntil = block.until !== null ? block.until : '';
+      this.householdRemainingMin = -1;
+    } else {
+      this.householdBlocked = false;
+      this.householdBlockUntil = '';
+      const minutes = householdRemainingMinutes(res.value, Date.now());
+      this.householdRemainingMin = minutes !== null ? minutes : -1;
+    }
+  }
+
+  private startHouseholdPolling(): void {
+    if (this.householdPollTimer >= 0) {
+      return;
+    }
+    void this.refreshHouseholdStatus();
+    this.householdPollTimer = setInterval(() => {
+      void this.refreshHouseholdStatus();
+    }, 30000);
   }
 
   /** Step 1, and the entry point into step 2, see this file's header
@@ -168,6 +221,7 @@ struct Index {
       return;
     }
     pushRoute(this.navPathStack, ROUTES.Profiles);
+    this.startHouseholdPolling();
   }
 
   build() {
@@ -189,6 +243,26 @@ struct Index {
 
       if (this.miniPlayerVisible) {
         MiniPlayerOverlay()
+      }
+
+      if (this.householdBlocked) {
+        HouseholdBlockedOverlay({
+          blockKind: this.householdBlockKind,
+          blockUntil: this.householdBlockUntil,
+          onSwitchProfile: () => {
+            this.householdBlocked = false;
+            pushRoute(this.navPathStack, ROUTES.Profiles);
+          },
+        })
+      } else if (this.householdRemainingMin >= 0) {
+        Row() {
+          HouseholdRemainingBadge({ minutes: this.householdRemainingMin })
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .padding({ top: Spacing.sm })
+        .position({ x: 0, y: 0 })
+        .hitTestBehavior(HitTestMode.None)
       }
     }
     .width('100%')

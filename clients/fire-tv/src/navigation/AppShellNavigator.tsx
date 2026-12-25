@@ -93,7 +93,7 @@ import {APP_CONFIG} from '../config/appConfig';
 import {findCurrentProfile, listViewerProfiles, type ViewerProfile} from '../auth/profiles';
 import {ShellChrome, type RailTarget} from '../shell/ShellChrome';
 import {CalendarScreen} from '../screens/CalendarScreen';
-import {HouseholdBlockedScreen} from '../screens/HouseholdBlockedScreen';
+import {HouseholdBlockedScreen, HouseholdRemainingBadge} from '../screens/HouseholdBlockedScreen';
 import {householdBlockFromStatus} from '../lib/householdState';
 import {useHouseholdStatus} from '../lib/householdStatus';
 import {DownloadsScreen, RequestsScreen, WatchlistScreen} from '../screens/ListPages';
@@ -434,7 +434,9 @@ export function AppShellNavigator(): React.ReactElement {
       </DetailRailContext.Provider>
       {household.status && householdBlock ? (
         <HouseholdBlockedScreen client={client} status={household.status} onSwitchProfile={() => navigation.navigate(ROUTES.profiles)} />
-      ) : null}
+      ) : (
+        <HouseholdRemainingBadge status={household.status} now={new Date()} />
+      )}
       <ShellChrome
         active={activeTarget}
         profileId={profile?.id}

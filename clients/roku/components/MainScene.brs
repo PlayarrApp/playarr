@@ -886,7 +886,7 @@ sub onApiResult(event as Object)
     else if action = "householdStatus"
         acceptHouseholdStatus(result.data)
     else if action = "householdAsk"
-        ' The request note is already shown.
+        acceptHouseholdAsk(true)
     else if action = "watchlistRemove"
         sendApi("watchlist", "GET", "/api/v1/watchlist", invalid, true)
     else if action = "calendarFeed"
@@ -968,7 +968,11 @@ end sub
 sub handleApiFailure(action as String, result as Object)
     ' Best-effort lookups never interrupt the page.
     if action = "selfCaps" then return
-    if action = "householdStatus" or action = "householdAsk" then return
+    if action = "householdStatus" then return
+    if action = "householdAsk"
+        acceptHouseholdAsk(false)
+        return
+    end if
     if action = "resumePlan"
         acceptResumePlan(invalid)
         return

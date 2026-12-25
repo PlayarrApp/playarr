@@ -7,7 +7,7 @@ import React, {useState} from 'react';
 import {Pressable, View} from 'react-native';
 import type {ApiClient, HouseholdStatus} from '@playarr-tv/api-client';
 import {useLanguage} from '../i18n/LanguageProvider';
-import {approvalSubjectFor, householdBlockFromStatus} from '../lib/householdState';
+import {approvalSubjectFor, householdBlockFromStatus, remainingMinutes} from '../lib/householdState';
 import {mix} from '../theme/color';
 import {useTheme} from '../theme/ThemeProvider';
 import {EmptyState} from '../tv/EmptyState';
@@ -93,5 +93,35 @@ export function HouseholdBlockedScreen({client, status, onSwitchProfile}: {clien
         </Box>
       ) : null}
     </Stage>
+  );
+}
+
+/** "N min left" warning pill in the last hour of a budget or schedule window. */
+export function HouseholdRemainingBadge({status, now}: {status: HouseholdStatus | null; now: Date}): React.ReactElement | null {
+  const {t} = useLanguage();
+  const {colour} = useTheme();
+  const minutes = remainingMinutes(status, now);
+  if (minutes === null) return null;
+  const label = t('household.remaining', {minutes: String(minutes)});
+  return (
+    <View
+      pointerEvents="none"
+      accessibilityLabel={label}
+      style={{
+        position: 'absolute',
+        top: u(16),
+        alignSelf: 'center',
+        paddingHorizontal: u(14),
+        paddingVertical: u(5),
+        borderRadius: 999,
+        backgroundColor: mix(colour.bg, 0.92),
+        borderWidth: 1,
+        borderColor: mix(colour.ink, 0.2),
+      }}
+    >
+      <T size={12} weight={600} color={colour.ink}>
+        {label}
+      </T>
+    </View>
   );
 }

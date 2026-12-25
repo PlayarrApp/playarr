@@ -82,6 +82,21 @@ final class TVAppEnvironment {
     private(set) var catalogKinds: Set<WorkKind>?
     /// Set while the household blocks the profile (outside its schedule, or the budget is spent).
     private(set) var householdBlocked = false
+    /// Full household status snapshot (`GET /api/v1/household/status`) for blocked copy and remaining-time badge.
+    private(set) var householdStatus: HouseholdStatusSnapshot?
+    /// Derived household block state (`nil` when the profile may watch now).
+    var householdBlock: HouseholdBlockState? { HouseholdBlockState(status: householdStatus) }
+    /// Whole minutes remaining in the last hour of a budget or schedule window, else `nil`.
+    var householdRemainingMinutes: Int? { HouseholdFormat.remainingMinutes(status: householdStatus, now: Date()) }
+    /// True while a guardian approval request is sending/sent/failed on the blocked screen.
+    private(set) var householdRequestState: HouseholdRequestState = .idle
+
+    enum HouseholdRequestState: Equatable, Sendable {
+        case idle
+        case sending
+        case sent
+        case failed
+    }
     /// The signed-in user's id (access token subject); picks the profile avatar like the web does.
     private(set) var currentUserID = ""
     /// The server-backed avatar of the signed-in user: a preset id or a custom JPEG; `nil` when none is set.
@@ -277,8 +292,41 @@ final class TVAppEnvironment {
         }
         let kinds = (try? await apiClient.listCatalogKinds()) ?? []
         catalogKinds = Set(kinds)
-        let status = (try? await apiClient.fetchHouseholdStatus()) ?? nil
-        householdBlocked = status?.isBlocked ?? false
+        await refreshHouseholdStatus()
+    }
+
+    func refreshHouseholdStatus() async {
+        let client = HouseholdClient(transport: apiClient)
+        if let snapshot = try? await client.status() {
+            householdStatus = snapshot
+            householdBlocked = HouseholdBlockState(status: snapshot) != nil
+            if householdBlock == nil {
+                householdRequestState = .idle
+            }
+        } else if let status = (try? await apiClient.fetchHouseholdStatus()) ?? nil {
+            householdStatus = HouseholdStatusSnapshot(
+                restricted: status.isBlocked,
+                state: status.state,
+                nextStartAt: status.nextStartAt,
+                resetsAt: status.resetsAt
+            )
+            householdBlocked = status.isBlocked
+            if !householdBlocked {
+                householdRequestState = .idle
+            }
+        }
+    }
+
+    func askGuardianForMoreTime() async {
+        guard let block = householdBlock, householdRequestState != .sending, householdRequestState != .sent else { return }
+        householdRequestState = .sending
+        let client = HouseholdClient(transport: apiClient)
+        do {
+            _ = try await client.requestApproval(subject: block.approvalSubject)
+            householdRequestState = .sent
+        } catch {
+            householdRequestState = .failed
+        }
     }
 
     /// If UserDefaults still holds a non-expired device session, open the

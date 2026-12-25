@@ -336,6 +336,20 @@ export function liveEventsUrl(after?: number): string {
   return "/api/v1/events";
 }
 
+// -- Household controls (schedule, daily budget, approvals) -----------------
+
+export function householdStatusUrl(): string {
+  return "/api/v1/household/status";
+}
+
+export function householdApprovalsUrl(): string {
+  return "/api/v1/household/approvals";
+}
+
+export function householdApprovalDecisionUrl(id: string): string {
+  return "/api/v1/household/approvals/" + encodeURIComponent(id) + "/decision";
+}
+
 // -- Hosted TV link broker (used before the client knows a server address) --
 
 export const HOSTED_LINK_ORIGIN = "https://playarr.app";

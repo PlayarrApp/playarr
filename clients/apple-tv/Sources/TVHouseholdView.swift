@@ -5,6 +5,19 @@ import SwiftUI
 /// (web `HouseholdBlockedScreen`): the profile cannot watch outside its schedule or past its budget.
 struct TVHouseholdBlockedView: View {
     @Environment(TVAppEnvironment.self) private var environment
+    var onSwitchProfile: (() -> Void)? = nil
+
+    private var block: HouseholdBlockState {
+        environment.householdBlock ?? .outsideSchedule(until: nil)
+    }
+
+    private var titleText: String {
+        HouseholdCopy.title(for: block)
+    }
+
+    private var descriptionText: String {
+        HouseholdCopy.description(for: block, formattedUntil: HouseholdFormat.instant(block.until))
+    }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -18,32 +31,71 @@ struct TVHouseholdBlockedView: View {
                 .stroke(DesignTokens.Color.brandPrimary, style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
                 .frame(width: 70, height: 46.7)
                 .placed(x: 783.1, y: 188.3, w: 70, h: 46.7)
-            Text("Not available right now")
+            Text(titleText)
                 .font(TVTheme.font(size: 22.08, css: TVWeb.emptyStateWeight))
                 .tracking(-0.44)
                 .foregroundStyle(DesignTokens.Color.textPrimary)
-                .parityLayout(text: "Not available right now", size: 22.08, weight: Int(TVWeb.emptyStateWeight), color: DesignTokens.Color.textPrimary, tracking: -0.44)
-                .placed(x: 942.1, y: 183.4, w: 300, h: 33.1)
-            Text("This profile can\u{2019}t watch at this time.")
+                .parityLayout(text: titleText, size: 22.08, weight: Int(TVWeb.emptyStateWeight), color: DesignTokens.Color.textPrimary, tracking: -0.44)
+                .placed(x: 942.1, y: 183.4, w: 360, h: 33.1)
+            Text(descriptionText)
                 .font(TVTheme.font(size: 10.75, weight: .regular))
                 .foregroundStyle(DesignTokens.Color.textDisabled)
-                .parityLayout(text: "This profile can\u{2019}t watch at this time.", size: 10.75, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
-                .placed(x: 942.1, y: 223.7, w: 300, h: 16.1)
-            actionButton("Ask a guardian for more time", x: 721.1, width: 300.7)
-            actionButton("Switch profile", x: 1033.8, width: 165.2)
+                .parityLayout(text: descriptionText, size: 10.75, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
+                .placed(x: 942.1, y: 223.7, w: 360, h: 32.2)
+            Button {
+                Task { await environment.askGuardianForMoreTime() }
+            } label: {
+                actionPill(HouseholdCopy.askGuardian, width: 300.7)
+            }
+            .buttonStyle(.plain)
+            .disabled(environment.householdRequestState == .sending || environment.householdRequestState == .sent)
+            .placed(x: 721.1, y: 313.6, w: 300.7, h: 50)
+            Button {
+                onSwitchProfile?()
+            } label: {
+                actionPill(HouseholdCopy.switchProfile, width: 165.2)
+            }
+            .buttonStyle(.plain)
+            .placed(x: 1033.8, y: 313.6, w: 165.2, h: 50)
+            if environment.householdRequestState == .sent {
+                Text(HouseholdCopy.requestSent)
+                    .font(TVTheme.font(size: 13, weight: .regular))
+                    .foregroundStyle(DesignTokens.Color.textDisabled)
+                    .placed(x: 721.1, y: 382, w: 600, h: 24)
+            } else if environment.householdRequestState == .failed {
+                Text(HouseholdCopy.requestFailed)
+                    .font(TVTheme.font(size: 13, weight: .regular))
+                    .foregroundStyle(DesignTokens.Color.brandPrimary)
+                    .placed(x: 721.1, y: 382, w: 600, h: 24)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
     }
 
-    private func actionButton(_ label: String, x: CGFloat, width: CGFloat) -> some View {
+    private func actionPill(_ label: String, width: CGFloat) -> some View {
         Text(label)
             .font(TVTheme.font(size: 19.2, weight: .regular))
             .foregroundStyle(DesignTokens.Color.textPrimary)
             .parityLayout(text: label, size: 19.2, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textPrimary)
             .frame(width: width, height: 50)
             .overlay(Capsule().stroke(DesignTokens.Color.textPrimary, lineWidth: 1.5))
-            .placed(x: x, y: 313.6, w: width, h: 50)
+    }
+}
+
+/// "N min left" warning badge shown in the last hour of a budget or schedule window.
+struct TVHouseholdRemainingBadge: View {
+    let minutes: Int
+
+    var body: some View {
+        Text(HouseholdCopy.remaining(minutes: minutes))
+            .font(TVTheme.font(size: 13, weight: .semibold))
+            .foregroundStyle(DesignTokens.Color.textPrimary)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .background(DesignTokens.Color.backgroundInputDisabled.opacity(0.9), in: Capsule())
+            .overlay(Capsule().stroke(DesignTokens.Color.borderDefault, lineWidth: 1))
+            .allowsHitTesting(false)
     }
 }
 
