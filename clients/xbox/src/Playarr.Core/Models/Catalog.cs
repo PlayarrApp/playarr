@@ -162,6 +162,8 @@ namespace Playarr.Core.Models
 
         [JsonIgnore] public int OnDeckSeason { get; set; }
 
+        [JsonIgnore] public ResumePlan? StackedResumePlan { get; set; }
+
         /// <summary>Client-side only: how far a part-watched title is (0..100), drawn as the card's progress line; null otherwise.</summary>
         [JsonIgnore] public double? WatchPercent { get; set; }
 
@@ -549,6 +551,8 @@ namespace Playarr.Core.Models
         [JsonProperty("target")] public ResumeOption? Target { get; set; }
 
         [JsonProperty("options")] public IList<ResumeOption> Options { get; set; } = new List<ResumeOption>();
+
+        [JsonIgnore] public bool IsStacked => NeedsChoice && Options.Count > 1;
     }
 
     public sealed class Person

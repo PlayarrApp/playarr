@@ -306,6 +306,7 @@ struct TVHomeView: View {
                             TVWebHomeCard(work: work, apiClient: environment.apiClient,
                                           focused: (focusedCard ?? (TVParityLaunch.pinnedClock && id == "r0" ? HomeRailCardFocus(rail: "r0", workID: works.first?.id ?? work.id) : nil)) == focus,
                                           progress: id == "r0" ? viewModel?.progress[work.id] : nil,
+                                          stackCount: id == "r0" ? (viewModel?.stackedPlans[work.id]?.options.count ?? 0) : 0,
                                           artWidth: homeCardWidth, cover: homeCovers)
                         }
                         .buttonStyle(TVFocusableCardButtonStyle())
@@ -1018,6 +1019,8 @@ struct TVWebHomeCard: View {
     var focused = false
     /// Web `.tv-watch-progress`: a 3 px bar along the art's foot on On deck cards (replaces the unseen dot).
     var progress: Double? = nil
+    /// Number of resume options when this Continue Watching card represents a stacked series (`> 1`).
+    var stackCount: Int = 0
     /// The artwork size setting's card width (medium 327.2); 16:9 art.
     var artWidth: CGFloat = TVWeb.cardWidthMedium
     /// Home screen artwork = Covers (macOS): portrait 2:3 art from the posters, as the web `is-cover-view`.
@@ -1034,6 +1037,20 @@ struct TVWebHomeCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topTrailing) {
+                if stackCount > 1 {
+                    RoundedRectangle(cornerRadius: TVWeb.cardRadius, style: .continuous)
+                        .fill(DesignTokens.Stage.surfaceSoft.opacity(0.55))
+                        .overlay(RoundedRectangle(cornerRadius: TVWeb.cardRadius, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                        .frame(width: max(0, artWidth - 16), height: artHeight)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .offset(y: -10)
+                    RoundedRectangle(cornerRadius: TVWeb.cardRadius, style: .continuous)
+                        .fill(DesignTokens.Stage.surfaceSoft.opacity(0.8))
+                        .overlay(RoundedRectangle(cornerRadius: TVWeb.cardRadius, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                        .frame(width: max(0, artWidth - 8), height: artHeight)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .offset(y: -5)
+                }
                 TVWorkArt(work: work, apiClient: apiClient, posterFirst: cover)
                     .frame(width: artWidth, height: artHeight)
                     .parityBox("image", fill: DesignTokens.Stage.surfaceSoft)
@@ -1049,8 +1066,21 @@ struct TVWebHomeCard: View {
                             .parityBox("container", fill: Color.white, alpha: 0.2) // the track really paints white at 0.2 over the art
                         }
                     }
+                    .overlay(alignment: .topLeading) {
+                        if stackCount > 1 {
+                            Text("\(stackCount) ways to continue")
+                                .font(TVTheme.font(size: 11, css: 700))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(Capsule().fill(Color(red: 16 / 255, green: 12 / 255, blue: 16 / 255).opacity(0.86)))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                                .padding(10)
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: TVWeb.cardRadius, style: .continuous))
-                if progress == nil {
+                if progress == nil && stackCount <= 1 {
                     Circle()
                         .fill(DesignTokens.Color.brandPrimary)
                         .frame(width: 13, height: 13)

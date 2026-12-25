@@ -32,3 +32,8 @@ export function resumeTargetFile(plan: ResumePlan): string | null {
   const target = plan.target;
   return target === undefined || target === null ? null : target.media_file_id;
 }
+
+/** `true` when the series has multiple resume options that warrant a stacked Continue Watching card. */
+export function isStackedPlan(plan: ResumePlan | undefined): boolean {
+  return plan !== undefined && plan.needs_choice && plan.options.length > 1;
+}
