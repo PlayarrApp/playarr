@@ -513,6 +513,14 @@ namespace Playarr.Xbox.Views
                 _viewModel.ToggleLanguage(false, code);
                 Drawer.TryCloseCurrent();
             }, _viewModel.LanguageCodes(false)));
+            if (!string.IsNullOrEmpty(_viewModel.AudioLang) || !string.IsNullOrEmpty(_viewModel.SubtitleLang))
+            {
+                body.Children.Add(Drawer.Action("\uE711", Lang.T("pages.library.clearLanguages"), () =>
+                {
+                    _viewModel.ClearLanguages();
+                    Drawer.TryCloseCurrent();
+                }));
+            }
             Drawer.Open((Panel)Content, Lang.T("pages.library.libraryControls"), Lang.T("pages.library.filters"), body);
         }
 

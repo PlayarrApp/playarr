@@ -60,6 +60,15 @@ class ApiContractTests(unittest.TestCase):
         self.assertNotIn('client_platform: "web"', MAIN)
         self.assertIn('"X-Playarr-Client-Platform"', CONFIG)
 
+    def test_language_filters_use_catalog_languages_and_browse_params(self) -> None:
+        filters = (ROOT / "components" / "Filters.brs").read_text(encoding="utf-8")
+        self.assertIn('path = "/api/v1/catalog/languages?kind=" + m.browseKind + "&available_only=true"', filters)
+        self.assertIn('"&audio_lang=" + joinStrings(m.browseAudioLangs, ",")', filters)
+        self.assertIn('"&subtitle_lang=" + joinStrings(m.browseSubLangs, ",")', filters)
+        self.assertIn('"Clear languages"', filters)
+        self.assertIn('"&audio_lang=" + joinStrings(m.browseAudioLangs, ",")', MAIN)
+        self.assertIn('"&subtitle_lang=" + joinStrings(m.browseSubLangs, ",")', MAIN)
+
 
 class NavigationContractTests(unittest.TestCase):
     def test_tv_stage_applies_the_theme_frost_at_init(self) -> None:
