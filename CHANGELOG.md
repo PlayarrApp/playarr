@@ -1040,6 +1040,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Added viewer self-service (`DELETE /api/v1/playback/resume-plans/choices`) and admin per-profile (`DELETE /api/v1/admin/users/{id}/resume-choices`) endpoints to forget recorded Start/Resume answers ("ask again") across all series, plus a matching Player settings control across Web and native clients (Android, iOS, Apple TV, Fire TV, Xbox, HarmonyOS, Roku) with English, Thai and Japanese strings (`mo-3w8l9n`, `27.417`).
 - Add clear-language-filter parity actions in Apple TV, Xbox, and Harmony library filter drawers to match web, iOS, Fire TV, and Roku (`mo-0zuqrs`, `29.184`).
 - Add unit tests for `/api/v1/catalog/languages` and `audio_lang`/`subtitle_lang` browse query parameters in Xbox (`LanguageFiltersTests.cs`) and Roku (`test_contract.py`).
 - Shared TV UI (`@playarr-tv/ui-tv`, used by the VIDAA fallback app) now renders server-computed `/api/v1/home/rails` shelves with an automatic `/api/v1/catalog` fallback when the endpoint returns 404 or empty. (mo-1e9ak5, 29.245)
