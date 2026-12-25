@@ -291,6 +291,36 @@ export function playbackProgressUrl(mediaFileId: string): string {
   return "/api/v1/playback/" + mediaFileId + "/progress";
 }
 
+// -- Remote control and playback handoff (cast) -------------------------------
+
+export function remoteTargetUrl(): string {
+  return "/api/v1/remote/target";
+}
+
+export function remoteTargetsUrl(): string {
+  return "/api/v1/remote/targets";
+}
+
+export function remotePairingsUrl(): string {
+  return "/api/v1/remote/pairings";
+}
+
+export function remotePairingUrl(id: string): string {
+  return "/api/v1/remote/pairings/" + encodeURIComponent(id);
+}
+
+export function remoteHandoffsUrl(): string {
+  return "/api/v1/remote/handoffs";
+}
+
+export function remoteHandoffUrl(id: string): string {
+  return "/api/v1/remote/handoffs/" + encodeURIComponent(id);
+}
+
+export function remoteHandoffCancelUrl(id: string): string {
+  return "/api/v1/remote/handoffs/" + encodeURIComponent(id) + "/cancel";
+}
+
 // -- Hosted TV link broker (used before the client knows a server address) --
 
 export const HOSTED_LINK_ORIGIN = "https://playarr.app";
