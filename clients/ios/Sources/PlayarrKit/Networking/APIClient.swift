@@ -206,6 +206,8 @@ public protocol PlayarrAPIClient: PlayarrRequestTransport {
     func recordResumeChoice(seriesID: UUID, kind: String, episodeID: UUID) async throws -> SeriesResumePlan
     /// `DELETE /api/v1/catalog/{id}/resume-plan/choices`: forget every recorded Resume answer for one series.
     func clearResumeChoices(seriesID: UUID) async throws
+    /// `GET /api/v1/playback/resume-plans`: series that currently need a resume choice.
+    func listResumePlans() async throws -> [SeriesResumePlan]
     /// `GET /api/v1/watchlist`.
     func listWatchlistItems() async throws -> [WatchlistItem]
     /// `GET /api/v1/requests?mine=true`.
@@ -520,6 +522,10 @@ public final class APIClient: PlayarrAPIClient, PlayarrUploadTransport {
             "/api/v1/catalog/\(seriesID.uuidString)/resume-plan/choices",
             method: "DELETE"
         )
+    }
+
+    public func listResumePlans() async throws -> [SeriesResumePlan] {
+        try await get("/api/v1/playback/resume-plans")
     }
 
     public func fetchAvailabilityLag(id: UUID) async throws -> AvailabilityLag? {
@@ -1307,6 +1313,7 @@ public extension PlayarrAPIClient {
         try await fetchSeriesResumePlan(seriesID: seriesID)
     }
     func clearResumeChoices(seriesID: UUID) async throws {}
+    func listResumePlans() async throws -> [SeriesResumePlan] { [] }
     func listWatchlistItems() async throws -> [WatchlistItem] { [] }
     func listMyRequests() async throws -> [RequestSummary] { [] }
     func fetchMediaThumbnail(mediaFileID: UUID, positionMs: Int?) async throws -> Data { Data() }
@@ -1412,6 +1419,55 @@ public struct SeriesResumeTarget: Decodable, Sendable, Hashable {
     }
 }
 
+/// One resume option returned by `ResumePlan.options`.
+public struct SeriesResumeOption: Decodable, Sendable, Hashable {
+    public var kind: String?
+    public var episodeID: UUID
+    public var mediaFileID: UUID?
+    public var seasonNumber: Int?
+    public var episodeNumber: Int?
+    public var label: String?
+    public var title: String?
+    public var positionMS: Int64?
+    public var durationMS: Int64?
+    public var progressPercent: Int?
+
+    enum CodingKeys: String, CodingKey {
+        case kind, label, title
+        case episodeID = "episode_id"
+        case mediaFileID = "media_file_id"
+        case seasonNumber = "season_number"
+        case episodeNumber = "episode_number"
+        case positionMS = "position_ms"
+        case durationMS = "duration_ms"
+        case progressPercent = "progress_percent"
+    }
+
+    public init(
+        kind: String? = nil,
+        episodeID: UUID,
+        mediaFileID: UUID? = nil,
+        seasonNumber: Int? = nil,
+        episodeNumber: Int? = nil,
+        label: String? = nil,
+        title: String? = nil,
+        positionMS: Int64? = nil,
+        durationMS: Int64? = nil,
+        progressPercent: Int? = nil
+    ) {
+        self.kind = kind
+        self.episodeID = episodeID
+        self.mediaFileID = mediaFileID
+        self.seasonNumber = seasonNumber
+        self.episodeNumber = episodeNumber
+        self.label = label
+        self.title = title
+        self.positionMS = positionMS
+        self.durationMS = durationMS
+        self.progressPercent = progressPercent
+    }
+}
+
 public struct SeriesResumePlan: Decodable, Sendable {
     public var seriesWorkID: UUID?
     public var action: String?
@@ -1420,6 +1476,10 @@ public struct SeriesResumePlan: Decodable, Sendable {
     public var askReasons: [String]?
     public var target: SeriesResumeTarget?
     public var options: [SeriesResumeTarget]
+
+    public var isStacked: Bool {
+        (needsChoice ?? false) && options.count > 1
+    }
 
     enum CodingKeys: String, CodingKey {
         case seriesWorkID = "series_work_id"

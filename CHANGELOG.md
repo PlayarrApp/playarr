@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Align native player parity for reveal-only first input (Roku, Xbox, HarmonyOS), minimum 0.05 Mbps floor on Original bitrate labels (Roku, Xbox), and iOS `AVPictureInPictureController` layer/minimise wiring (mo-6lzw7n, 20.473).
 - Harden refresh-token rotation against apps killed mid-refresh (`mo-jksjfo`, `2.10080`):
   - **Roku**: verify both `refresh_token` and `access_token` read back from the registry in `SaveTokens` (returning a boolean) and persist before adopting the rotated pair in memory in `acceptTokenResponse`.
   - **Web / tv-web / Fire TV**: persist to `localStorage` before updating `memoryFallback` or notifying `PlayarrAndroidMobile.syncSession` in `TokenStore.set` and `clear`, so storage write failures never adopt unpersisted tokens.
@@ -1040,6 +1041,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Continue Watching now shows a stacked card with a resume-options badge when `/api/v1/playback/resume-plans` reports multiple choices for a series across Fire TV, Xbox, iOS, Apple TV, HarmonyOS, and Roku (`mo-9dgtq9`, `27.416`).
 - Added household blocked, remaining-time badge, and guardian approval request parity across Apple TV (`TVAppEnvironment`, `TVHouseholdView`, `TVRootView`), Fire TV (`HouseholdRemainingBadge` in `AppShellNavigator`), Roku (`householdRemainingMinutes` and approval request error/success state in `Pages.brs`/`MainScene.brs`), HarmonyOS (`core/Household.ts`, `data/HouseholdRepository.ets`, `design/components/HouseholdOverlay.ets`, `pages/Index.ets`), and Xbox (`Playarr.Core/Models/Household.cs`, `IPlayarrApiClient`, `XboxAppEnvironment`) with unit tests (mo-y02m3q, 31.111).
 - Added viewer self-service (`DELETE /api/v1/playback/resume-plans/choices`) and admin per-profile (`DELETE /api/v1/admin/users/{id}/resume-choices`) endpoints to forget recorded Start/Resume answers ("ask again") across all series, plus a matching Player settings control across Web and native clients (Android, iOS, Apple TV, Fire TV, Xbox, HarmonyOS, Roku) with English, Thai and Japanese strings (`mo-3w8l9n`, `27.417`).
 - Add clear-language-filter parity actions in Apple TV, Xbox, and Harmony library filter drawers to match web, iOS, Fire TV, and Roku (`mo-0zuqrs`, `29.184`).

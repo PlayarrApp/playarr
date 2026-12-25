@@ -232,9 +232,10 @@ export function HomeScreen(): React.ReactElement {
   const layout = useMemo(() => homeLayout(homeView, artworkSize), [homeView, artworkSize]);
   const [actionsWork, setActionsWork] = useState<Work | null>(null);
   const [playlistWork, setPlaylistWork] = useState<Work | null>(null);
+  const [stackChooser, setStackChooser] = useState<{work: Work; plan: ResumePlan} | null>(null);
   const onTop = useOnTop();
   useRemoteKey((key, raw) => {
-    if (onTop && key === 'menu' && raw.eventKeyAction === 0 && !actionsWork) {
+    if (onTop && key === 'menu' && raw.eventKeyAction === 0 && !actionsWork && !stackChooser) {
       const work = rails[focus.rail]?.items[focus.item];
       if (work) setActionsWork(work);
     }
@@ -281,6 +282,20 @@ export function HomeScreen(): React.ReactElement {
     Animated.timing(scrollXs[rail], {toValue: railLeft - u(target), duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false}).start();
   }, [scrollXs, railLeft, layout.cardPitch, layout.cardW]);
   const openWork = useCallback((work: Work) => navigation.navigate(ROUTES.workDetail, {workId: work.id, backTo: ROUTES.home}), [navigation]);
+  const openStack = useCallback((work: Work, plan: ResumePlan) => setStackChooser({work, plan}), []);
+  const playResumeOption = useCallback(
+    (work: Work, plan: ResumePlan, option: ResumePlan['options'][number]) => {
+      setStackChooser(null);
+      navigation.navigate(ROUTES.workDetail, {
+        workId: work.id,
+        backTo: ROUTES.home,
+        episodeId: option.episode_id,
+        mediaFileId: option.media_file_id,
+      });
+      void plan;
+    },
+    [navigation],
+  );
 
   const homeSettled =
     onDeckSettled && (railsState.status === 'ready' || railsState.status === 'empty' || railsState.status === 'error') && siteState.status !== 'idle' && siteState.status !== 'loading';
@@ -334,10 +349,11 @@ export function HomeScreen(): React.ReactElement {
               railIndex={railIndex}
               active={railIndex === focus.rail}
               focusedItem={railIndex === focus.rail ? focus.item : -1}
-              ringHidden={actionsWork !== null}
+              ringHidden={actionsWork !== null || stackChooser !== null}
               scrolled={scrolled[railIndex] ?? 0}
               scrollX={scrollXFor(railIndex)}
               onDeckByWork={onDeckByWork}
+              stackedPlans={rail.id === 'primary' ? stackedPlans : undefined}
               progressByWork={progressByWork}
               progressReady={progressRows !== null}
               baseUrl={baseUrl}
@@ -345,6 +361,7 @@ export function HomeScreen(): React.ReactElement {
               cardRef={selectedCardRef}
               onFocusItem={focusItem}
               onOpen={openWork}
+              onOpenStack={openStack}
               onActions={setActionsWork}
               layout={layout}
             />
@@ -365,6 +382,95 @@ export function HomeScreen(): React.ReactElement {
         />
       ) : null}
       {playlistWork ? <PlaylistSheet workId={playlistWork.id} onClose={() => setPlaylistWork(null)} onAdded={() => setPlaylistWork(null)} /> : null}
+      {stackChooser ? (
+        <View
+          accessibilityRole="menu"
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.65)',
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <View
+            style={{
+              width: u(640),
+              maxHeight: u(820),
+              borderRadius: u(16),
+              backgroundColor: colour.surface,
+              padding: u(32),
+            }}
+          >
+            <T size={12} weight={700} ls={0.8} upper color={dark ? '#eaa6b6' : '#821e36'} lh={18}>
+              {t('components.resumeChooser.subtitle')}
+            </T>
+            <View style={{marginTop: u(6), marginBottom: u(18)}}>
+              <T size={24} weight={650} color={colour.ink} lh={30}>
+                {t('components.resumeChooser.title', {title: stackChooser.work.title})}
+              </T>
+            </View>
+            {stackChooser.plan.options.map((option, index) => (
+              <Pressable
+                key={`${option.kind}:${option.episode_id}`}
+                hasTVPreferredFocus={index === 0}
+                accessibilityRole="button"
+                accessibilityLabel={`${option.label}${option.title ? ` · ${option.title}` : ''}`}
+                onPress={() => playResumeOption(stackChooser.work, stackChooser.plan, option)}
+                style={{
+                  marginBottom: u(10),
+                  paddingVertical: u(14),
+                  paddingHorizontal: u(18),
+                  borderRadius: u(10),
+                  backgroundColor: colour.surfaceSoft,
+                  borderWidth: 1,
+                  borderColor: colour.lineStrong,
+                }}
+              >
+                <T size={11} weight={600} upper color={colour.inkMuted} lh={16}>
+                  {option.kind.replace(/_/g, ' ')}
+                </T>
+                <T size={15} weight={610} color={colour.ink} lh={22} lines={2}>
+                  {option.title ? `${option.label} · ${option.title}` : option.label}
+                </T>
+                {option.kind === 'unfinished' ? (
+                  <View style={{marginTop: u(6), height: u(4), borderRadius: u(2), backgroundColor: 'rgba(255,255,255,0.16)'}}>
+                    <View
+                      style={{
+                        width: `${Math.max(0, Math.min(100, option.progress_percent))}%`,
+                        height: '100%',
+                        borderRadius: u(2),
+                        backgroundColor: '#cf3157',
+                      }}
+                    />
+                  </View>
+                ) : null}
+              </Pressable>
+            ))}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t('components.resumeChooser.cancel')}
+              onPress={() => setStackChooser(null)}
+              style={{
+                marginTop: u(8),
+                paddingVertical: u(12),
+                paddingHorizontal: u(18),
+                borderRadius: u(10),
+                borderWidth: 1,
+                borderColor: colour.lineStrong,
+                alignSelf: 'flex-start',
+              }}
+            >
+              <T size={14} weight={600} color={colour.ink} lh={20}>
+                {t('components.resumeChooser.cancel')}
+              </T>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
     </Stage>
   );
 }
@@ -435,6 +541,7 @@ interface HomeRailRowProps {
   scrolled: number;
   scrollX: Animated.Value;
   onDeckByWork: Map<string, OnDeckEntry>;
+  stackedPlans?: Map<string, ResumePlan>;
   progressByWork: Map<string, WatchProgress>;
   progressReady: boolean;
   baseUrl: string;
@@ -442,13 +549,14 @@ interface HomeRailRowProps {
   cardRef: React.Ref<View>;
   onFocusItem: (rail: number, item: number) => void;
   onOpen: (work: Work) => void;
+  onOpenStack: (work: Work, plan: ResumePlan) => void;
   onActions: (work: Work) => void;
   layout: HomeLayout;
 }
 
 /** One rail: heading, windowed cards and edge fades. Memoised so a focus move re-renders only the two rails involved. */
 const HomeRailRow = memo(function HomeRailRow(props: HomeRailRowProps): React.ReactElement {
-  const {rail, railIndex, active, focusedItem, ringHidden, scrolled, scrollX, onDeckByWork, progressByWork, progressReady, baseUrl, token, cardRef, onFocusItem, onOpen, onActions, layout} = props;
+  const {rail, railIndex, active, focusedItem, ringHidden, scrolled, scrollX, onDeckByWork, stackedPlans, progressByWork, progressReady, baseUrl, token, cardRef, onFocusItem, onOpen, onOpenStack, onActions, layout} = props;
   const {t} = useLanguage();
   const {colour} = useTheme();
   const headingY = layout.firstHeadingY + railIndex * layout.railPitch;
@@ -469,6 +577,7 @@ const HomeRailRow = memo(function HomeRailRow(props: HomeRailRowProps): React.Re
         {rail.items.slice(lo, hi + 1).map((work, offset) => {
           const itemIndex = lo + offset;
           const entry = rail.id === 'primary' ? onDeckByWork.get(work.id) : undefined;
+          const stackedPlan = rail.id === 'primary' ? stackedPlans?.get(work.id) : undefined;
           const episode = entry?.episode;
           const cardTitle = episode?.detail.episode.title ?? (episode ? t('pages.home.episodeLabel', {number: episode.detail.episode.episode_number}) : work.title);
           const subtitle = episode
@@ -483,6 +592,7 @@ const HomeRailRow = memo(function HomeRailRow(props: HomeRailRowProps): React.Re
               title={cardTitle}
               progress={entry?.progress ?? progressByWork.get(work.id)}
               progressReady={progressReady}
+              stackedPlan={stackedPlan}
               first={railIndex === 0 && itemIndex === 0}
               last={itemIndex === rail.items.length - 1}
               cardRef={selected ? cardRef : undefined}
@@ -493,6 +603,7 @@ const HomeRailRow = memo(function HomeRailRow(props: HomeRailRowProps): React.Re
               selected={selected && !ringHidden}
               onFocusItem={onFocusItem}
               onOpen={onOpen}
+              onOpenStack={onOpenStack}
               onActions={onActions}
               subtitle={subtitle}
               layout={layout}
@@ -525,6 +636,7 @@ const HomeCard = memo(function HomeCard(props: {
   title: string;
   progress: WatchProgress | undefined;
   progressReady: boolean;
+  stackedPlan?: ResumePlan;
   first: boolean;
   /** The last card of its rail: RIGHT stops here, as on the web, instead of jumping to a card in another rail. */
   last: boolean;
@@ -538,9 +650,11 @@ const HomeCard = memo(function HomeCard(props: {
   layout: HomeLayout;
   onFocusItem: (rail: number, item: number) => void;
   onOpen: (work: Work) => void;
+  onOpenStack: (work: Work, plan: ResumePlan) => void;
   onActions: (work: Work) => void;
 }): React.ReactElement {
-  const {work, mediaFileId, title, progress, progressReady, first, last, cardRef, index, railIndex, baseUrl, token, selected, subtitle, layout, onFocusItem, onOpen, onActions} = props;
+  const {work, mediaFileId, title, progress, progressReady, stackedPlan, first, last, cardRef, index, railIndex, baseUrl, token, selected, subtitle, layout, onFocusItem, onOpen, onOpenStack, onActions} = props;
+  const {t} = useLanguage();
   const onFocus = useCallback((event: {nativeEvent: {target: number}}) => {
     reportFocus(work.title, {rail: railIndex, index}, undefined, event.nativeEvent.target);
     onFocusItem(railIndex, index);
@@ -556,9 +670,17 @@ const HomeCard = memo(function HomeCard(props: {
     },
     [cardRef, last],
   );
-  const onPress = useCallback(() => onOpen(work), [onOpen, work]);
+  const onPress = useCallback(() => {
+    if (stackedPlan) {
+      onOpenStack(work, stackedPlan);
+    } else {
+      onOpen(work);
+    }
+  }, [onOpen, onOpenStack, stackedPlan, work]);
   const onLongPress = useCallback(() => onActions(work), [onActions, work]);
   const {colour, scheme} = useTheme();
+  const stackCount = stackedPlan?.options.length ?? 0;
+  const isStacked = stackCount > 1;
   const kind = preferredArtworkKind(work, layout.cover ? ['poster', 'backdrop'] : ['backdrop', 'poster']);
   const uri = mediaFileId && !layout.cover ? mediaThumbnailUrl(baseUrl, mediaFileId) : kind ? workArtworkUrl(baseUrl, work.id, kind) : undefined;
   return (
@@ -575,10 +697,55 @@ const HomeCard = memo(function HomeCard(props: {
       // The web link ends under the title line; the meta line below it hangs out of the box.
       style={{position: 'absolute', top: 0, left: u(cardLeft(index, layout.cardPitch)), width: u(Math.floor(layout.cardW)), height: u(layout.artH + 11.25 + 17.9)}}
     >
+      {isStacked ? (
+        <>
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: u(-6),
+              left: u(16),
+              right: u(16),
+              height: u(layout.artH),
+              borderRadius: u(10),
+              backgroundColor: blend(colour.ink, colour.surfaceSoft, 0.13),
+            }}
+          />
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: u(-3),
+              left: u(8),
+              right: u(8),
+              height: u(layout.artH),
+              borderRadius: u(10),
+              backgroundColor: blend(colour.ink, colour.surfaceSoft, 0.24),
+            }}
+          />
+        </>
+      ) : null}
       <MediaFocus variant="home" focused={selected} width={Math.floor(layout.cardW)} height={layout.artH} radius={12.48}>
         <View style={{width: '100%', height: '100%', backgroundColor: colour.surfaceSoft}}>
           <ArtworkImage uri={uri} accessToken={token} style={{width: '100%', height: '100%'}} resizeMode="cover" />
-          <WatchState progress={progress} showUnwatched={progressReady} />
+          <WatchState progress={progress} showUnwatched={progressReady && !isStacked} />
+          {isStacked ? (
+            <View
+              style={{
+                position: 'absolute',
+                top: u(8),
+                left: u(8),
+                paddingHorizontal: u(9),
+                paddingVertical: u(3),
+                borderRadius: u(999),
+                backgroundColor: 'rgba(8, 8, 10, 0.72)',
+              }}
+            >
+              <T size={9} weight={600} ls={0.36} color="#ffffff" lh={13} lines={1}>
+                {t('pages.home.resumeOptions', {count: stackCount})}
+              </T>
+            </View>
+          ) : null}
         </View>
       </MediaFocus>
       <View style={{marginTop: u(11.25), paddingHorizontal: u(1.9)}}>

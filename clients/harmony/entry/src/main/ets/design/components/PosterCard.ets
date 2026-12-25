@@ -208,6 +208,10 @@ export struct PosterCard {
 
   /** Web `.tv-watch-unseen`: a 13 px brand dot with a white ring, 10.56 px in from the top right. */
   @Prop unseen: boolean = false;
+  /** Number of resume options when this Continue Watching card represents a stacked series (`> 1`). */
+  @Prop stackCount: number = 0;
+  /** Localised badge label rendered on stacked Continue Watching cards (e.g. "2 ways to continue"). */
+  @Prop stackBadgeLabel: string = '';
   /** Phone Library caption: medium weight, the muted ink (web phone grid). */
   @Prop softCaption: boolean = false;
   /** Phone: web focuses the first card on open, which paints its caption pure white (black in light). */
@@ -385,6 +389,24 @@ export struct PosterCard {
 
     Column({ space: this.episodeCaption.length > 0 ? 0 : Spacing.xs }) {
       Stack() {
+      if (this.stackCount > 1) {
+        Column()
+          .width(Math.max(0, this.cardWidth - (isTvMetrics() ? tv(16) : 16)))
+          .height(this.cardHeight)
+          .borderRadius(this.resolvedArtworkRadius())
+          .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceSoft, 0.55))
+          .border({ width: 1, color: toResourceColor(activeColors().line) })
+          .translate({ y: isTvMetrics() ? -tv(6) : -6 })
+          .hitTestBehavior(HitTestMode.None)
+        Column()
+          .width(Math.max(0, this.cardWidth - (isTvMetrics() ? tv(8) : 8)))
+          .height(this.cardHeight)
+          .borderRadius(this.resolvedArtworkRadius())
+          .backgroundColor(toResourceColorWithAlpha(activeColors().surfaceSoft, 0.8))
+          .border({ width: 1, color: toResourceColor(activeColors().line) })
+          .translate({ y: isTvMetrics() ? -tv(3) : -3 })
+          .hitTestBehavior(HitTestMode.None)
+      }
       if (!isTvMetrics()) {
         Column()
           .width(this.cardWidth)
@@ -439,7 +461,7 @@ export struct PosterCard {
           .justifyContent(FlexAlign.Start)
         }
 
-        if (this.unseen) {
+        if (this.unseen && this.stackCount <= 1) {
           Column()
             .width(this.dotSize())
             .height(this.dotSize())
@@ -449,6 +471,19 @@ export struct PosterCard {
             .border({ width: 2, color: 'rgba(255, 255, 255, 0.94)' })
             .shadow({ radius: tv(9), color: 'rgba(31, 14, 20, 0.45)', offsetY: tv(2) })
             .position({ x: this.cardWidth - this.dotSize() - this.dotInset(), y: this.dotInset() })
+        }
+        if (this.stackCount > 1 && this.stackBadgeLabel.length > 0) {
+          Text(this.stackBadgeLabel)
+            .fontFamily(nunito(700))
+            .fontSize(isTvMetrics() ? tv(11) : 10)
+            .fontColor('#ffffff')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+            .borderRadius(Radii.pillFull)
+            .backgroundColor('rgba(16, 12, 16, 0.86)')
+            .border({ width: 1, color: 'rgba(255, 255, 255, 0.22)' })
+            .position({ x: this.dotInset(), y: this.dotInset() })
         }
         if (this.episodeNumberOverlay.length > 0) {
           Text(this.episodeNumberOverlay).fontFamily(nunitoAt(560, isTvMetrics() ? tv(19.2) : 13))

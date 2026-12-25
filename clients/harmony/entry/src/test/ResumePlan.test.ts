@@ -1,6 +1,13 @@
+// entry/src/test/ResumePlan.test.ts
+//
+// Plain node:test / node:assert checks for core/ResumePlan.ts chooser/stacking
+// rules and the playback resume-plans endpoint.
+
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+
 import {
+  isStackedPlan,
   needsResumeChoice,
   resumeButtonLabel,
   resumeKicker,
@@ -8,6 +15,7 @@ import {
   resumeOptionTitle,
   resumeTargetFile,
 } from '../main/ets/core/ResumePlan';
+import { playbackResumePlansUrl } from '../main/ets/core/Endpoints';
 import type { ResumeOption, ResumePlan } from '../main/ets/core/Types/ResumePlan';
 
 function makeOption(overrides: Partial<ResumeOption> = {}): ResumeOption {
@@ -51,6 +59,10 @@ function makePlan(overrides: Partial<ResumePlan> = {}): ResumePlan {
 }
 
 describe('harmony ResumePlan helpers', () => {
+  it('returns the resume-plans endpoint path', () => {
+    assert.equal(playbackResumePlansUrl(), '/api/v1/playback/resume-plans');
+  });
+
   it('labels primary action from server plan', () => {
     assert.equal(resumeButtonLabel(makePlan({ action: 'start' })), 'Start');
     assert.equal(resumeButtonLabel(makePlan({ action: 'resume' })), 'Resume');
@@ -65,11 +77,16 @@ describe('harmony ResumePlan helpers', () => {
     assert.equal(resumeTargetFile(makePlan({ target: null })), null);
   });
 
-  it('detects when a chooser prompt is required', () => {
+  it('detects when a chooser prompt or stacked card is required', () => {
     assert.equal(needsResumeChoice(null), false);
     assert.equal(needsResumeChoice(makePlan({ needs_choice: false })), false);
     assert.equal(needsResumeChoice(makePlan({ options: [makeOption()] })), false);
     assert.equal(needsResumeChoice(makePlan()), true);
+
+    assert.equal(isStackedPlan(undefined), false);
+    assert.equal(isStackedPlan(makePlan({ needs_choice: false })), false);
+    assert.equal(isStackedPlan(makePlan({ options: [makeOption()] })), false);
+    assert.equal(isStackedPlan(makePlan()), true);
   });
 
   it('formats option captions and display titles', () => {

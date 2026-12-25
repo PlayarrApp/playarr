@@ -27,5 +27,31 @@ namespace Playarr.Core.Playback
         /// <summary>Panels close first, one level per press; only then does BACK exit.</summary>
         public static PlayerBackAction BackAction(bool panelOpen) =>
             panelOpen ? PlayerBackAction.ClosePanel : PlayerBackAction.Exit;
+
+        /// <summary>
+        /// Surface Select/OK only reveals hidden controls; it toggles playback only
+        /// when the controls were already visible.
+        /// </summary>
+        public static bool SurfaceSelectTogglesPlayback(bool controlsWereVisible) => controlsWereVisible;
+
+        /// <summary>
+        /// Minimum source bitrate shown on quality labels (0.05 Mbps = 50,000 bps),
+        /// matching web's `formatMbps` so unknown or tiny bitrates never render "0.0 Mbps".
+        /// </summary>
+        public const long MinDisplayBitrateBps = 50_000;
+
+        /// <summary>
+        /// Formats a quality button/row label: "{name} · 24.3 Mbps" when bitrate is known
+        /// and at least 0.05 Mbps, else plain "{name}".
+        /// </summary>
+        public static string FormatQualityLabel(string name, long? bitrateBps)
+        {
+            if (bitrateBps is { } bps && bps >= MinDisplayBitrateBps)
+            {
+                return $"{name} \u00b7 {bps / 1e6:0.0} Mbps";
+            }
+
+            return name;
+        }
     }
 }

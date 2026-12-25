@@ -272,8 +272,9 @@ sub playerChromeFocusDraw(fraction as Float)
     m.pcFocus = "play"
 end sub
 
-' Key on the visible bar. Hidden bar: arrows seek and OK toggles, as before. Visible bar: left/right move between
-' controls (or seek on the seek stop), up goes to the seek stop, down back to play, OK acts.
+' Key on the visible bar. Hidden bar: first input only reveals the controls (never pauses or seeks);
+' dedicated play key still toggles playback. Visible bar: left/right move between controls (or seek on
+' the seek stop), up goes to the seek stop, down back to play, OK acts.
 function playerChromeKey(key as String) as Boolean
     shown = m.playerControls.visible
     resetPlayerAutoHide()
@@ -282,9 +283,6 @@ function playerChromeKey(key as String) as Boolean
         return true
     end if
     if not shown
-        if key = "left" then seekPlayback(-10)
-        if key = "right" then seekPlayback(10)
-        if key = "OK" then togglePlayPause()
         return true
     end if
     m.pcKeyed = true
@@ -346,7 +344,7 @@ function playerQualityButtonLabel() as String
             if want <> "" and option.id = want and option.video_bitrate_bps <> invalid then bps = option.video_bitrate_bps
         end for
     end if
-    if bps > 0 then label = label + " · " + (Int(bps / 100000 + 0.5) / 10).ToStr() + " Mbps"
+    if bps >= 50000 then label = label + " · " + (Int(bps / 100000 + 0.5) / 10).ToStr() + " Mbps"
     return label
 end function
 

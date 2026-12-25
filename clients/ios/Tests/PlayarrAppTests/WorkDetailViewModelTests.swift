@@ -589,4 +589,7 @@ private final class PlayerEngineSpy: PlayerEngine {
     func selectAudioTrack(id: String?) {}
     func selectSubtitleTrack(id: String?) {}
     func setPictureInPictureLayer(_ layer: AVPlayerLayer?) {}
+    var isPictureInPicturePossible: Bool { false }
+    func startPictureInPicture() -> Bool { false }
+    func stopPictureInPicture() {}
 }

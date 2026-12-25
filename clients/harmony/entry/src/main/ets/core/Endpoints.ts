@@ -302,6 +302,11 @@ export function playbackProgressListUrl(): string {
   return "/api/v1/playback/progress";
 }
 
+/** `GET /api/v1/playback/resume-plans`: series that currently need a resume choice. */
+export function playbackResumePlansUrl(): string {
+  return "/api/v1/playback/resume-plans";
+}
+
 export function playbackProgressUrl(mediaFileId: string): string {
   return "/api/v1/playback/" + mediaFileId + "/progress";
 }

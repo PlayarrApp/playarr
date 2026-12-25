@@ -38,6 +38,11 @@ export function needsResumeChoice(plan: ResumePlan | null): boolean {
   return plan !== null && plan.needs_choice && plan.options.length > 1;
 }
 
+/** `true` when the series has multiple resume options that warrant a stacked Continue Watching card. */
+export function isStackedPlan(plan: ResumePlan | undefined): boolean {
+  return plan !== undefined && plan.needs_choice && plan.options.length > 1;
+}
+
 /** Short caption saying why an option is offered in the resume chooser. */
 export function resumeOptionCaption(kind: string): string {
   if (kind === 'unfinished') {

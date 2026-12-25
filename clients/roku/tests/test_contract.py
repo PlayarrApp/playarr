@@ -833,6 +833,13 @@ class SeriesFocusTests(unittest.TestCase):
         self.assertIn('action = "resumeChoice"', MAIN)
         self.assertIn('action = "resumeChoicesClear"', MAIN)
 
+    def test_continue_watching_fetches_stacked_resume_plans(self) -> None:
+        self.assertIn("/api/v1/playback/resume-plans", MAIN)
+        self.assertIn("function isStackedPlan", MAIN)
+        self.assertIn("sub acceptHomeResumePlans", MAIN)
+        self.assertIn("work.stackCount = stackedPlan.options.Count()", MAIN)
+        self.assertIn("ways to continue", MAIN)
+
     def test_library_key_art_is_not_fetched_with_url_transfer_on_the_render_thread(self) -> None:
         start = MAIN.index("sub onBrowseKeyArtTimer()")
         body = MAIN[start : MAIN.index("end sub", start)]

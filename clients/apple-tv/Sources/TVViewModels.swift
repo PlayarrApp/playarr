@@ -36,6 +36,7 @@ final class TVHomeViewModel {
     /// Home displays its resolved rail after the On Deck request completes or fails.
     private(set) var homeInitialFocusReady = false
     private(set) var progress: [UUID: Double] = [:]
+    private(set) var stackedPlans: [UUID: SeriesResumePlan] = [:]
     private let apiClient: PlayarrAPIClient
     private var onDeckLoadTask: Task<Void, Never>?
     private var onDeckLoadGeneration = 0
@@ -43,35 +44,47 @@ final class TVHomeViewModel {
     private struct OnDeckSnapshot {
         let works: [Work]
         let progress: [UUID: Double]
+        let stackedPlans: [UUID: SeriesResumePlan]
     }
 
     init(apiClient: PlayarrAPIClient) {
         self.apiClient = apiClient
     }
 
-    /// shortcut: series that need a Resume choice (stacked resume plans) are not added; add them with the plans API.
     private func loadOnDeck() async -> OnDeckSnapshot? {
         // A request that fails once (a cold server, a dropped connection) is retried: On deck would otherwise lose its progress bar on
         // one launch and show it on the next with identical data.
+        async let plansRequest = apiClient.listResumePlans()
         var fetched: [WatchProgress]?
         for attempt in 0..<4 {
             if let rows = try? await apiClient.listWatchProgress() { fetched = rows; break }
             if attempt < 3 { try? await Task.sleep(nanoseconds: 750_000_000) }
         }
         guard let rows = fetched else { return nil }
+        let rawPlans = (try? await plansRequest) ?? []
+        var stackedPlans: [UUID: SeriesResumePlan] = [:]
+        for plan in rawPlans where plan.isStacked {
+            if let seriesID = plan.seriesWorkID {
+                stackedPlans[seriesID] = plan
+            }
+        }
         var seen = Set<UUID>()
         let recent = rows.filter { $0.state == .partWatched }
             .sorted { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
             .filter { seen.insert($0.workID).inserted }
             .prefix(10)
+        var orderedIDs = recent.map(\.workID)
+        for seriesID in stackedPlans.keys where seen.insert(seriesID).inserted && orderedIDs.count < 10 {
+            orderedIDs.append(seriesID)
+        }
         let progress = Dictionary(recent.map { ($0.workID, $0.durationMS > 0 ? Double($0.positionMS) / Double($0.durationMS) : 0) },
                                   uniquingKeysWith: { first, _ in first })
         let api = apiClient
         let works = await withTaskGroup(of: (Int, Work?).self) { group in
-            for (index, row) in recent.enumerated() {
+            for (index, workID) in orderedIDs.enumerated() {
                 group.addTask {
                     for attempt in 0..<4 {
-                        if let work = try? await api.fetchWork(id: row.workID).work { return (index, work) }
+                        if let work = try? await api.fetchWork(id: workID).work { return (index, work) }
                         if attempt < 3 { try? await Task.sleep(nanoseconds: 750_000_000) }
                     }
                     return (index, nil)
@@ -81,7 +94,7 @@ final class TVHomeViewModel {
             for await (index, work) in group { if let work { found.append((index, work)) } }
             return found.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        return OnDeckSnapshot(works: works, progress: progress)
+        return OnDeckSnapshot(works: works, progress: progress, stackedPlans: stackedPlans)
     }
 
     private func beginOnDeckLoad() {
@@ -97,6 +110,7 @@ final class TVHomeViewModel {
             if let snapshot {
                 self.onDeck = snapshot.works
                 self.progress = snapshot.progress
+                self.stackedPlans = snapshot.stackedPlans
                 self.onDeckResolved = true
             } else {
                 self.onDeckResolved = false

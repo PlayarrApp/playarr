@@ -238,6 +238,8 @@ interface HomeCardItem {
   /** Continue-watching fraction in `[0, 1]`, or `-1` to hide the progress
    * bar (`PosterCard.ets`'s own convention). */
   progress: number;
+  /** Number of resume options when this Continue Watching card is a stacked series (`> 1`). */
+  stackCount?: number;
   /** `true` only for every card in whichever rail rendered FIRST -- the TV
    * item builder wires `.nextFocus({ up })` on exactly these cards. */
   applyTopRailFocus: boolean;
@@ -334,6 +336,7 @@ function buildContinueWatchingCardItems(entries: ContinueWatchingEntry[], isTopR
       releaseDate: entry.work.release_date,
       overview: entry.work.overview ?? '',
       progress: fraction,
+      stackCount: entry.stackCount,
       applyTopRailFocus: isTopRail,
       artwork: undefined,
     };
@@ -356,6 +359,7 @@ function patchOneCardArtwork(item: HomeCardItem, pixelMap: image.PixelMap): Home
     overview: item.overview,
     releaseDate: item.releaseDate,
     progress: item.progress,
+    stackCount: item.stackCount,
     applyTopRailFocus: item.applyTopRailFocus,
     artwork: pixelMap,
     stamp: 'art',
@@ -830,6 +834,19 @@ export struct Home {
    * conditional form, only a conditional CHOICE of which chain to render
    * (the same constraint `design/components/PosterCard.ets`'s own
    * `if (this.artwork !== undefined)` branch works within, one level up). */
+  private stackCountFor(item: HomeCardItem): number {
+    return item.stackCount !== undefined ? item.stackCount : 0;
+  }
+
+  private stackBadgeFor(item: HomeCardItem): string {
+    const count = this.stackCountFor(item);
+    if (count <= 1) {
+      return '';
+    }
+    const template = t('pages.home.resumeOptions', '{{count}} ways to continue');
+    return template.replace('{{count}}', count.toString());
+  }
+
   @Builder
   private tvCardItemBuilder(item: MediaRailItem, index: number, activeRailFactor: number): void {
 
@@ -842,6 +859,8 @@ export struct Home {
         subtitle: ((item as HomeCardItem).subtitle),
         progress: ((item as HomeCardItem).progress),
         unseen: this.unseenFor(item as HomeCardItem),
+        stackCount: this.stackCountFor(item as HomeCardItem),
+        stackBadgeLabel: this.stackBadgeFor(item as HomeCardItem),
         artwork: ((item as HomeCardItem).artwork),
         activeRailFactor: activeRailFactor,
         onSelect: ((): void => {
@@ -865,6 +884,8 @@ export struct Home {
         subtitle: ((item as HomeCardItem).subtitle),
         progress: ((item as HomeCardItem).progress),
         unseen: this.unseenFor(item as HomeCardItem),
+        stackCount: this.stackCountFor(item as HomeCardItem),
+        stackBadgeLabel: this.stackBadgeFor(item as HomeCardItem),
         artwork: ((item as HomeCardItem).artwork),
         activeRailFactor: activeRailFactor,
         onSelect: ((): void => {
@@ -902,6 +923,8 @@ export struct Home {
       progress: (item as HomeCardItem).progress,
       artwork: (item as HomeCardItem).artwork,
       unseen: this.unseenFor(item as HomeCardItem),
+      stackCount: this.stackCountFor(item as HomeCardItem),
+      stackBadgeLabel: this.stackBadgeFor(item as HomeCardItem),
       cardWidth: this.touchCardWidth(),
       cardHeight: this.touchCardHeight(),
       artworkRadius: 8, // web dump: 8

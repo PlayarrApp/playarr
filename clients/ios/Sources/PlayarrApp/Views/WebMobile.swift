@@ -700,31 +700,61 @@ struct WMRailCard: View {
 
     /// Resume fraction of a part-watched title: the web's 3 pt `tv-watch-progress` bar along the art's foot.
     var progress: Double?
+    /// Number of resume options when this Continue Watching card represents a stacked series (`> 1`).
+    var stackCount: Int = 0
 
     static func height(cover: Bool) -> CGFloat { WMArtwork.railArtHeight(cover: cover) + 46 }
 
     var body: some View {
         let width = WMArtwork.railCardWidth, art = WMArtwork.railArtHeight(cover: cover)
         VStack(alignment: .leading, spacing: 0) {
-            PlayarrArtwork(work: work, kind: cover ? .poster : .backdrop, apiClient: apiClient)
-                .frame(width: width, height: art)
-                .background(WM.artFill)
-                .overlay(alignment: .bottomLeading) {
-                    if let progress {
-                        ZStack(alignment: .leading) {
-                            Rectangle().fill(Color.white.opacity(0.2))
-                            Rectangle().fill(WM.pink).frame(width: max(3, width * progress))
+            ZStack {
+                if stackCount > 1 {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(WM.artFill.opacity(0.55))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                        .frame(width: max(0, width - 16), height: art)
+                        .offset(y: -6)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(WM.artFill.opacity(0.8))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                        .frame(width: max(0, width - 8), height: art)
+                        .offset(y: -3)
+                }
+                PlayarrArtwork(work: work, kind: cover ? .poster : .backdrop, apiClient: apiClient)
+                    .frame(width: width, height: art)
+                    .background(WM.artFill)
+                    .overlay(alignment: .bottomLeading) {
+                        if let progress {
+                            ZStack(alignment: .leading) {
+                                Rectangle().fill(Color.white.opacity(0.2))
+                                Rectangle().fill(WM.pink).frame(width: max(3, width * progress))
+                            }
+                            .frame(height: 3)
                         }
-                        .frame(height: 3)
                     }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .parityBox("container", background: WM.artFill, radius: 8)
-                .wmCardShadow()
-                .overlay(alignment: .topTrailing) {
-                    if unseen { WMUnseenDot().padding(.top, 7).padding(.trailing, 7) }
-                }
-                .overlay { if focused { WMFocusRing(width: width, height: art) } }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .parityBox("container", background: WM.artFill, radius: 8)
+                    .wmCardShadow()
+                    .overlay(alignment: .topTrailing) {
+                        if unseen && stackCount <= 1 { WMUnseenDot().padding(.top, 7).padding(.trailing, 7) }
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if stackCount > 1 {
+                            Text("\(stackCount) ways to continue")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(Color.white)
+                                .lineLimit(1)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Capsule().fill(Color(red: 16 / 255, green: 12 / 255, blue: 16 / 255).opacity(0.86)))
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                                .padding(.top, 6)
+                                .padding(.leading, 6)
+                        }
+                    }
+                    .overlay { if focused { WMFocusRing(width: width, height: art) } }
+            }
             WMText(work.title, 8.8, 600, lh: 19.5, ls: -0.15).padding(.top, 6.83).padding(.leading, 2)
             WMText(work.singularKindYearLabel, 6.88, 400, color: WM.muted, lh: 12.3).padding(.leading, 2).offset(y: -1.3)
         }

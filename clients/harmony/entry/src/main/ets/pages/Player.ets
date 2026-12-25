@@ -145,7 +145,7 @@ import type { InfoFact } from '../player/PlayerInfoDrawer';
 import { MediaRail } from '../design/components/MediaRail';
 import type { MediaRailItem } from '../design/components/MediaRail';
 import { PosterCard } from '../design/components/PosterCard';
-import { resolvePlayerAction, SEEK_STEP_MS } from '../player/PlayerInput';
+import { resolvePlayerAction, SEEK_STEP_MS, shouldToggleOnConfirm } from '../player/PlayerInput';
 import type { PlayerAction } from '../player/PlayerInput';
 
 import { resolveClientPlatform } from '../core/AppConfig.ts';
@@ -1573,7 +1573,13 @@ struct Player {
       this.handleSeekForward();
       return;
     }
-    if (action === 'togglePlayPause' || action === 'confirm') {
+    if (action === 'confirm') {
+      if (shouldToggleOnConfirm(this.controlsVisible)) {
+        this.handleTogglePlayPause();
+      }
+      return;
+    }
+    if (action === 'togglePlayPause') {
       this.handleTogglePlayPause();
       return;
     }
