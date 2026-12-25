@@ -35,6 +35,8 @@ class PlayarrHouseholdTest {
     @Test
     fun remainingTimeWarnsInTheLastHourUsingTheNearerLimit() {
         assertNull(householdRemainingMinutes(allowed.copy(remainingSeconds = 7200), now))
+        assertEquals(60, householdRemainingMinutes(allowed.copy(remainingSeconds = 3600), now))
+        assertNull(householdRemainingMinutes(allowed.copy(remainingSeconds = 3601), now))
         assertEquals(25, householdRemainingMinutes(allowed.copy(remainingSeconds = 1500), now))
         assertEquals(
             10,
@@ -43,8 +45,18 @@ class PlayarrHouseholdTest {
                 now,
             ),
         )
+        assertEquals(0, householdRemainingMinutes(allowed.copy(remainingSeconds = 0), now))
+        assertEquals(
+            0,
+            householdRemainingMinutes(
+                allowed.copy(windowEndsAt = "2026-10-03T11:55:00Z"),
+                now,
+            ),
+        )
         assertNull(householdRemainingMinutes(allowed, now))
         assertNull(householdRemainingMinutes(HouseholdStatus(state = "unrestricted"), now))
+        assertNull(householdRemainingMinutes(HouseholdStatus(state = "outside_schedule", remainingSeconds = 600), now))
+        assertNull(householdRemainingMinutes(HouseholdStatus(state = "budget_exhausted", remainingSeconds = 0), now))
     }
 
     @Test
@@ -66,6 +78,10 @@ class PlayarrHouseholdTest {
         assertEquals(
             PlayarrMessage.Localized(PlayarrString.ProfilesPinLocked, mapOf("minutes" to 2)),
             locked,
+        )
+        assertEquals(
+            PlayarrMessage.Localized(PlayarrString.ProfilesPinNotAccepted),
+            profilePinFailureMessage(ProfilePinRejectedException()),
         )
         assertEquals(
             PlayarrMessage.Localized(PlayarrString.ProfilesPinNotAccepted),
