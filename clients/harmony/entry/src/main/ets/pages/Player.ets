@@ -118,6 +118,15 @@ import { downloadEngine } from '../download/DownloadEngine';
 import { ORIGINAL_QUALITY, normaliseQuality, normaliseSubtitleMode, normaliseSubtitleLanguage, selectDefaultSubtitleTrackId } from '../core/PlayerDefaults.ts';
 import type { PlaybackNegotiationOptions } from '../data/PlaybackRepository';
 import { getWorkDetail, getSimilarWorks } from '../data/CatalogRepository';
+import {
+  registerRemoteTarget,
+  listRemoteTargets,
+  createRemotePairing,
+  getRemotePairing,
+  createRemoteHandoff,
+  getRemoteHandoff,
+  cancelRemoteHandoff,
+} from '../data/RemoteRepository';
 import { fetchWorkArtworkByPriority, COVER_ARTWORK_PRIORITY } from '../data/ArtworkRepository';
 
 import { AvPlayerController } from '../player/AvPlayerController';
@@ -131,6 +140,7 @@ import { EndScreen } from '../player/EndScreen';
 import { PlayerTracksDrawer } from '../player/PlayerTracksDrawer';
 import { PlayerQualityDrawer } from '../player/PlayerQualityDrawer';
 import { PlayerInfoDrawer } from '../player/PlayerInfoDrawer';
+import { PlayerCastDrawer } from '../player/PlayerCastDrawer';
 import type { InfoFact } from '../player/PlayerInfoDrawer';
 import { MediaRail } from '../design/components/MediaRail';
 import type { MediaRailItem } from '../design/components/MediaRail';
@@ -138,6 +148,32 @@ import { PosterCard } from '../design/components/PosterCard';
 import { resolvePlayerAction, SEEK_STEP_MS } from '../player/PlayerInput';
 import type { PlayerAction } from '../player/PlayerInput';
 
+import { resolveClientPlatform } from '../core/AppConfig.ts';
+import {
+  emptyCastState,
+  beginCastDiscovery,
+  applyCastTargets,
+  applyCastUnavailable,
+  beginCastHandoff,
+  applyCastPairing,
+  applyCastWaiting,
+  applyCastConnected,
+  applyCastError,
+  disconnectCast,
+  buildCastRequestKey,
+  runCastHandoffFlow,
+} from '../core/Cast.ts';
+import type {
+  CastState,
+  CastCallResult,
+  CastHandoffApi,
+  CastHandoffProgress,
+  RemoteTarget,
+  RemoteHandoff,
+  RemotePairing,
+  CreateRemoteHandoffRequest,
+  CreateRemotePairingRequest,
+} from '../core/Cast.ts';
 import { chromeMounted, resolveBack } from '../core/PlayerStage.ts';
 import { resolveDurationMs, reportedPositionMs, clampSeekTargetMs, resumeStartMs } from '../core/PlaybackMath.ts';
 import type { PlaybackInfoResponse, QualityOption, SubtitleTrack } from '../core/Types/Playback.ts';
@@ -312,6 +348,11 @@ struct Player {
   @State private qualityOpen: boolean = false;
   /** The info drawer (title and stream facts) is open. */
   @State private infoOpen: boolean = false;
+  /** The cast ("Play on another device") drawer and state machine. */
+  @State private castOpen: boolean = false;
+  @State private castState: CastState = emptyCastState();
+  private castRequestCounter: number = 0;
+  private castFlowGeneration: number = 0;
   /** The player's output is muted (the control bar's volume button); it stays muted across items of the session. */
   @State private muted: boolean = false;
   /** What the previous and next buttons can do: something earlier in this session, something queued after the current item. */
@@ -444,6 +485,7 @@ struct Player {
   }
 
   aboutToDisappear(): void {
+    this.castFlowGeneration = this.castFlowGeneration + 1;
     this.clearUiTicker();
     this.clearEndTimer();
     void this.exitImmersiveMode();
@@ -495,6 +537,166 @@ struct Player {
       const asError = err as Error;
       logWarn(LOG_TAG, 'failed to enter immersive mode: ' + asError.message);
     }
+  }
+
+  private openCastPicker(): void {
+    this.tracksOpen = false;
+    this.qualityOpen = false;
+    this.infoOpen = false;
+    this.castOpen = true;
+    if (this.castState.kind === 'connected' || this.castState.kind === 'offering' ||
+      this.castState.kind === 'pairing' || this.castState.kind === 'waiting') {
+      return;
+    }
+    void this.refreshCastTargets();
+  }
+
+  private async refreshCastTargets(): Promise<void> {
+    const gen: number = this.castFlowGeneration + 1;
+    this.castFlowGeneration = gen;
+    const isOffline: boolean = this.localPath.length > 0;
+    this.castState = beginCastDiscovery(this.castState, isOffline);
+    if (isOffline) {
+      return;
+    }
+    const platform: string = resolveClientPlatform(AppStorage.get<DeviceProfile>(DEVICE_PROFILE_STORAGE_KEY));
+    const deviceLabel: string = isTvMetrics() ? 'Harmony TV' : 'Harmony';
+    const regResult = await registerRemoteTarget(deviceLabel, platform, ['playback', 'handoff']);
+    if (gen !== this.castFlowGeneration) {
+      return;
+    }
+    if (regResult.kind === 'http_failure' && (regResult.status === 404 || regResult.status === 405 || regResult.status === 501)) {
+      this.castState = applyCastUnavailable('This server does not support playback handoff.');
+      return;
+    }
+    const targetsResult = await listRemoteTargets();
+    if (gen !== this.castFlowGeneration) {
+      return;
+    }
+    if (targetsResult.kind !== 'ok') {
+      if (targetsResult.kind === 'http_failure' && (targetsResult.status === 404 || targetsResult.status === 405 || targetsResult.status === 501)) {
+        this.castState = applyCastUnavailable('This server does not support playback handoff.');
+      } else {
+        const message: string = targetsResult.kind === 'network_failure'
+          ? targetsResult.message
+          : 'Could not load available devices.';
+        this.castState = applyCastError(this.castState, 'failed', message);
+      }
+      return;
+    }
+    this.castState = applyCastTargets(this.castState, targetsResult.value);
+  }
+
+  private async startCastToTarget(target: RemoteTarget): Promise<void> {
+    if (this.castState.selfDeviceId === null || this.activeMediaFileId.length === 0) {
+      this.castState = applyCastError(this.castState, 'not_ready', 'This device is not ready to send playback yet.');
+      return;
+    }
+    const gen: number = this.castFlowGeneration + 1;
+    this.castFlowGeneration = gen;
+    this.castRequestCounter = this.castRequestCounter + 1;
+    this.castState = beginCastHandoff(this.castState, target);
+    const request: CreateRemoteHandoffRequest = {
+      request_key: buildCastRequestKey(Date.now(), this.castRequestCounter),
+      source_device_id: this.castState.selfDeviceId,
+      destination_device_id: target.device_id,
+      media_file_id: this.activeMediaFileId,
+      snapshot: {
+        position_ms: reportedPositionMs(this.currentSourceOffsetMs, this.positionMs),
+        duration_ms: this.durationMs > 0 ? this.durationMs : undefined,
+        paused: !this.isPlaying,
+      },
+    };
+    const api: CastHandoffApi = {
+      createHandoff: async (req: CreateRemoteHandoffRequest): Promise<CastCallResult<RemoteHandoff>> => {
+        const res = await createRemoteHandoff(req);
+        if (res.kind === 'ok') {
+          return { ok: true, value: res.value };
+        }
+        if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
+          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+        }
+        return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Request was rejected.' };
+      },
+      getHandoff: async (id: string, waitSeconds: number): Promise<CastCallResult<RemoteHandoff>> => {
+        const res = await getRemoteHandoff(id, waitSeconds);
+        if (res.kind === 'ok') {
+          return { ok: true, value: res.value };
+        }
+        if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
+          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+        }
+        return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Could not check handoff status.' };
+      },
+      createPairing: async (req: CreateRemotePairingRequest): Promise<CastCallResult<RemotePairing>> => {
+        const res = await createRemotePairing(req);
+        if (res.kind === 'ok') {
+          return { ok: true, value: res.value };
+        }
+        if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
+          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+        }
+        return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Could not request pairing.' };
+      },
+      getPairing: async (id: string): Promise<CastCallResult<RemotePairing>> => {
+        const res = await getRemotePairing(id);
+        if (res.kind === 'ok') {
+          return { ok: true, value: res.value };
+        }
+        if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
+          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+        }
+        return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Could not check pairing status.' };
+      },
+    };
+    const outcome = await runCastHandoffFlow({
+      api: api,
+      request: request,
+      destinationDeviceId: target.device_id,
+      controllerName: 'Harmony TV',
+      isCancelled: (): boolean => gen !== this.castFlowGeneration,
+      onProgress: (progress: CastHandoffProgress): void => {
+        if (gen !== this.castFlowGeneration) {
+          return;
+        }
+        if (progress.stage === 'pairing') {
+          this.castState = applyCastPairing(this.castState, progress.verificationCode);
+        } else if (progress.stage === 'waiting') {
+          this.castState = applyCastWaiting(this.castState, progress.handoffId);
+        }
+      },
+    });
+    if (gen !== this.castFlowGeneration) {
+      return;
+    }
+    if (outcome.ok) {
+      this.castState = applyCastConnected(this.castState, target, outcome.handoff.id);
+      void this.controller.pause();
+    } else {
+      this.castState = applyCastError(this.castState, outcome.reason, outcome.message);
+    }
+  }
+
+  private stopCasting(): void {
+    this.castFlowGeneration = this.castFlowGeneration + 1;
+    const handoffId: string | null = this.castState.activeHandoffId;
+    if (handoffId !== null && this.castState.kind !== 'connected') {
+      void cancelRemoteHandoff(handoffId);
+    }
+    this.castState = disconnectCast(this.castState);
+    this.castOpen = false;
+  }
+
+  private closeCastPicker(): void {
+    if (this.castState.kind === 'offering' || this.castState.kind === 'pairing' || this.castState.kind === 'waiting') {
+      this.castFlowGeneration = this.castFlowGeneration + 1;
+      const handoffId: string | null = this.castState.activeHandoffId;
+      if (handoffId !== null) {
+        void cancelRemoteHandoff(handoffId);
+      }
+      this.castState = disconnectCast(this.castState);
+    }
+    this.castOpen = false;
   }
 
   private async exitImmersiveMode(): Promise<void> {
@@ -1606,6 +1808,11 @@ struct Player {
             onOpenInfo: () => {
               this.infoOpen = true;
             },
+            castConnected: this.castState.kind === 'connected',
+            castDeviceName: this.castState.selectedTarget !== null ? this.castState.selectedTarget.name : '',
+            onOpenCast: () => {
+              this.openCastPicker();
+            },
             qualityLabel: this.qualityLabel,
             onOpenQuality: () => {
               this.qualityOpen = true;
@@ -1656,6 +1863,24 @@ struct Player {
           })
         }
 
+        if (this.castOpen) {
+          PlayerCastDrawer({
+            castState: this.castState,
+            onPickTarget: (target: RemoteTarget): void => {
+              void this.startCastToTarget(target);
+            },
+            onRetry: (): void => {
+              void this.refreshCastTargets();
+            },
+            onStopCast: (): void => {
+              this.stopCasting();
+            },
+            onClose: (): void => {
+              this.closeCastPicker();
+            },
+          })
+        }
+
         if (this.phase === 'ready' && this.endPhase !== 'playing') {
           this.endScreenOverlay()
         }
@@ -1672,10 +1897,13 @@ struct Player {
       })
       .onKeyEvent((event: KeyEvent) => {
         const action = resolvePlayerAction(event);
-        if ((action === 'back' || action === 'stop') && (this.tracksOpen || this.qualityOpen || this.infoOpen)) {
+        if ((action === 'back' || action === 'stop') && (this.tracksOpen || this.qualityOpen || this.infoOpen || this.castOpen)) {
           this.tracksOpen = false;
           this.qualityOpen = false;
           this.infoOpen = false;
+          if (this.castOpen) {
+            this.closeCastPicker();
+          }
           event.stopPropagation();
           return;
         }
