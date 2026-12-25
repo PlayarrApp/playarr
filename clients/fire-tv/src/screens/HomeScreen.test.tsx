@@ -1,4 +1,4 @@
-import {homeLayout, railWindow} from './HomeScreen';
+import {buildFallbackRails, homeLayout, railWindow} from './HomeScreen';
 
 describe('railWindow', () => {
   it('mounts a few cards past the viewport, never all of a long rail', () => {
@@ -27,5 +27,24 @@ describe('homeLayout', () => {
     expect(homeLayout('cover', 'large').cardW).toBeCloseTo(243.9, 1);
     expect(homeLayout('thumbnail', 'medium').railPitch).toBeCloseTo(365.9, 1);
     expect(homeLayout('cover', 'medium').railPitch).toBeCloseTo(468.8, 0);
+  });
+});
+
+describe('buildFallbackRails', () => {
+  it('groups fallback catalog items by kind and omits empty rails', () => {
+    const items = [
+      {id: 'm1', kind: 'movie', title: 'Test Movie A'},
+      {id: 's1', kind: 'series', title: 'Sample Series 1'},
+      {id: 'm2', kind: 'movie', title: 'Test Movie B'},
+    ] as never;
+    const rails = buildFallbackRails(items, {movies: 'Movies', series: 'Series', music: 'Music'});
+    expect(rails.map((r) => ({id: r.id, title: r.title, ids: r.items.map((w) => w.id)}))).toEqual([
+      {id: 'fallback-movie', title: 'Movies', ids: ['m1', 'm2']},
+      {id: 'fallback-series', title: 'Series', ids: ['s1']},
+    ]);
+  });
+
+  it('returns an empty list when there are no fallback items', () => {
+    expect(buildFallbackRails([], {movies: 'Movies', series: 'Series', music: 'Music'})).toEqual([]);
   });
 });

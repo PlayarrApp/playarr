@@ -31,7 +31,7 @@ export type { PairingScreenProps } from "./screens/PairingScreen";
 export { PairingScreenContainer } from "./screens/PairingScreenContainer";
 export type { PairingScreenContainerProps } from "./screens/PairingScreenContainer";
 
-export { BrowseScreenContainer } from "./screens/BrowseScreenContainer";
+export { BrowseScreenContainer, buildBrowseRows } from "./screens/BrowseScreenContainer";
 export type { BrowseScreenContainerProps } from "./screens/BrowseScreenContainer";
 
 export { DetailScreenContainer } from "./screens/DetailScreenContainer";
