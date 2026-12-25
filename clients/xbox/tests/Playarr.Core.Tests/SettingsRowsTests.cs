@@ -212,11 +212,21 @@ namespace Playarr.Core.Tests
                     Event("handoff_offer", "{}"),
                 },
             });
-            var host = new RemoteTargetHost(fake, fake, "Xbox", "xbox", new[] { "navigate" }, (_, __) => Task.CompletedTask);
+            var host = new RemoteTargetHost(fake, fake, "Xbox", "xbox", RemoteCapabilityAdvertiser.Advertised(canNavigate: true, canText: false, canControlPlayback: false, canInput: false, canHandOff: false), (_, __) => Task.CompletedTask);
             await host.RunAsync(fake.Cancel.Token);
             Assert.Equal(
-                new[] { "register Xbox navigate", "poll 0", "pairing Phone 123456", "ack ok ", "ack ok ", "ack unsupported no", "ack unsupported unknown event", "poll 7" },
+                new[] { "register Xbox navigate", "poll 0", "pairing Phone 123456", "ack ok ", "ack ok ", "ack unsupported no", "ack unsupported handoff not supported", "poll 7" },
                 fake.Calls.Take(8).ToArray());
+        }
+
+        [Fact]
+        public void AdvertiserHidesUnsupportedCapabilities()
+        {
+            Assert.Equal(
+                new[] { "navigate", "playback" },
+                RemoteCapabilityAdvertiser.Advertised(canNavigate: true, canText: false, canControlPlayback: true, canInput: false, canHandOff: false));
+            Assert.Empty(
+                RemoteCapabilityAdvertiser.Advertised(canNavigate: false, canText: false, canControlPlayback: false, canInput: false, canHandOff: false));
         }
     }
 }

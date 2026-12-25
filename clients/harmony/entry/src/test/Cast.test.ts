@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  advertiseHarmonyCapabilities,
   applyCastConnected,
   applyCastError,
   applyCastPairing,
@@ -15,6 +16,7 @@ import {
   emptyCastState,
   filterCastTargets,
   findSelfTargetId,
+  isSupportedRemoteRole,
   runCastHandoffFlow,
 } from '../main/ets/core/Cast';
 import type {
@@ -405,4 +407,28 @@ test('Endpoints remote URL builders match the Playarr server contract and encode
   assert.equal(remoteHandoffsUrl(), '/api/v1/remote/handoffs');
   assert.equal(remoteHandoffUrl('ho/1'), '/api/v1/remote/handoffs/ho%2F1');
   assert.equal(remoteHandoffCancelUrl('ho/1'), '/api/v1/remote/handoffs/ho%2F1/cancel');
+});
+
+test('advertiseHarmonyCapabilities hides unsupported roles', () => {
+  const caps = advertiseHarmonyCapabilities({
+    canNavigate: true,
+    canText: false,
+    canControlPlayback: true,
+    canInput: false,
+    canHandOff: true,
+  });
+  assert.deepEqual(caps, ['navigate', 'playback', 'handoff']);
+  assert.equal(isSupportedRemoteRole(caps, 'handoff'), true);
+  assert.equal(isSupportedRemoteRole(caps, 'text'), false);
+  assert.equal(isSupportedRemoteRole(caps, 'input'), false);
+  assert.deepEqual(
+    advertiseHarmonyCapabilities({
+      canNavigate: false,
+      canText: false,
+      canControlPlayback: false,
+      canInput: false,
+      canHandOff: false,
+    }),
+    []
+  );
 });

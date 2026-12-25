@@ -1,0 +1,1 @@
+- Add remote capability advertisement, handoff DTO/API alignment, and honest unsupported-role acknowledgements across iOS, Apple TV, Fire TV Vega, Xbox, Harmony, and Roku (mo-acjoju, 32.172).

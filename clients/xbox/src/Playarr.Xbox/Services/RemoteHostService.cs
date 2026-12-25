@@ -55,7 +55,12 @@ namespace Playarr.Xbox.Services
                 return;
             }
 
-            _host = new RemoteTargetHost(App.Environment.ApiClient, this, "Xbox", ClientPlatform.Xbox.WireName(), new[] { "navigate" });
+            _host = new RemoteTargetHost(
+                App.Environment.ApiClient,
+                this,
+                "Xbox",
+                ClientPlatform.Xbox.WireName(),
+                RemoteCapabilityAdvertiser.Advertised(canNavigate: true, canText: false, canControlPlayback: false, canInput: false, canHandOff: false));
             _host.Start();
         }
 

@@ -70,11 +70,13 @@ public struct RegisterRemoteTargetRequest: Codable, Sendable, Equatable {
     public var name: String
     public var platform: String?
     public var capabilities: [String]
+    public var fingerprint: String?
 
-    public init(name: String, platform: String? = nil, capabilities: [String]) {
+    public init(name: String, platform: String? = nil, capabilities: [String], fingerprint: String? = nil) {
         self.name = name
         self.platform = platform
         self.capabilities = capabilities
+        self.fingerprint = fingerprint
     }
 }
 
@@ -321,6 +323,115 @@ public enum RemoteIncomingCommand: Sendable, Equatable {
     }
 }
 
+public struct RemotePlaybackSnapshot: Codable, Sendable, Equatable {
+    public var positionMs: Int64
+    public var durationMs: Int64?
+    public var paused: Bool
+    public var audioLanguage: String?
+    public var subtitleLanguage: String?
+
+    enum CodingKeys: String, CodingKey {
+        case paused
+        case positionMs = "position_ms"
+        case durationMs = "duration_ms"
+        case audioLanguage = "audio_language"
+        case subtitleLanguage = "subtitle_language"
+    }
+
+    public init(
+        positionMs: Int64,
+        durationMs: Int64? = nil,
+        paused: Bool = false,
+        audioLanguage: String? = nil,
+        subtitleLanguage: String? = nil
+    ) {
+        self.positionMs = positionMs
+        self.durationMs = durationMs
+        self.paused = paused
+        self.audioLanguage = audioLanguage
+        self.subtitleLanguage = subtitleLanguage
+    }
+}
+
+public struct CreateRemoteHandoffRequest: Codable, Sendable, Equatable {
+    public var requestKey: String
+    public var sourceDeviceID: String
+    public var destinationDeviceID: String
+    public var mediaFileID: String?
+    public var snapshot: RemotePlaybackSnapshot?
+
+    enum CodingKeys: String, CodingKey {
+        case snapshot
+        case requestKey = "request_key"
+        case sourceDeviceID = "source_device_id"
+        case destinationDeviceID = "destination_device_id"
+        case mediaFileID = "media_file_id"
+    }
+
+    public init(
+        requestKey: String,
+        sourceDeviceID: String,
+        destinationDeviceID: String,
+        mediaFileID: String? = nil,
+        snapshot: RemotePlaybackSnapshot? = nil
+    ) {
+        self.requestKey = requestKey
+        self.sourceDeviceID = sourceDeviceID
+        self.destinationDeviceID = destinationDeviceID
+        self.mediaFileID = mediaFileID
+        self.snapshot = snapshot
+    }
+}
+
+public struct AckRemoteHandoffRequest: Codable, Sendable, Equatable {
+    /// `playing` or `failed`.
+    public var status: String
+    public var positionMs: Int64?
+    public var reason: String?
+
+    enum CodingKeys: String, CodingKey {
+        case status, reason
+        case positionMs = "position_ms"
+    }
+
+    public init(status: String, positionMs: Int64? = nil, reason: String? = nil) {
+        self.status = status
+        self.positionMs = positionMs
+        self.reason = reason
+    }
+}
+
+public struct RemoteHandoff: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    /// `pending`, `committed`, `failed`, `expired` or `cancelled`.
+    public var status: String
+    public var sourceDeviceID: String
+    public var destinationDeviceID: String
+    public var mediaFileID: String
+    public var workID: String
+    public var snapshot: RemotePlaybackSnapshot
+    public var ackedPositionMs: Int64?
+    public var positionDriftMs: Int64?
+    public var failureReason: String?
+    public var createdMs: Int64
+    public var expiresMs: Int64
+    public var completedMs: Int64?
+
+    enum CodingKeys: String, CodingKey {
+        case id, status, snapshot
+        case sourceDeviceID = "source_device_id"
+        case destinationDeviceID = "destination_device_id"
+        case mediaFileID = "media_file_id"
+        case workID = "work_id"
+        case ackedPositionMs = "acked_position_ms"
+        case positionDriftMs = "position_drift_ms"
+        case failureReason = "failure_reason"
+        case createdMs = "created_ms"
+        case expiresMs = "expires_ms"
+        case completedMs = "completed_ms"
+    }
+}
+
 public struct RemoteClient: Sendable {
     private let transport: any PlayarrRequestTransport
 
@@ -328,11 +439,21 @@ public struct RemoteClient: Sendable {
         self.transport = transport
     }
 
-    public func registerTarget(name: String, platform: String?, capabilities: [String]) async throws -> RemoteTarget {
+    public func registerTarget(
+        name: String,
+        platform: String?,
+        capabilities: [String],
+        fingerprint: String? = nil
+    ) async throws -> RemoteTarget {
         try await transport.sendJSON(
             method: "PUT",
             "/api/v1/remote/target",
-            body: RegisterRemoteTargetRequest(name: name, platform: platform, capabilities: capabilities)
+            body: RegisterRemoteTargetRequest(
+                name: name,
+                platform: platform,
+                capabilities: capabilities,
+                fingerprint: fingerprint
+            )
         )
     }
 
@@ -407,6 +528,33 @@ public struct RemoteClient: Sendable {
             method: "POST",
             "/api/v1/remote/events/\(eventID)/ack",
             body: Body(status: status, detail: detail)
+        )
+    }
+
+    public func createHandoff(_ request: CreateRemoteHandoffRequest) async throws -> RemoteHandoff {
+        try await transport.sendJSON(method: "POST", "/api/v1/remote/handoffs", body: request)
+    }
+
+    /// Long-polls (server caps `wait` at 25 seconds) while the handoff is still pending.
+    public func getHandoff(id: String, wait: Int = 0) async throws -> RemoteHandoff {
+        try await transport.getJSON("/api/v1/remote/handoffs/\(id)", query: [
+            URLQueryItem(name: "wait", value: String(wait))
+        ])
+    }
+
+    public func ackHandoff(id: String, status: String, positionMs: Int64? = nil, reason: String? = nil) async throws -> RemoteHandoff {
+        try await transport.sendJSON(
+            method: "POST",
+            "/api/v1/remote/handoffs/\(id)/ack",
+            body: AckRemoteHandoffRequest(status: status, positionMs: positionMs, reason: reason)
+        )
+    }
+
+    public func cancelHandoff(id: String) async throws -> RemoteHandoff {
+        try await transport.sendJSON(
+            method: "POST",
+            "/api/v1/remote/handoffs/\(id)/cancel",
+            body: [String: String]()
         )
     }
 }
