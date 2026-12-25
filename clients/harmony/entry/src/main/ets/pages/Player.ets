@@ -165,6 +165,7 @@ import {
 } from '../core/Cast.ts';
 import type {
   CastState,
+  CastErrorReason,
   CastCallResult,
   CastHandoffApi,
   CastHandoffProgress,
@@ -559,7 +560,8 @@ struct Player {
     if (isOffline) {
       return;
     }
-    const platform: string = resolveClientPlatform(AppStorage.get<DeviceProfile>(DEVICE_PROFILE_STORAGE_KEY));
+    const profile = AppStorage.get<DeviceProfile>(DEVICE_PROFILE_STORAGE_KEY);
+    const platform: string = profile !== undefined ? profile.platformWireName : resolveClientPlatform('phone');
     const deviceLabel: string = isTvMetrics() ? 'Harmony TV' : 'Harmony';
     const regResult = await registerRemoteTarget(deviceLabel, platform, ['playback', 'handoff']);
     if (gen !== this.castFlowGeneration) {
@@ -588,7 +590,8 @@ struct Player {
   }
 
   private async startCastToTarget(target: RemoteTarget): Promise<void> {
-    if (this.castState.selfDeviceId === null || this.activeMediaFileId.length === 0) {
+    const selfDeviceId: string | null = this.castState.selfDeviceId;
+    if (selfDeviceId === null || this.activeMediaFileId.length === 0) {
       this.castState = applyCastError(this.castState, 'not_ready', 'This device is not ready to send playback yet.');
       return;
     }
@@ -598,7 +601,7 @@ struct Player {
     this.castState = beginCastHandoff(this.castState, target);
     const request: CreateRemoteHandoffRequest = {
       request_key: buildCastRequestKey(Date.now(), this.castRequestCounter),
-      source_device_id: this.castState.selfDeviceId,
+      source_device_id: selfDeviceId,
       destination_device_id: target.device_id,
       media_file_id: this.activeMediaFileId,
       snapshot: {
@@ -614,7 +617,7 @@ struct Player {
           return { ok: true, value: res.value };
         }
         if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
-          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+          return { ok: false, code: res.envelope.code, message: res.envelope.message };
         }
         return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Request was rejected.' };
       },
@@ -624,7 +627,7 @@ struct Player {
           return { ok: true, value: res.value };
         }
         if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
-          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+          return { ok: false, code: res.envelope.code, message: res.envelope.message };
         }
         return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Could not check handoff status.' };
       },
@@ -634,7 +637,7 @@ struct Player {
           return { ok: true, value: res.value };
         }
         if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
-          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+          return { ok: false, code: res.envelope.code, message: res.envelope.message };
         }
         return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Could not request pairing.' };
       },
@@ -644,7 +647,7 @@ struct Player {
           return { ok: true, value: res.value };
         }
         if (res.kind === 'http_failure' && res.envelope.kind === 'general') {
-          return { ok: false, code: res.envelope.error, message: res.envelope.message };
+          return { ok: false, code: res.envelope.code, message: res.envelope.message };
         }
         return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Could not check pairing status.' };
       },
@@ -669,11 +672,14 @@ struct Player {
     if (gen !== this.castFlowGeneration) {
       return;
     }
-    if (outcome.ok) {
-      this.castState = applyCastConnected(this.castState, target, outcome.handoff.id);
+    const outcomeHandoff: RemoteHandoff | undefined = outcome.handoff;
+    if (outcome.ok && outcomeHandoff !== undefined) {
+      this.castState = applyCastConnected(this.castState, target, outcomeHandoff.id);
       void this.controller.pause();
     } else {
-      this.castState = applyCastError(this.castState, outcome.reason, outcome.message);
+      const reason: CastErrorReason = outcome.reason !== undefined ? outcome.reason : 'failed';
+      const message: string = outcome.message !== undefined ? outcome.message : 'Cast handoff failed.';
+      this.castState = applyCastError(this.castState, reason, message);
     }
   }
 

@@ -310,9 +310,12 @@ export function isCastErrorCode(bodyError: string | undefined, expected: string)
   return bodyError !== undefined && bodyError === expected;
 }
 
-export type CastCallResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; code?: string; message: string };
+export interface CastCallResult<T> {
+  ok: boolean;
+  value?: T;
+  code?: string;
+  message?: string;
+}
 
 export interface CastHandoffApi {
   createHandoff(request: CreateRemoteHandoffRequest): Promise<CastCallResult<RemoteHandoff>>;
@@ -341,9 +344,12 @@ export interface CastHandoffFlowParams {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export type CastHandoffOutcome =
-  | { ok: true; handoff: RemoteHandoff }
-  | { ok: false; reason: CastErrorReason; message: string };
+export interface CastHandoffOutcome {
+  ok: boolean;
+  handoff?: RemoteHandoff;
+  reason?: CastErrorReason;
+  message?: string;
+}
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise<void>((resolve) => {
@@ -385,9 +391,13 @@ export async function runCastHandoffFlow(
   }
 
   let offer = await params.api.createHandoff(params.request);
-  if (!offer.ok) {
+  if (!offer.ok || offer.value === undefined) {
     if (!isCastErrorCode(offer.code, 'pairing_required')) {
-      return { ok: false, reason: 'rejected', message: offer.message };
+      return {
+        ok: false,
+        reason: 'rejected',
+        message: offer.message !== undefined ? offer.message : 'Request was rejected.',
+      };
     }
     const pairRequest: CreateRemotePairingRequest = {
       target_device_id: params.destinationDeviceId,
@@ -396,10 +406,15 @@ export async function runCastHandoffFlow(
     };
     const pairCreate = await params.api.createPairing(pairRequest);
     if (!pairCreate.ok && !isCastErrorCode(pairCreate.code, 'already_paired')) {
-      return { ok: false, reason: 'rejected', message: pairCreate.message };
+      return {
+        ok: false,
+        reason: 'rejected',
+        message: pairCreate.message !== undefined ? pairCreate.message : 'Could not request pairing.',
+      };
     }
-    if (pairCreate.ok) {
-      let pairing: RemotePairing = pairCreate.value;
+    const pairCreateValue: RemotePairing | undefined = pairCreate.value;
+    if (pairCreate.ok && pairCreateValue !== undefined) {
+      let pairing: RemotePairing = pairCreateValue;
       if (params.onProgress !== undefined) {
         params.onProgress({ stage: 'pairing', verificationCode: pairing.verification_code });
       }
@@ -416,10 +431,15 @@ export async function runCastHandoffFlow(
           return cancelledOutcome();
         }
         const pairPoll = await params.api.getPairing(pairing.id);
-        if (!pairPoll.ok) {
-          return { ok: false, reason: 'failed', message: pairPoll.message };
+        const pairPollValue: RemotePairing | undefined = pairPoll.value;
+        if (!pairPoll.ok || pairPollValue === undefined) {
+          return {
+            ok: false,
+            reason: 'failed',
+            message: pairPoll.message !== undefined ? pairPoll.message : 'Could not check pairing status.',
+          };
         }
-        pairing = pairPoll.value;
+        pairing = pairPollValue;
       }
       if (pairing.status !== 'active') {
         return { ok: false, reason: 'denied', message: 'Pairing was not approved.' };
@@ -433,8 +453,12 @@ export async function runCastHandoffFlow(
       params.onProgress({ stage: 'offering' });
     }
     offer = await params.api.createHandoff(params.request);
-    if (!offer.ok) {
-      return { ok: false, reason: 'rejected', message: offer.message };
+    if (!offer.ok || offer.value === undefined) {
+      return {
+        ok: false,
+        reason: 'rejected',
+        message: offer.message !== undefined ? offer.message : 'Request was rejected.',
+      };
     }
   }
 
@@ -452,10 +476,15 @@ export async function runCastHandoffFlow(
     }
     const askedAt: number = nowFn();
     const polled = await params.api.getHandoff(handoff.id, 20);
-    if (!polled.ok) {
-      return { ok: false, reason: 'failed', message: polled.message };
+    const polledValue: RemoteHandoff | undefined = polled.value;
+    if (!polled.ok || polledValue === undefined) {
+      return {
+        ok: false,
+        reason: 'failed',
+        message: polled.message !== undefined ? polled.message : 'Could not check handoff status.',
+      };
     }
-    handoff = polled.value;
+    handoff = polledValue;
     if (handoff.status === 'pending' && nowFn() - askedAt < 500) {
       await sleepFn(handoffPollMs);
     }
