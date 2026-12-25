@@ -134,6 +134,15 @@ public protocol PlayerEngine: AnyObject {
     /// for the given player layer. Call once a hosting `AVPlayerLayer`
     /// exists (typically from the view that renders `avPlayer`).
     func setPictureInPictureLayer(_ layer: AVPlayerLayer?)
+
+    /// Whether the current system and player layer can enter Picture-in-Picture.
+    var isPictureInPicturePossible: Bool { get }
+
+    /// Starts system Picture-in-Picture when possible.
+    func startPictureInPicture() -> Bool
+
+    /// Exits system Picture-in-Picture if active.
+    func stopPictureInPicture()
 }
 
 /// AVFoundation/AVKit-backed `PlayerEngine`. Owns a single `AVPlayer` and
@@ -276,13 +285,34 @@ public final class AVPlayerEngine: NSObject, PlayerEngine {
         selectTrack(id: id, characteristic: .legible)
     }
 
+    public var isPictureInPicturePossible: Bool {
+        guard let controller = pictureInPictureController else { return false }
+        return AVPictureInPictureController.isPictureInPictureSupported() && controller.isPictureInPicturePossible
+    }
+
     public func setPictureInPictureLayer(_ layer: AVPlayerLayer?) {
         guard let layer else {
             pictureInPictureController = nil
             return
         }
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        if pictureInPictureController?.playerLayer === layer { return }
         pictureInPictureController = AVPictureInPictureController(playerLayer: layer)
+    }
+
+    @discardableResult
+    public func startPictureInPicture() -> Bool {
+        guard let controller = pictureInPictureController,
+              AVPictureInPictureController.isPictureInPictureSupported(),
+              controller.isPictureInPicturePossible else {
+            return false
+        }
+        controller.startPictureInPicture()
+        return true
+    }
+
+    public func stopPictureInPicture() {
+        pictureInPictureController?.stopPictureInPicture()
     }
 
     // MARK: - Private

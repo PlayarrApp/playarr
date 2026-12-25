@@ -82,6 +82,22 @@ public final class PlayerViewModel {
     /// `CastSessionCoordinator.isCasting`).
     public var avPlayer: AVPlayer? { engine.avPlayer }
 
+    public func setPictureInPictureLayer(_ layer: AVPlayerLayer?) {
+        engine.setPictureInPictureLayer(layer)
+    }
+
+    public var isPictureInPicturePossible: Bool { engine.isPictureInPicturePossible }
+
+    /// Attempts to enter system Picture-in-Picture; returns `false` if unavailable so callers can dismiss instead.
+    @discardableResult
+    public func startPictureInPicture() -> Bool {
+        engine.startPictureInPicture()
+    }
+
+    public func stopPictureInPicture() {
+        engine.stopPictureInPicture()
+    }
+
     /// `true` once a Cast session has taken over transport control.
     /// `togglePlayPause()`/`seek(to:)`/track & quality selection all keep
     /// working unchanged below (they operate on `engine`, whatever it

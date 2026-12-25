@@ -202,15 +202,23 @@ namespace Playarr.Xbox.Views
             var focused = Windows.UI.Xaml.Input.FocusManager.GetFocusedElement();
             if (ReferenceEquals(focused, VideoSurface) || !_chromeShown)
             {
+                var wasShown = _chromeShown;
                 ShowChrome();
                 PlayPauseButton.Focus(FocusState.Keyboard);
+                if (!wasShown)
+                {
+                    // First input while controls are hidden only reveals them; it never pauses or moves focus away.
+                    e.Handled = true;
+                    return;
+                }
+
                 if (direction != '\0')
                 {
                     MoveFrom(PlayPauseButton, direction);
                 }
-                else
+                else if (PlayerStagePolicy.SurfaceSelectTogglesPlayback(wasShown))
                 {
-                    // OK on the video plays or pauses it and puts focus on play/pause (the web's check reads "Play" after it).
+                    // OK on the video when controls are already visible toggles play/pause.
                     PlayPauseButton_Click(PlayPauseButton, new RoutedEventArgs());
                 }
 
@@ -920,7 +928,7 @@ namespace Playarr.Xbox.Views
             var info = _viewModel?.PlaybackInfo;
             var option = info?.QualityOptions.FirstOrDefault(o => o.Id == info.SelectedQualityId);
             var name = string.IsNullOrEmpty(option?.Label) ? (info?.SelectedQualityId == "original" ? Lang.T("components.player.controls.original") : info?.SelectedQualityId ?? string.Empty) : option!.Label!;
-            return option?.BitrateBps is { } bps && bps > 0 ? $"{name} \u00b7 {bps / 1e6:0.0} Mbps" : name;
+            return PlayerStagePolicy.FormatQualityLabel(name, option?.BitrateBps);
         }
 
         /// <summary>

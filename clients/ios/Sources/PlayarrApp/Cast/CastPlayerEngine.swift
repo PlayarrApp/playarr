@@ -120,6 +120,10 @@ final class CastPlayerEngine: NSObject, PlayerEngine {
     /// No-op: Cast has no local rendering surface to picture-in-picture --
     /// the receiver device is the display.
     func setPictureInPictureLayer(_ layer: AVPlayerLayer?) {}
+    var isPictureInPicturePossible: Bool { false }
+    @discardableResult
+    func startPictureInPicture() -> Bool { false }
+    func stopPictureInPicture() {}
 
     // MARK: - Private
 

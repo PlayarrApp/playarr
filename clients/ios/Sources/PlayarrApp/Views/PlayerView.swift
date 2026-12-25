@@ -213,6 +213,11 @@ struct PlayerView: View {
         CastSessionCoordinator.isConfigured && !isOfflinePlayback && viewModel?.isPlayingLocalFile != true
     }
 
+    private func minimiseOrDismiss() {
+        if viewModel?.startPictureInPicture() == true { return }
+        dismiss()
+    }
+
     private func reveal() {
         activity += 1
         if !controlsVisible { withAnimation(.easeInOut(duration: 0.24)) { controlsVisible = true } }
@@ -252,7 +257,11 @@ struct PlayerView: View {
                 if castCoordinator.isCasting {
                     nowCastingCard.frame(width: size.width, height: size.height)
                 } else {
-                    PlayerLayerView(player: viewModel.avPlayer, fillsScreen: fillsScreen)
+                    PlayerLayerView(
+                        player: viewModel.avPlayer,
+                        fillsScreen: fillsScreen,
+                        onLayerReady: { viewModel.setPictureInPictureLayer($0) }
+                    )
                         .frame(width: size.width, height: size.height)
                 }
                 // A tap on the video only reveals the controls; it never pauses.
@@ -307,7 +316,7 @@ struct PlayerView: View {
             return AnyView(ZStack(alignment: .topTrailing) {
                 // Web: a 124 x 48 pill (23.6 pt side padding, 20 pt glyph, 8.8 pt gap) and a 48 pt close circle 12 pt apart, 47.8 pt from the right edge.
                 HStack(spacing: 12 * s) {
-                    Button { dismiss() } label: {
+                    Button { minimiseOrDismiss() } label: {
                         HStack(spacing: 8.8 * s) {
                             PlayerGlyphView(glyph: .minimise, size: 20 * s)
                             WMText("Minimise", 12 * s, 600, color: .white, lh: 15)
@@ -317,7 +326,7 @@ struct PlayerView: View {
                         .overlay(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 1))
                     }
                     .parityButtonStyle(.plain).accessibilityLabel("Minimise player")
-                    Button { dismiss() } label: {
+                    Button { minimiseOrDismiss() } label: {
                         PlayerGlyphView(glyph: .close, size: 15 * s)
                             .frame(width: 48 * s, height: 48 * s)
                             .background(Color(red: 12 / 255, green: 10 / 255, blue: 11 / 255).opacity(0.58), in: Circle())
@@ -334,7 +343,7 @@ struct PlayerView: View {
 
     private func phoneTopButtons(size: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
-            circleButton(.minimise, size: 20, label: "Minimise player") { dismiss() }
+            circleButton(.minimise, size: 20, label: "Minimise player") { minimiseOrDismiss() }
                 .offset(x: size.width - max(16, WM.trailingInset) - 44 - 8 - 44, y: topInset)
             circleButton(.close, size: 22, label: "Close player") { dismiss() }
                 .offset(x: size.width - max(16, WM.trailingInset) - 44, y: topInset)
