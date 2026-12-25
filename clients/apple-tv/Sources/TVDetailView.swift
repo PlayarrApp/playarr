@@ -9,6 +9,9 @@ struct TVWorkDetailView: View {
     @Environment(\.requestNavFocus) private var requestNavFocus
     @State private var viewModel: TVWorkDetailViewModel
     @State private var showDownloadNote = false
+    @State private var showingResumeChooser = false
+    @State private var chosenResumeOption: SeriesResumeTarget?
+    @State private var resumeResetBusy = false
     @Environment(\.colorScheme) private var scheme
     @FocusState private var focusedEpisodeID: UUID?
     /// Web: the primary action (Play, Start, Resume) holds focus when the page opens.
@@ -57,6 +60,48 @@ struct TVWorkDetailView: View {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("Apple TV keeps no offline copies. Download this title from the web or a phone or tablet app.")
+            }
+            .confirmationDialog(
+                "Resume \(work.title)",
+                isPresented: $showingResumeChooser,
+                titleVisibility: .visible
+            ) {
+                if let plan = viewModel.resumePlan {
+                    ForEach(plan.options, id: \.self) { option in
+                        let progressSuffix = option.kind == "unfinished" && (option.progressPercent ?? 0) > 0
+                            ? " (\(option.progressPercent ?? 0)% watched)"
+                            : ""
+                        Button("\(option.caption): \(option.displayTitle)\(progressSuffix)") {
+                            showingResumeChooser = false
+                            chosenResumeOption = option
+                            Task { await viewModel.recordResumeChoice(option) }
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Where would you like to continue?")
+            }
+            .navigationDestination(item: $chosenResumeOption) { option in
+                if let detail = viewModel.detail, case .series(let seasons) = detail.children {
+                    let ordered = seasons.sorted { $0.season.seasonNumber < $1.season.seasonNumber }
+                    let resolved = resolveEpisode(for: option, in: ordered)
+                    if let resolved, let mediaFileID = option.mediaFileID ?? resolved.episode.mediaFileID {
+                        TVPlayerView(
+                            mediaFileID: mediaFileID,
+                            title: option.title ?? resolved.episode.episode.title ?? "Episode \(resolved.episode.episode.episodeNumber)",
+                            apiClient: apiClient,
+                            suggestionsWorkID: detail.work.id,
+                            artworkPath: detail.work.images.first(where: { $0.kind == .poster })?.url ?? detail.work.images.first?.url,
+                            queue: PlaybackQueueBuilder.episodes(after: resolved.episode.id, seriesTitle: detail.work.title, seasons: ordered),
+                            subtitle: PlaybackQueueBuilder.episodeSubtitle(
+                                series: detail.work.title,
+                                season: resolved.season.season.seasonNumber,
+                                episode: resolved.episode.episode.episodeNumber
+                            )
+                        )
+                    }
+                }
             }
     }
 
@@ -278,6 +323,16 @@ struct TVWorkDetailView: View {
             seriesStart(detail, ordered: ordered, x: 153.6, y: buttonsY)
             actionPill("Add to watchlist", glyph: "+", x: 325.6, y: buttonsY, width: 142) { addToWatchlist(work) }
             actionPill("Add to Playlist", glyph: "+", x: 483.6, y: buttonsY, width: 142)
+            if let plan = viewModel.resumePlan, plan.action != "start", !frozen {
+                actionPill("Ask again", glyph: "\u{21BA}", x: 153.6, y: buttonsY + 76, width: 142) {
+                    guard !resumeResetBusy else { return }
+                    resumeResetBusy = true
+                    Task {
+                        await viewModel.clearResumeChoices()
+                        resumeResetBusy = false
+                    }
+                }
+            }
         }
     }
 
@@ -422,23 +477,56 @@ struct TVWorkDetailView: View {
         }
     }
 
+    private func resolveEpisode(for target: SeriesResumeTarget?, in ordered: [SeasonDetail]) -> (season: SeasonDetail, episode: EpisodeDetail)? {
+        if let target {
+            for season in ordered {
+                if let ep = season.episodes.first(where: { $0.episode.id == target.episodeID && $0.mediaFileID != nil }) {
+                    return (season, ep)
+                }
+            }
+            if let fileID = target.mediaFileID {
+                for season in ordered {
+                    if let ep = season.episodes.first(where: { $0.mediaFileID == fileID }) {
+                        return (season, ep)
+                    }
+                }
+            }
+        }
+        for season in ordered {
+            if let ep = season.episodes.first(where: { $0.mediaFileID != nil }) {
+                return (season, ep)
+            }
+        }
+        return nil
+    }
+
     @ViewBuilder
     private func seriesStart(_ detail: WorkDetail, ordered: [SeasonDetail], x: CGFloat, y: CGFloat) -> some View {
-        let label = playLabel("Start", light: true, playName: "Start \(detail.work.title)")
-        let first = ordered.first?.episodes.first(where: { $0.mediaFileID != nil })
-        if let first, let mediaFileID = first.mediaFileID, !frozen {
+        let buttonTitle = viewModel.resumePlan?.buttonLabel ?? "Start"
+        let label = playLabel(buttonTitle, light: true, playName: "\(buttonTitle) \(detail.work.title)")
+        let targetResolved = resolveEpisode(for: viewModel.resumePlan?.target, in: ordered)
+        if let plan = viewModel.resumePlan, plan.requiresChoice, !frozen {
+            Button {
+                showingResumeChooser = true
+            } label: {
+                label
+            }
+            .buttonStyle(TVFocusableCardButtonStyle())
+            .focused($playFocused)
+            .placed(x: x, y: y, w: 156, h: 64)
+        } else if let targetResolved, let mediaFileID = viewModel.resumePlan?.target?.mediaFileID ?? targetResolved.episode.mediaFileID, !frozen {
             NavigationLink {
                 TVPlayerView(
                     mediaFileID: mediaFileID,
-                    title: first.episode.title ?? "Episode \(first.episode.episodeNumber)",
+                    title: viewModel.resumePlan?.target?.title ?? targetResolved.episode.episode.title ?? "Episode \(targetResolved.episode.episode.episodeNumber)",
                     apiClient: apiClient,
                     suggestionsWorkID: detail.work.id,
                     artworkPath: detail.work.images.first(where: { $0.kind == .poster })?.url ?? detail.work.images.first?.url,
-                    queue: PlaybackQueueBuilder.episodes(after: first.id, seriesTitle: detail.work.title, seasons: ordered),
+                    queue: PlaybackQueueBuilder.episodes(after: targetResolved.episode.id, seriesTitle: detail.work.title, seasons: ordered),
                     subtitle: PlaybackQueueBuilder.episodeSubtitle(
                         series: detail.work.title,
-                        season: ordered.first?.season.seasonNumber ?? 1,
-                        episode: first.episode.episodeNumber
+                        season: targetResolved.season.season.seasonNumber,
+                        episode: targetResolved.episode.episode.episodeNumber
                     )
                 )
             } label: {

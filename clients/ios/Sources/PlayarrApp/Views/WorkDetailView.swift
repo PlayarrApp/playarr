@@ -23,7 +23,11 @@ struct WorkDetailView: View {
     @State private var selectedTabletEpisodeID: UUID?
     @State private var tabletResumeEpisodeID: UUID?
     @State private var tabletResumeAction: String?
+    @State private var tabletResumePlan: SeriesResumePlan?
     @State private var tabletResumePlanLoaded = false
+    @State private var showingResumeChooser = false
+    @State private var chosenResumeOption: SeriesResumeTarget?
+    @State private var resumeResetBusy = false
     @State private var tabletEpisodeSelectionTouched = false
     @FocusState private var focusedTabletEpisodeID: UUID?
     @State private var initialTabletScrollWorkID: UUID?
@@ -93,6 +97,44 @@ struct WorkDetailView: View {
             get: { playlistMessage != nil },
             set: { if !$0 { playlistMessage = nil } }
         )) { Button("OK") { playlistMessage = nil } } message: { Text(playlistMessage ?? "") }
+        .confirmationDialog(
+            viewModel.detail.map { "Resume \($0.work.title)" } ?? "Resume series",
+            isPresented: $showingResumeChooser,
+            titleVisibility: .visible
+        ) {
+            if let plan = tabletResumePlan {
+                ForEach(plan.options, id: \.self) { option in
+                    let progressSuffix = option.kind == "unfinished" && (option.progressPercent ?? 0) > 0
+                        ? " (\(option.progressPercent ?? 0)% watched)"
+                        : ""
+                    Button("\(option.caption): \(option.displayTitle)\(progressSuffix)") {
+                        handleResumeOptionSelection(option)
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Where would you like to continue?")
+        }
+        .navigationDestination(item: $chosenResumeOption) { option in
+            if let detail = viewModel.detail,
+               let resolved = resolveTabletEpisode(for: option, in: detail),
+               let mediaFileID = option.mediaFileID ?? resolved.episode.mediaFileID {
+                PlayerView(
+                    apiClient: apiClient,
+                    downloadRepository: downloadRepository,
+                    initialMediaFileID: mediaFileID.uuidString,
+                    initialTitle: option.title ?? resolved.episode.episode.title ?? "Episode \(resolved.episode.episode.episodeNumber)",
+                    suggestionsWorkID: detail.work.id,
+                    queue: episodeFollowing(resolved.episode.id),
+                    subtitle: PlaybackQueueBuilder.episodeSubtitle(
+                        series: detail.work.title,
+                        season: resolved.season.season.seasonNumber,
+                        episode: resolved.episode.episode.episodeNumber
+                    )
+                )
+            }
+        }
         .toolbarBackground(.hidden, for: .navigationBar)
         .navigationBarTitleDisplayMode(.inline)
         .playarrChromeHidden(!(viewModel.detail.map { $0.work.kind == .movie || $0.work.kind == .series } ?? false))
@@ -314,6 +356,7 @@ struct WorkDetailView: View {
 
                         let resumePlan = try? await apiClient.fetchSeriesResumePlan(seriesID: detail.work.id)
                         guard !Task.isCancelled else { return }
+                        tabletResumePlan = resumePlan
                         tabletResumeAction = resumePlan?.action
                         let initial = WorkDetailViewModel.initialSeriesEpisode(
                             seasons: seasons,
@@ -938,31 +981,57 @@ struct WorkDetailView: View {
             if let resumeEpisode, let mediaFileID = resumeEpisode.episode.mediaFileID {
                 // Guarded web geometry measured a 116.109 x 57.359px primary action, 104px secondary minimum and 12.294px gap.
                 HStack(spacing: 12.294 * tabletScale) {
-                    NavigationLink {
-                        PlayerView(
-                            apiClient: apiClient,
-                            downloadRepository: downloadRepository,
-                            initialMediaFileID: mediaFileID.uuidString,
-                            initialTitle: resumeEpisode.episode.episode.title ?? "Episode \(resumeEpisode.episode.episode.episodeNumber)",
-                            suggestionsWorkID: detail.work.id,
-                            queue: episodeFollowing(resumeEpisode.episode.id),
-                            subtitle: PlaybackQueueBuilder.episodeSubtitle(
-                                series: detail.work.title,
-                                season: resumeEpisode.season.season.seasonNumber,
-                                episode: resumeEpisode.episode.episode.episodeNumber
+                    if let plan = tabletResumePlan, plan.requiresChoice {
+                        Button {
+                            showingResumeChooser = true
+                        } label: {
+                            Label(tabletResumeLabel, systemImage: "play.fill")
+                                .wm(8.463 * tabletScale, 610, color: PlayarrStyle.background, text: tabletResumeLabel)
+                                .padding(.horizontal, 21.6 * tabletScale)
+                                .frame(minWidth: 116.109 * tabletScale, minHeight: 57.359 * tabletScale)
+                                .background(PlayarrStyle.ink, in: Capsule())
+                                .foregroundStyle(PlayarrStyle.background)
+                        }
+                        .parityButtonStyle(.plain)
+                        .disabled(!tabletResumePlanLoaded)
+                        .opacity(!tabletResumePlanLoaded ? 0.55 : 1)
+                    } else {
+                        NavigationLink {
+                            PlayerView(
+                                apiClient: apiClient,
+                                downloadRepository: downloadRepository,
+                                initialMediaFileID: mediaFileID.uuidString,
+                                initialTitle: resumeEpisode.episode.episode.title ?? "Episode \(resumeEpisode.episode.episode.episodeNumber)",
+                                suggestionsWorkID: detail.work.id,
+                                queue: episodeFollowing(resumeEpisode.episode.id),
+                                subtitle: PlaybackQueueBuilder.episodeSubtitle(
+                                    series: detail.work.title,
+                                    season: resumeEpisode.season.season.seasonNumber,
+                                    episode: resumeEpisode.episode.episode.episodeNumber
+                                )
                             )
-                        )
-                    } label: {
-                        Label(tabletResumeLabel, systemImage: "play.fill")
-                            .wm(8.463 * tabletScale, 610, color: PlayarrStyle.background, text: tabletResumeLabel)
-                            .padding(.horizontal, 21.6 * tabletScale)
-                            .frame(minWidth: 116.109 * tabletScale, minHeight: 57.359 * tabletScale)
-                            .background(PlayarrStyle.ink, in: Capsule())
-                            .foregroundStyle(PlayarrStyle.background)
+                        } label: {
+                            Label(tabletResumeLabel, systemImage: "play.fill")
+                                .wm(8.463 * tabletScale, 610, color: PlayarrStyle.background, text: tabletResumeLabel)
+                                .padding(.horizontal, 21.6 * tabletScale)
+                                .frame(minWidth: 116.109 * tabletScale, minHeight: 57.359 * tabletScale)
+                                .background(PlayarrStyle.ink, in: Capsule())
+                                .foregroundStyle(PlayarrStyle.background)
+                        }
+                        .parityButtonStyle(.plain)
+                        .disabled(!tabletResumePlanLoaded)
+                        .opacity(!tabletResumePlanLoaded ? 0.55 : 1)
                     }
-                    .parityButtonStyle(.plain)
-                    .disabled(!tabletResumePlanLoaded)
-                    .opacity(!tabletResumePlanLoaded ? 0.55 : 1)
+
+                    if let plan = tabletResumePlan, plan.action != "start" {
+                        Button {
+                            Task { await resetResumeChoices(for: detail) }
+                        } label: {
+                            tabletSeriesActionLabel("Ask again", systemImage: "arrow.counterclockwise", tabletScale: tabletScale)
+                        }
+                        .parityButtonStyle(.plain)
+                        .disabled(resumeResetBusy)
+                    }
 
                     if watchlistLoaded {
                         Button {
@@ -1024,6 +1093,41 @@ struct WorkDetailView: View {
             season.episodes.contains { $0.id == id }
         }.flatMap { season in
             season.episodes.first { $0.id == id }.map { (season, $0) }
+        }
+    }
+
+    private func resolveTabletEpisode(for option: SeriesResumeTarget, in detail: WorkDetail) -> (season: SeasonDetail, episode: EpisodeDetail)? {
+        guard case .series(let seasons) = detail.children else { return nil }
+        return WorkDetailViewModel.initialSeriesEpisode(seasons: seasons, resumeTarget: option)
+    }
+
+    private func handleResumeOptionSelection(_ option: SeriesResumeTarget) {
+        showingResumeChooser = false
+        chosenResumeOption = option
+        guard let detail = viewModel.detail, let kind = option.kind else { return }
+        let seriesID = detail.work.id
+        Task {
+            if let updated = try? await apiClient.recordResumeChoice(seriesID: seriesID, kind: kind, episodeID: option.episodeID) {
+                tabletResumePlan = updated
+                tabletResumeAction = updated.action
+                if case .series(let seasons) = detail.children {
+                    tabletResumeEpisodeID = WorkDetailViewModel.initialSeriesEpisode(seasons: seasons, resumeTarget: updated.target)?.episode.id
+                }
+            }
+        }
+    }
+
+    private func resetResumeChoices(for detail: WorkDetail) async {
+        guard !resumeResetBusy else { return }
+        resumeResetBusy = true
+        defer { resumeResetBusy = false }
+        try? await apiClient.clearResumeChoices(seriesID: detail.work.id)
+        if let updated = try? await apiClient.fetchSeriesResumePlan(seriesID: detail.work.id) {
+            tabletResumePlan = updated
+            tabletResumeAction = updated.action
+            if case .series(let seasons) = detail.children {
+                tabletResumeEpisodeID = WorkDetailViewModel.initialSeriesEpisode(seasons: seasons, resumeTarget: updated.target)?.episode.id
+            }
         }
     }
 

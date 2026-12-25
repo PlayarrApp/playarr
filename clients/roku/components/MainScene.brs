@@ -881,6 +881,12 @@ sub onApiResult(event as Object)
         sendApi("railPrefs", "GET", "/api/v1/home/rails/preferences?lang=en", invalid, true)
     else if action = "resumePlan"
         acceptResumePlan(result.data)
+    else if action = "resumeChoice"
+        if result.data <> invalid then m.detailResumePlan = result.data
+    else if action = "resumeChoicesClear"
+        if m.detailNextUpWorkId <> invalid and m.detailNextUpWorkId <> ""
+            sendApi("resumePlan", "GET", "/api/v1/catalog/" + UrlEncode(m.detailNextUpWorkId) + "/resume-plan", invalid, true)
+        end if
     else if action = "browseLanguages"
         acceptBrowseLanguages(result.data)
     else if action = "householdStatus"
@@ -5718,6 +5724,8 @@ sub showDetail(detail as Object)
     m.detailStage.callFunc("playEntrance")
     m.detailActions.watchlisted = false
     m.detailLagText = ""
+    m.detailResumePlan = invalid
+    m.detailResumeChooserOptions = []
     ' The resume plan goes first: the requests are single-flight and the page's focus waits for it.
     if isSeriesShaped and work <> invalid and work.id <> invalid
         m.detailNextUpWorkId = work.id
@@ -5758,8 +5766,27 @@ function detailNextUpPosition(plan as Dynamic) as Dynamic
     return firstPlayable
 end function
 
+function resumePlanButtonLabel(plan as Dynamic) as String
+    if plan = invalid or plan.action = invalid then return "Start"
+    if plan.action = "restart" then return "Watch again"
+    if plan.action = "resume" then return "Resume"
+    return "Start"
+end function
+
+function resumeOptionCaption(kind as String) as String
+    if kind = "unfinished" then return "Unfinished"
+    if kind = "missed_episode" then return "Skipped earlier"
+    if kind = "continue_from_last_watched" then return "Continue rewatch"
+    if kind = "next_in_series" then return "Next in series"
+    return "Start over"
+end function
+
 sub acceptResumePlan(plan as Dynamic)
     if m.top.screenState <> "detail" or m.detailGroupKind <> "series" then return
+    if plan <> invalid and plan.series_work_id = m.detailNextUpWorkId
+        m.detailResumePlan = plan
+        m.detailActions.playLabel = resumePlanButtonLabel(plan)
+    end if
     if m.detailUserMoved = true then return
     target = detailNextUpPosition(plan)
     if target = invalid then return
@@ -5768,6 +5795,62 @@ sub acceptResumePlan(plan as Dynamic)
         setDetailFocusIndex(0)
     end if
     updateSeriesEpisodeHeader()
+end sub
+
+sub openResumeChooserDialog(plan as Object)
+    m.detailResumeChooserOptions = []
+    labels = []
+    for each option in plan.options
+        m.detailResumeChooserOptions.Push(option)
+        caption = resumeOptionCaption(JsonString(option.kind))
+        epText = JsonString(option.label)
+        epTitle = JsonString(option.title)
+        if epTitle <> "" then epText = epText + " - " + epTitle
+        if option.kind = "unfinished" and option.progress_percent <> invalid and option.progress_percent > 0
+            epText = epText + " (" + option.progress_percent.ToStr().Trim() + "%)"
+        end if
+        labels.Push(caption + ": " + epText)
+        if labels.Count() >= 6 then exit for
+    end for
+    labels.Push("Cancel")
+    dialog = CreateObject("roSGNode", "Dialog")
+    dialog.title = "Resume " + JsonString(m.detailActions.workTitle)
+    dialog.message = ["Where would you like to continue?"]
+    dialog.buttons = labels
+    dialog.ObserveField("buttonSelected", "onResumeChooserOptionSelected")
+    m.top.dialog = dialog
+end sub
+
+sub onResumeChooserOptionSelected(event as Object)
+    index = event.GetData()
+    if m.top.dialog <> invalid then m.top.dialog.close = true
+    m.top.dialog = invalid
+    if m.detailResumeChooserOptions = invalid or index < 0 or index >= m.detailResumeChooserOptions.Count()
+        m.detailActions.SetFocus(true)
+        return
+    end if
+    option = m.detailResumeChooserOptions[index]
+    if m.detailNextUpWorkId <> invalid and m.detailNextUpWorkId <> ""
+        body = { kind: JsonString(option.kind), episode_id: JsonString(option.episode_id) }
+        sendApi("resumeChoice", "POST", "/api/v1/catalog/" + UrlEncode(m.detailNextUpWorkId) + "/resume-plan/choice", body, true)
+    end if
+    playResumeOption(option)
+end sub
+
+sub playResumeOption(option as Dynamic)
+    if option = invalid then return
+    mediaFileId = JsonString(option.media_file_id)
+    if mediaFileId = "" then return
+    list = flattenEpisodes(m.detailSeasons)
+    m.playbackEpisodeList = list
+    m.playbackEpisodeIndex = -1
+    for i = 0 to list.Count() - 1
+        if list[i].mediaFileId = mediaFileId
+            m.playbackEpisodeIndex = i
+            exit for
+        end if
+    end for
+    requestPlayback(mediaFileId)
 end sub
 
 ' Chapters/Similar Titles load in asynchronously after showDetail already
@@ -6503,7 +6586,11 @@ sub updateSeriesEpisodeHeader()
     m.detailActions.translation = [0, nextY + 20.33 * m.detailSynopsis.lineCount + 11 - 508.6]
     m.detailActions.layoutKind = "series"
     label = "Start"
-    if epDetail.media_file_id <> invalid and m.detailResumeIds <> invalid and m.detailResumeIds[epDetail.media_file_id] = true then label = "Resume"
+    if m.detailResumePlan <> invalid and m.detailResumePlan.series_work_id = m.detailNextUpWorkId
+        label = resumePlanButtonLabel(m.detailResumePlan)
+    else if epDetail.media_file_id <> invalid and m.detailResumeIds <> invalid and m.detailResumeIds[epDetail.media_file_id] = true
+        label = "Resume"
+    end if
     m.detailActions.playLabel = label
 end sub
 
@@ -6656,6 +6743,15 @@ sub onDetailActionSelected(event as Object)
         return
     end if
     if choice <> 0 then return
+    if m.detailGroupKind = "series" and m.detailResumePlan <> invalid and m.detailResumePlan.series_work_id = m.detailNextUpWorkId
+        if m.detailResumePlan.needs_choice = true and m.detailResumePlan.options <> invalid and m.detailResumePlan.options.Count() > 1
+            openResumeChooserDialog(m.detailResumePlan)
+            return
+        else if m.detailResumePlan.target <> invalid
+            playResumeOption(m.detailResumePlan.target)
+            return
+        end if
+    end if
     if m.detailGroupKind <> "" and m.detailFirstPlayable <> invalid
         ' Series/album Play: start the first playable episode/track with the
         ' adjacent-item list the player's Previous/Next buttons walk.

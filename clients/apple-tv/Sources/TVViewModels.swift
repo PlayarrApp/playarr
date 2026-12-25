@@ -235,6 +235,8 @@ final class TVWorkDetailViewModel {
     private(set) var cast: [Credit] = []
     /// How long a series usually takes to appear after release.
     private(set) var availabilityLag: AvailabilityLag?
+    /// The series' full smart resume plan (action, target, and any choices to offer).
+    private(set) var resumePlan: SeriesResumePlan?
     /// The episode the series' resume plan points at (the page opens focused on it).
     private(set) var resumeTarget: SeriesResumeTarget?
     private let workID: UUID
@@ -299,12 +301,30 @@ final class TVWorkDetailViewModel {
             cast = (try? await apiClient.fetchWorkCredits(id: workID).cast) ?? []
             if loaded.work.kind == .series {
                 availabilityLag = (try? await apiClient.fetchAvailabilityLag(id: workID)) ?? nil
-                resumeTarget = (try? await apiClient.fetchSeriesResumeTarget(seriesID: workID)) ?? nil
+                let plan = try? await apiClient.fetchSeriesResumePlan(seriesID: workID)
+                resumePlan = plan
+                resumeTarget = plan?.target
             }
         } catch let error as APIError {
             state = .failed(error.displayMessage)
         } catch {
             state = .failed(error.localizedDescription)
+        }
+    }
+
+    func recordResumeChoice(_ option: SeriesResumeTarget) async {
+        guard let kind = option.kind else { return }
+        if let updated = try? await apiClient.recordResumeChoice(seriesID: workID, kind: kind, episodeID: option.episodeID) {
+            resumePlan = updated
+            resumeTarget = updated.target
+        }
+    }
+
+    func clearResumeChoices() async {
+        try? await apiClient.clearResumeChoices(seriesID: workID)
+        if let updated = try? await apiClient.fetchSeriesResumePlan(seriesID: workID) {
+            resumePlan = updated
+            resumeTarget = updated.target
         }
     }
 

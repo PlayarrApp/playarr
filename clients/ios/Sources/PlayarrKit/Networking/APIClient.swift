@@ -202,6 +202,10 @@ public protocol PlayarrAPIClient: PlayarrRequestTransport {
     func fetchSeriesResumeTarget(seriesID: UUID) async throws -> SeriesResumeTarget?
     /// `GET /api/v1/catalog/{id}/resume-plan`: the action and selected episode for series detail.
     func fetchSeriesResumePlan(seriesID: UUID) async throws -> SeriesResumePlan
+    /// `POST /api/v1/catalog/{id}/resume-plan/choice`: record the viewer's picked resume option.
+    func recordResumeChoice(seriesID: UUID, kind: String, episodeID: UUID) async throws -> SeriesResumePlan
+    /// `DELETE /api/v1/catalog/{id}/resume-plan/choices`: forget every recorded Resume answer for one series.
+    func clearResumeChoices(seriesID: UUID) async throws
     /// `GET /api/v1/playback/resume-plans`: series that currently need a resume choice.
     func listResumePlans() async throws -> [SeriesResumePlan]
     /// `GET /api/v1/watchlist`.
@@ -503,6 +507,21 @@ public final class APIClient: PlayarrAPIClient, PlayarrUploadTransport {
 
     public func fetchSeriesResumePlan(seriesID: UUID) async throws -> SeriesResumePlan {
         try await get("/api/v1/catalog/\(seriesID.uuidString)/resume-plan")
+    }
+
+    public func recordResumeChoice(seriesID: UUID, kind: String, episodeID: UUID) async throws -> SeriesResumePlan {
+        try await authenticatedRequest(
+            "/api/v1/catalog/\(seriesID.uuidString)/resume-plan/choice",
+            method: "POST",
+            body: ResumeChoiceRequest(kind: kind, episodeID: episodeID)
+        )
+    }
+
+    public func clearResumeChoices(seriesID: UUID) async throws {
+        try await authenticatedRequestWithoutResponse(
+            "/api/v1/catalog/\(seriesID.uuidString)/resume-plan/choices",
+            method: "DELETE"
+        )
     }
 
     public func listResumePlans() async throws -> [SeriesResumePlan] {
@@ -1290,22 +1309,113 @@ public extension PlayarrAPIClient {
     func fetchSeriesResumePlan(seriesID: UUID) async throws -> SeriesResumePlan {
         SeriesResumePlan(target: try await fetchSeriesResumeTarget(seriesID: seriesID))
     }
+    func recordResumeChoice(seriesID: UUID, kind: String, episodeID: UUID) async throws -> SeriesResumePlan {
+        try await fetchSeriesResumePlan(seriesID: seriesID)
+    }
+    func clearResumeChoices(seriesID: UUID) async throws {}
     func listResumePlans() async throws -> [SeriesResumePlan] { [] }
     func listWatchlistItems() async throws -> [WatchlistItem] { [] }
     func listMyRequests() async throws -> [RequestSummary] { [] }
     func fetchMediaThumbnail(mediaFileID: UUID, positionMs: Int?) async throws -> Data { Data() }
 }
 
-/// The episode a series' resume plan points at (`ResumePlan.target`): what the page's Start/Resume button plays.
+/// Request body for `POST /api/v1/catalog/{id}/resume-plan/choice`.
+public struct ResumeChoiceRequest: Encodable, Sendable {
+    public let kind: String
+    public let episodeID: UUID
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case episodeID = "episode_id"
+    }
+
+    public init(kind: String, episodeID: UUID) {
+        self.kind = kind
+        self.episodeID = episodeID
+    }
+}
+
+/// An episode option in a series' resume plan (`ResumePlan.target` or `ResumePlan.options[i]`).
 public struct SeriesResumeTarget: Decodable, Sendable, Hashable {
+    public var kind: String?
     public var episodeID: UUID
     public var mediaFileID: UUID?
     public var seasonNumber: Int?
+    public var episodeNumber: Int?
+    public var episodeNumberEnd: Int?
+    public var label: String?
+    public var title: String?
+    public var positionMs: Int64?
+    public var durationMs: Int64?
+    public var progressPercent: Int?
+    public var lastWatchedAt: String?
+    public var anchorEpisodeID: UUID?
 
     enum CodingKeys: String, CodingKey {
+        case kind
         case episodeID = "episode_id"
         case mediaFileID = "media_file_id"
         case seasonNumber = "season_number"
+        case episodeNumber = "episode_number"
+        case episodeNumberEnd = "episode_number_end"
+        case label
+        case title
+        case positionMs = "position_ms"
+        case durationMs = "duration_ms"
+        case progressPercent = "progress_percent"
+        case lastWatchedAt = "last_watched_at"
+        case anchorEpisodeID = "anchor_episode_id"
+    }
+
+    public init(
+        kind: String? = nil,
+        episodeID: UUID,
+        mediaFileID: UUID? = nil,
+        seasonNumber: Int? = nil,
+        episodeNumber: Int? = nil,
+        episodeNumberEnd: Int? = nil,
+        label: String? = nil,
+        title: String? = nil,
+        positionMs: Int64? = nil,
+        durationMs: Int64? = nil,
+        progressPercent: Int? = nil,
+        lastWatchedAt: String? = nil,
+        anchorEpisodeID: UUID? = nil
+    ) {
+        self.kind = kind
+        self.episodeID = episodeID
+        self.mediaFileID = mediaFileID
+        self.seasonNumber = seasonNumber
+        self.episodeNumber = episodeNumber
+        self.episodeNumberEnd = episodeNumberEnd
+        self.label = label
+        self.title = title
+        self.positionMs = positionMs
+        self.durationMs = durationMs
+        self.progressPercent = progressPercent
+        self.lastWatchedAt = lastWatchedAt
+        self.anchorEpisodeID = anchorEpisodeID
+    }
+
+    /// Short caption describing why this option is offered in the resume chooser.
+    public var caption: String {
+        switch kind {
+        case "unfinished": return "Unfinished"
+        case "missed_episode": return "Skipped earlier"
+        case "continue_from_last_watched": return "Continue rewatch"
+        case "next_in_series": return "Next in series"
+        case "start_over": return "Start over"
+        default: return "Resume"
+        }
+    }
+
+    /// Display line combining the episode code label and optional title.
+    public var displayTitle: String {
+        let code = label ?? ""
+        if let title, !title.isEmpty {
+            return code.isEmpty ? title : "\(code) \u{00B7} \(title)"
+        }
+        return code.isEmpty ? "Episode" : code
     }
 }
 
@@ -1361,9 +1471,11 @@ public struct SeriesResumeOption: Decodable, Sendable, Hashable {
 public struct SeriesResumePlan: Decodable, Sendable {
     public var seriesWorkID: UUID?
     public var action: String?
+    public var reason: String?
     public var needsChoice: Bool?
+    public var askReasons: [String]?
     public var target: SeriesResumeTarget?
-    public var options: [SeriesResumeOption]
+    public var options: [SeriesResumeTarget]
 
     public var isStacked: Bool {
         (needsChoice ?? false) && options.count > 1
@@ -1371,31 +1483,52 @@ public struct SeriesResumePlan: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case seriesWorkID = "series_work_id"
-        case action, target, options
+        case action, reason, target, options
         case needsChoice = "needs_choice"
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        seriesWorkID = try container.decodeIfPresent(UUID.self, forKey: .seriesWorkID)
-        action = try container.decodeIfPresent(String.self, forKey: .action)
-        needsChoice = try container.decodeIfPresent(Bool.self, forKey: .needsChoice)
-        target = try container.decodeIfPresent(SeriesResumeTarget.self, forKey: .target)
-        options = try container.decodeIfPresent([SeriesResumeOption].self, forKey: .options) ?? []
+        case askReasons = "ask_reasons"
     }
 
     public init(
         seriesWorkID: UUID? = nil,
         action: String? = nil,
+        reason: String? = nil,
         needsChoice: Bool? = nil,
+        askReasons: [String]? = nil,
         target: SeriesResumeTarget? = nil,
-        options: [SeriesResumeOption] = []
+        options: [SeriesResumeTarget] = []
     ) {
         self.seriesWorkID = seriesWorkID
         self.action = action
+        self.reason = reason
         self.needsChoice = needsChoice
+        self.askReasons = askReasons
         self.target = target
         self.options = options
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.seriesWorkID = try container.decodeIfPresent(UUID.self, forKey: .seriesWorkID)
+        self.action = try container.decodeIfPresent(String.self, forKey: .action)
+        self.reason = try container.decodeIfPresent(String.self, forKey: .reason)
+        self.needsChoice = try container.decodeIfPresent(Bool.self, forKey: .needsChoice)
+        self.askReasons = try container.decodeIfPresent([String].self, forKey: .askReasons)
+        self.target = try container.decodeIfPresent(SeriesResumeTarget.self, forKey: .target)
+        self.options = try container.decodeIfPresent([SeriesResumeTarget].self, forKey: .options) ?? []
+    }
+
+    /// True when the viewer must choose among multiple resume options before starting playback.
+    public var requiresChoice: Bool {
+        (needsChoice ?? false) && options.count > 1
+    }
+
+    /// Primary button label matching the web client ("Start", "Resume", or "Watch again").
+    public var buttonLabel: String {
+        switch action {
+        case .some("resume"): return "Resume"
+        case .some("restart"): return "Watch again"
+        default: return "Start"
+        }
     }
 }
 
