@@ -59,13 +59,23 @@ namespace Playarr.Xbox.ViewModels
 
         /// <summary>
         /// The web's On deck rail (<c>lib/onDeck.ts</c>): the most recently played part-watched titles, newest first,
-        /// at most ten, one per title; a series shows the episode to resume. Null when nothing is part-watched.
+        /// at most ten, one per title; a series shows the episode to resume. Series whose resume plan needs a choice
+        /// carry <see cref="Work.StackedResumePlan"/> so Home shows a stacked card and asks there.
+        /// Null when nothing is part-watched or stacked.
         /// </summary>
         private async Task<HomeRail?> LoadOnDeckAsync(Task<IList<WatchProgress>> progressTask)
         {
             try
             {
+                var plansTask = _environment.ApiClient.ListResumePlansAsync()
+                    .ContinueWith(
+                        t => t.IsCompletedSuccessfully ? t.Result : (IList<ResumePlan>)Array.Empty<ResumePlan>(),
+                        TaskScheduler.Default);
                 var progress = await progressTask;
+                var stacked = (await plansTask)
+                    .Where(plan => plan.IsStacked)
+                    .ToList();
+                var plansByWork = stacked.ToDictionary(plan => plan.SeriesWorkId);
                 var seen = new HashSet<Guid>();
                 var resumable = progress
                     .Where(p => p.State == WatchState.InProgress)
@@ -86,6 +96,7 @@ namespace Playarr.Xbox.ViewModels
                 }));
 
                 var items = new List<Work>();
+                var rowWorkIds = new HashSet<Guid>();
                 foreach (var (p, detail) in details)
                 {
                     if (detail == null)
@@ -94,12 +105,16 @@ namespace Playarr.Xbox.ViewModels
                     }
 
                     var work = detail.Work;
+                    rowWorkIds.Add(work.Id);
                     work.WatchPercent = p.DurationMs > 0 ? Math.Min(100, Math.Max(0, p.PositionMs * 100.0 / p.DurationMs)) : 0;
+                    plansByWork.TryGetValue(work.Id, out var stackedPlan);
+                    work.StackedResumePlan = stackedPlan;
                     if (work.Kind == WorkKind.Series || work.Kind == WorkKind.Site)
                     {
+                        var leadMediaFileId = stackedPlan?.Target?.MediaFileId ?? p.MediaFileId;
                         var found = detail.Children.Seasons
                             .SelectMany(season => season.Episodes.Select(e => (season, e)))
-                            .FirstOrDefault(x => x.e.MediaFileId == p.MediaFileId);
+                            .FirstOrDefault(x => x.e.MediaFileId == leadMediaFileId);
                         if (found.e == null)
                         {
                             continue;
@@ -109,6 +124,44 @@ namespace Playarr.Xbox.ViewModels
                         work.OnDeckSeason = found.season.Season.SeasonNumber;
                     }
 
+                    items.Add(work);
+                }
+
+                // Series that need a choice but have no part-watched episode still belong on deck.
+                var planOnly = stacked
+                    .Where(plan => !rowWorkIds.Contains(plan.SeriesWorkId))
+                    .Take(Math.Max(0, 10 - items.Count))
+                    .ToList();
+                var planOnlyDetails = await Task.WhenAll(planOnly.Select(async plan =>
+                {
+                    try
+                    {
+                        return (plan, detail: await _environment.ApiClient.GetWorkAsync(plan.SeriesWorkId));
+                    }
+                    catch (Exception)
+                    {
+                        return (plan, detail: (WorkDetail?)null);
+                    }
+                }));
+                foreach (var (plan, detail) in planOnlyDetails)
+                {
+                    if (detail == null || plan.Target == null)
+                    {
+                        continue;
+                    }
+
+                    var found = detail.Children.Seasons
+                        .SelectMany(season => season.Episodes.Select(e => (season, e)))
+                        .FirstOrDefault(x => x.e.MediaFileId == plan.Target.MediaFileId);
+                    if (found.e == null)
+                    {
+                        continue;
+                    }
+
+                    var work = detail.Work;
+                    work.OnDeckEpisode = found.e.Episode;
+                    work.OnDeckSeason = found.season.Season.SeasonNumber;
+                    work.StackedResumePlan = plan;
                     items.Add(work);
                 }
 

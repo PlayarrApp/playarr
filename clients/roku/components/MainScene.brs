@@ -896,6 +896,8 @@ sub onApiResult(event as Object)
         settingsRefresh()
     else if action = "watchProgress"
         acceptWatchProgress(result.data)
+    else if action = "homeResumePlans"
+        acceptHomeResumePlans(result.data)
     else if action = "homeWorkDetail"
         acceptHomeWorkDetail(result.data)
     else if action = "homeHeroDetail"
@@ -1208,6 +1210,10 @@ sub handleApiFailure(action as String, result as Object)
     if action = "watchProgress"
         m.homeWorkQueue = []
         finishContinueWatching()
+        return
+    else if action = "homeResumePlans"
+        m.homeStackedPlans = {}
+        processNextHomeWork()
         return
     else if action = "homeWorkDetail"
         m.pendingHomeProgress = invalid
@@ -4388,6 +4394,41 @@ sub acceptWatchProgress(data as Dynamic)
         end if
     end for
     m.homeWorkQueue = queue
+    m.homeStackedPlans = {}
+    sendApi("homeResumePlans", "GET", "/api/v1/playback/resume-plans", invalid, true)
+end sub
+
+function isStackedPlan(plan as Dynamic) as Boolean
+    if plan = invalid then return false
+    if plan.needs_choice <> true then return false
+    if plan.options = invalid or GetInterface(plan.options, "ifArray") = invalid then return false
+    return plan.options.Count() > 1
+end function
+
+sub acceptHomeResumePlans(data as Dynamic)
+    stacked = {}
+    if data <> invalid and GetInterface(data, "ifArray") <> invalid
+        for each plan in data
+            if isStackedPlan(plan) and plan.series_work_id <> invalid
+                stacked[plan.series_work_id] = plan
+            end if
+        end for
+    end if
+    m.homeStackedPlans = stacked
+    seen = {}
+    for each row in m.homeWorkQueue
+        if row.work_id <> invalid then seen[row.work_id] = true
+    end for
+    for each seriesId in stacked
+        if m.homeWorkQueue.Count() >= 10 then exit for
+        if seen[seriesId] = invalid
+            plan = stacked[seriesId]
+            targetFile = ""
+            if plan.target <> invalid and plan.target.media_file_id <> invalid then targetFile = plan.target.media_file_id
+            m.homeWorkQueue.Push({ work_id: seriesId, media_file_id: targetFile, state: "part_watched" })
+            seen[seriesId] = true
+        end if
+    end for
     processNextHomeWork()
 end sub
 
@@ -4455,13 +4496,29 @@ sub acceptHomeWorkDetail(data as Object)
         kind = work.kind
         mediaFileId = ""
         if progress <> invalid and progress.media_file_id <> invalid then mediaFileId = progress.media_file_id
+        stackedPlan = invalid
+        if m.homeStackedPlans <> invalid and work.id <> invalid then stackedPlan = m.homeStackedPlans[work.id]
+        if stackedPlan <> invalid
+            work.stackCount = stackedPlan.options.Count()
+            if stackedPlan.target <> invalid and stackedPlan.target.media_file_id <> invalid and stackedPlan.target.media_file_id <> ""
+                mediaFileId = stackedPlan.target.media_file_id
+            end if
+        end if
         accept = false
         if isEpisodicKind(kind)
             ' Web On deck: an episodic title shows the episode the progress row points at (its title, season and episode).
             episode = findOnDeckEpisode(data, mediaFileId)
             if episode <> invalid
                 work.onDeckTitle = episode.title
-                work.onDeckSubtitle = work.title + " · S" + episode.season + " E" + episode.number
+                if stackedPlan <> invalid
+                    work.onDeckSubtitle = stackedPlan.options.Count().ToStr() + " ways to continue"
+                else
+                    work.onDeckSubtitle = work.title + " · S" + episode.season + " E" + episode.number
+                end if
+                work.onDeckMediaFileId = mediaFileId
+                accept = true
+            else if stackedPlan <> invalid
+                work.onDeckSubtitle = stackedPlan.options.Count().ToStr() + " ways to continue"
                 work.onDeckMediaFileId = mediaFileId
                 accept = true
             end if

@@ -263,6 +263,8 @@ namespace Playarr.Xbox.Views
                 }
             }
 
+            var stackedPlan = work.StackedResumePlan;
+            var isStacked = stackedPlan != null && stackedPlan.IsStacked;
             if (work.WatchPercent is { } percent)
             {
                 // .tv-watch-progress: a 3 px line along the bottom edge in the brand colour on a 20 % white track.
@@ -270,7 +272,7 @@ namespace Playarr.Xbox.Views
                 track.Children.Add(new Border { Width = System.Math.Max(3, width * percent / 100), HorizontalAlignment = HorizontalAlignment.Left, Background = (Brush)Application.Current.Resources["PlayarrBrand"] });
                 art.Children.Add(track);
             }
-            else if (work.ShowUnwatched)
+            else if (work.ShowUnwatched && !isStacked)
             {
                 // .tv-watch-unseen: a brand dot with a white ring in the top right corner.
                 var dot = new Border
@@ -291,6 +293,28 @@ namespace Playarr.Xbox.Views
                 art.Children.Add(dot);
             }
 
+            if (isStacked && stackedPlan != null)
+            {
+                var badge = new Border
+                {
+                    Margin = new Thickness(8, 8, 0, 0),
+                    Padding = new Thickness(9, 3, 9, 3),
+                    CornerRadius = new CornerRadius(999),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(184, 8, 8, 10)),
+                    IsHitTestVisible = false,
+                    Child = new TextBlock
+                    {
+                        Text = Playarr.Core.Localization.Lang.T("pages.home.resumeOptions", "count", stackedPlan.Options.Count.ToString()),
+                        FontSize = 9,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = new SolidColorBrush(Windows.UI.Colors.White),
+                    },
+                };
+                art.Children.Add(badge);
+            }
+
             var root = new StackPanel { Width = width, Spacing = 0, Tag = work.Id };
             if (!caption)
             {
@@ -306,6 +330,11 @@ namespace Playarr.Xbox.Views
             root.MinHeight = root.MaxHeight = root.Height;
 
             root.Children.Add(RestingShadow(width, height));
+            if (isStacked)
+            {
+                root.Children.Add(StackLayers(width, height));
+            }
+
             root.Children.Add(art);
             root.Children.Add(new TextBlock
             {
@@ -354,6 +383,32 @@ namespace Playarr.Xbox.Views
         /// Web's resting card shadow (<c>--card-shadow-rest</c>: 0 10px 20px at 14 %, 0 3px 8px at 10 %) as stacked
         /// rounded layers on a zero-size canvas before the art, so it paints beneath the card and moves nothing.
         /// </summary>
+        private static Canvas StackLayers(double width, double height)
+        {
+            var canvas = new Canvas { Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
+            var far = new Border
+            {
+                Width = System.Math.Max(0, width - 32),
+                Height = height,
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(34, 56, 38, 33)),
+            };
+            Canvas.SetLeft(far, 16);
+            Canvas.SetTop(far, -6);
+            canvas.Children.Add(far);
+            var near = new Border
+            {
+                Width = System.Math.Max(0, width - 16),
+                Height = height,
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(62, 56, 38, 33)),
+            };
+            Canvas.SetLeft(near, 8);
+            Canvas.SetTop(near, -3);
+            canvas.Children.Add(near);
+            return canvas;
+        }
+
         private static Canvas RestingShadow(double width, double height)
         {
             var canvas = new Canvas { Width = 0, Height = 0, HorizontalAlignment = HorizontalAlignment.Left, IsHitTestVisible = false };
