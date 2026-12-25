@@ -306,7 +306,7 @@ namespace Playarr.Xbox.Views
                     IsHitTestVisible = false,
                     Child = new TextBlock
                     {
-                        Text = Playarr.Core.Localization.Lang.T("pages.home.resumeOptions", ("count", stackedPlan.Options.Count)),
+                        Text = Playarr.Core.Localization.Lang.T("pages.home.resumeOptions", "count", stackedPlan.Options.Count.ToString()),
                         FontSize = 9,
                         FontWeight = FontWeights.SemiBold,
                         Foreground = new SolidColorBrush(Windows.UI.Colors.White),

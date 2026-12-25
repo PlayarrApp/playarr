@@ -488,7 +488,7 @@ export async function getContinueWatching(): Promise<ApiResult<ContinueWatchingE
         media_file_id: target !== undefined && target !== null ? target.media_file_id : '',
         position_ms: target !== undefined && target !== null ? target.position_ms : 0,
         duration_ms: target !== undefined && target !== null ? target.duration_ms : 0,
-        status: 'part_watched',
+        state: 'part_watched',
         updated_at: '',
       };
       const entry: ContinueWatchingEntry = {

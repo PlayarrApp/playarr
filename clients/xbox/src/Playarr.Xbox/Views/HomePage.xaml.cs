@@ -337,9 +337,14 @@ namespace Playarr.Xbox.Views
                         // Recording is best effort; the pick still plays.
                     }
 
+                    if (picked.MediaFileId is not { } mediaFileId)
+                    {
+                        return;
+                    }
+
                     long? resumeMs = picked.PositionMs > 0 ? picked.PositionMs : null;
                     var title = string.IsNullOrEmpty(picked.Label) ? work.Title : $"{work.Title} \u00b7 {picked.Label}";
-                    App.Navigation.Navigate(typeof(PlayerPage), new PlayerNavigationParameter(picked.MediaFileId, resumePositionMs: resumeMs, title: title, workId: work.Id));
+                    App.Navigation.Navigate(typeof(PlayerPage), new PlayerNavigationParameter(mediaFileId, resumePositionMs: resumeMs, title: title, workId: work.Id));
                 };
                 body.Children.Add(button);
             }

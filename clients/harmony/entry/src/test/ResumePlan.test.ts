@@ -6,9 +6,9 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isStackedPlan } from '../main/ets/core/ResumePlan.ts';
-import { playbackResumePlansUrl } from '../main/ets/core/Endpoints.ts';
-import type { ResumeOption, ResumePlan } from '../main/ets/core/Types/ResumePlan.ts';
+import { isStackedPlan } from '../main/ets/core/ResumePlan';
+import { playbackResumePlansUrl } from '../main/ets/core/Endpoints';
+import type { ResumeOption, ResumePlan } from '../main/ets/core/Types/ResumePlan';
 
 function option(episodeId: string, label: string): ResumeOption {
   return {
