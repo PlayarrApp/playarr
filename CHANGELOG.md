@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Native clients (Android, iOS, tvOS, Roku, Fire TV): a public IPv4 server address or port-less relay hostname now tries HTTPS port 443 first, falls back to port 8484 when 443 does not answer, remembers the working port, and preserves explicitly typed ports verbatim (`mo-wm67sq`, `2.9930`).
 - **Fire TV and Xbox:** QR sign-in on Fire TV now retries transient network errors and HTTP 408/429/5xx responses silently with exponential backoff (2 s doubling to 30 s), matching Web and Android without showing an error banner until a non-transient failure occurs; Xbox already had silent backoff retry in `QrPairingFlow` and now has an explicit backoff-schedule regression test (`mo-bgt8lr`, `14.773`).
 - Android: remove the unused `AvailabilityLagNone` ("No availability data yet") localisation key and guard against it in `PlayarrCalendarStringsTest`, aligning all native clients with the web series page behaviour (`mo-c8y770`, `3.9922`). tvOS (#590), Android rendering (#602), Roku (#844), and iOS (#1082) already hide the availability lag line when there are no samples.
 - Mac player: opens focused on the "video playback surface" and follows the web D-pad order from it (Left Play, Right Subtitles, Up Seek); the seek bar is a focus target.

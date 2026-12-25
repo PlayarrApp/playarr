@@ -1,1 +1,0 @@
-- Native clients (Android, iOS, tvOS, Roku, Fire TV): a public IPv4 server address or port-less relay hostname now tries HTTPS port 443 first, falls back to port 8484 when 443 does not answer, remembers the working port, and preserves explicitly typed ports verbatim (`mo-wm67sq`, `2.9930`).
