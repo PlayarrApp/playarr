@@ -169,6 +169,54 @@ public final class AppEnvironment {
         await refreshCurrentAvatar()
     }
 
+    /// Adopts the server discovered through hosted device-link pairing,
+    /// stores the resulting session, and refreshes the active profile.
+    public func completeDeviceLinkSignIn(
+        serverURL: URL,
+        serverURLs: [String],
+        token: TokenResponse
+    ) async throws {
+        if serverURL != serverBaseURL {
+            prepareServerForSignIn(serverURL)
+        }
+        let normalisedGroup = Self.distinctNormalisedServerURLs(
+            primary: serverURL.absoluteString,
+            others: serverURLs
+        )
+        if !normalisedGroup.isEmpty {
+            await serverGroupStore.remember(
+                KnownServerGroup(
+                    servers: normalisedGroup.map { KnownServer(url: $0) },
+                    lastGoodURL: serverURL.absoluteString
+                )
+            )
+        }
+        try await setSession(
+            accessToken: token.accessToken,
+            refreshToken: token.refreshToken,
+            tokenType: token.tokenType,
+            expiresIn: token.expiresIn
+        )
+        currentUserName = nil
+        currentUsername = nil
+        currentUserID = JWTClaims.subject(ofAccessToken: token.accessToken)
+        await refreshCurrentProfileName()
+        await refreshCurrentAvatar()
+    }
+
+    private static func distinctNormalisedServerURLs(primary: String, others: [String]) -> [String] {
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for raw in [primary] + others {
+            guard let url = try? LoginServerURL.normalise(raw) else { continue }
+            let key = url.absoluteString
+            if seen.insert(key).inserted {
+                ordered.append(key)
+            }
+        }
+        return ordered
+    }
+
     func prepareServerForSignIn(_ url: URL) {
         guard url != serverBaseURL else { return }
         currentUsername = nil
