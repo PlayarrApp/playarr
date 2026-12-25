@@ -1040,6 +1040,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Added household blocked, remaining-time badge, and guardian approval request parity across Apple TV (`TVAppEnvironment`, `TVHouseholdView`, `TVRootView`), Fire TV (`HouseholdRemainingBadge` in `AppShellNavigator`), Roku (`householdRemainingMinutes` and approval request error/success state in `Pages.brs`/`MainScene.brs`), HarmonyOS (`core/Household.ts`, `data/HouseholdRepository.ets`, `design/components/HouseholdOverlay.ets`, `pages/Index.ets`), and Xbox (`Playarr.Core/Models/Household.cs`, `IPlayarrApiClient`, `XboxAppEnvironment`) with unit tests (mo-y02m3q, 31.111).
 - Added viewer self-service (`DELETE /api/v1/playback/resume-plans/choices`) and admin per-profile (`DELETE /api/v1/admin/users/{id}/resume-choices`) endpoints to forget recorded Start/Resume answers ("ask again") across all series, plus a matching Player settings control across Web and native clients (Android, iOS, Apple TV, Fire TV, Xbox, HarmonyOS, Roku) with English, Thai and Japanese strings (`mo-3w8l9n`, `27.417`).
 - Add clear-language-filter parity actions in Apple TV, Xbox, and Harmony library filter drawers to match web, iOS, Fire TV, and Roku (`mo-0zuqrs`, `29.184`).
 - Add unit tests for `/api/v1/catalog/languages` and `audio_lang`/`subtitle_lang` browse query parameters in Xbox (`LanguageFiltersTests.cs`) and Roku (`test_contract.py`).
