@@ -145,6 +145,13 @@ public protocol PlayerEngine: AnyObject {
     func stopPictureInPicture()
 }
 
+@MainActor
+public extension PlayerEngine {
+    var isPictureInPicturePossible: Bool { false }
+    func startPictureInPicture() -> Bool { false }
+    func stopPictureInPicture() {}
+}
+
 /// AVFoundation/AVKit-backed `PlayerEngine`. Owns a single `AVPlayer` and
 /// republishes its KVO/notification-based state as both `Combine`
 /// publishers and `@Observable`-tracked properties, so SwiftUI view models
