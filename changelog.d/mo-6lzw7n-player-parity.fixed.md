@@ -1,0 +1,1 @@
+- Align native player parity for reveal-only first input (Roku, Xbox, HarmonyOS), minimum 0.05 Mbps floor on Original bitrate labels (Roku, Xbox), and iOS `AVPictureInPictureController` layer/minimise wiring (mo-6lzw7n, 20.473).

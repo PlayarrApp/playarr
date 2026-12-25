@@ -10,16 +10,23 @@ import UIKit
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer?
     var fillsScreen = false
+    var onLayerReady: ((AVPlayerLayer?) -> Void)?
 
     func makeUIView(context: Context) -> PlayerLayerUIView {
         let view = PlayerLayerUIView()
         view.backgroundColor = .black
+        onLayerReady?(view.playerLayer)
         return view
     }
 
     func updateUIView(_ view: PlayerLayerUIView, context: Context) {
         if view.playerLayer.player !== player { view.playerLayer.player = player }
         view.playerLayer.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect
+        onLayerReady?(view.playerLayer)
+    }
+
+    static func dismantleUIView(_ view: PlayerLayerUIView, coordinator: ()) {
+        view.playerLayer.player = nil
     }
 }
 

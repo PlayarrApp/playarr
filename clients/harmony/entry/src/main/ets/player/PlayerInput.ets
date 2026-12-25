@@ -185,3 +185,12 @@ export function nextSeekTargetMs(currentPositionMs: number, durationMs: number, 
   }
   return clampSeekTargetMs(currentPositionMs, durationMs);
 }
+
+/**
+ * Confirm/OK on the player stage only reveals hidden controls; it toggles
+ * playback only when the controls were already visible (dedicated play/pause
+ * media keys always toggle regardless).
+ */
+export function shouldToggleOnConfirm(controlsVisible: boolean): boolean {
+  return controlsVisible;
+}
