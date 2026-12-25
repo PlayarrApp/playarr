@@ -208,8 +208,8 @@ describe('<LinkScreen>', () => {
     expect(mockNavigationReset).toHaveBeenCalledWith({index: 0, routes: [{name: ROUTES.profiles}]});
   }, 10_000);
 
-  it('shows a retry control after a failed request, and starts over when it is pressed', async () => {
-    const fetch = jest.fn(async () => new Response(null, {status: 503}));
+  it('shows a retry control after a non-transient failure, and starts over when it is pressed', async () => {
+    const fetch = jest.fn(async () => new Response(null, {status: 400}));
     globalThis.fetch = fetch as unknown as typeof originalFetch;
 
     let tree!: renderer.ReactTestRenderer;
@@ -235,6 +235,71 @@ describe('<LinkScreen>', () => {
     });
 
     expect(fetch.mock.calls.length).toBeGreaterThan(callsBeforeRetry);
+  });
+
+  it('retries transient network errors silently with backoff instead of showing an error', async () => {
+    jest.useFakeTimers();
+    try {
+      let codeAttempts = 0;
+      const fetch = jest.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : (input as Request).url;
+        if (url === 'https://playarr.app/api/link/code') {
+          codeAttempts += 1;
+          if (codeAttempts === 1) throw new TypeError('Network request failed');
+          if (codeAttempts === 2) return new Response(null, {status: 503});
+          return new Response(
+            JSON.stringify({
+              device_code: 'hosted-secret',
+              user_code: 'ABCD-2345',
+              verification_uri: 'https://playarr.app/link',
+              verification_uri_complete: 'https://playarr.app/link?user_code=ABCD-2345',
+              expires_in: 600,
+              interval: 60,
+            }),
+            {status: 200}
+          );
+        }
+        return new Response(null, {status: 202});
+      });
+      globalThis.fetch = fetch as unknown as typeof originalFetch;
+
+      let tree!: renderer.ReactTestRenderer;
+      await act(async () => {
+        tree = renderer.create(
+          <ApiClientProvider>
+            <LinkScreen />
+          </ApiClientProvider>
+        );
+        await flush();
+      });
+
+      expect(codeAttempts).toBe(1);
+      expect(tree.root.findAllByProps({accessibilityRole: 'button'})).toHaveLength(0);
+
+      await act(async () => {
+        jest.advanceTimersByTime(2000);
+        await flush();
+      });
+      expect(codeAttempts).toBe(2);
+      expect(tree.root.findAllByProps({accessibilityRole: 'button'})).toHaveLength(0);
+
+      await act(async () => {
+        jest.advanceTimersByTime(4000);
+        await flush();
+      });
+      expect(codeAttempts).toBe(3);
+      expect(tree.root.findAllByProps({accessibilityRole: 'button'})).toHaveLength(0);
+      const userCode = tree.root.findAll(
+        (node) => typeof node.props.children === 'string' && node.props.children === 'ABCD-2345'
+      );
+      expect(userCode.length).toBeGreaterThan(0);
+
+      await act(async () => {
+        tree.unmount();
+      });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('renews an expired code on its own instead of showing an error', async () => {
