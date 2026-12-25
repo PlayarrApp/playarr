@@ -1040,6 +1040,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Show server-negotiated dub tracks with consistent language, codec, and channel-layout labels in the audio picker across Apple TV, iOS, HarmonyOS, and Xbox, and renegotiate playback when selecting a dub track on Apple TV (`mo-iy9mui`, `30.196`).
 - Clients (iOS, Apple TV, Harmony, Xbox and Roku): add `/api/v1/events` live event subscriptions with SSE frame parsing, `Last-Event-ID` cursor resume, jittered 1–30 s reconnect backoff, unsupported-server detection, invalidation mapping and foreground/sign-in lifecycle wiring; Roku documents its `roUrlTransfer` streaming limitation and runs the 60 s TV fallback poll (`mo-1f0deg`, `26.276`).
 - Android (mobile and TV): verify PIN-protected saved profiles via `/api/v1/users/profiles/{id}/verify-pin` before locking or leaving the current profile, reusing the verified PIN to unlock lease-gated sessions when needed (`mo-lcwdms`, `31.110`).
 - Android (mobile and TV): auto-focus and support Done submission in the profile PIN prompt, add the lock indicator to mobile PIN-locked avatars, and keep the remaining-time pill refreshed while ensuring the household blocked screen covers navigation chrome (`mo-lcwdms`, `31.110`).
