@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Align native player parity for reveal-only first input (Roku, Xbox, HarmonyOS), minimum 0.05 Mbps floor on Original bitrate labels (Roku, Xbox), and iOS `AVPictureInPictureController` layer/minimise wiring (mo-6lzw7n, 20.473).
 - Harden refresh-token rotation against apps killed mid-refresh (`mo-jksjfo`, `2.10080`):
   - **Roku**: verify both `refresh_token` and `access_token` read back from the registry in `SaveTokens` (returning a boolean) and persist before adopting the rotated pair in memory in `acceptTokenResponse`.
   - **Web / tv-web / Fire TV**: persist to `localStorage` before updating `memoryFallback` or notifying `PlayarrAndroidMobile.syncSession` in `TokenStore.set` and `clear`, so storage write failures never adopt unpersisted tokens.
