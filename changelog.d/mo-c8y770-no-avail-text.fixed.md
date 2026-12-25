@@ -1,1 +1,0 @@
-- Android: remove the unused `AvailabilityLagNone` ("No availability data yet") localisation key and guard against it in `PlayarrCalendarStringsTest`, aligning all native clients with the web series page behaviour (`mo-c8y770`, `3.9922`). tvOS (#590), Android rendering (#602), Roku (#844), and iOS (#1082) already hide the availability lag line when there are no samples.

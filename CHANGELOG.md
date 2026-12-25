@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Android: remove the unused `AvailabilityLagNone` ("No availability data yet") localisation key and guard against it in `PlayarrCalendarStringsTest`, aligning all native clients with the web series page behaviour (`mo-c8y770`, `3.9922`). tvOS (#590), Android rendering (#602), Roku (#844), and iOS (#1082) already hide the availability lag line when there are no samples.
 - Mac player: opens focused on the "video playback surface" and follows the web D-pad order from it (Left Play, Right Subtitles, Up Seek); the seek bar is a focus target.
 - Apple TV and Mac parity runs disable SwiftUI animations so a capture never catches a fade or slide part-way (glyph edges differed by one level between two identical runs).
 - Apple TV: the parity layout measurement leaves the screen as it found it. The focused item keeps no focus platter (a frozen search page has no text field), and the nav icons and profile avatar are rasterised once instead of re-drawn by a live Canvas, so the saved frame and the layout describe one render.
