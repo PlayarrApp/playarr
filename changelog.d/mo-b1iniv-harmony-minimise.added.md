@@ -1,1 +1,0 @@
-- Harmony TV player: wired the Minimise button next to Close to shrink active playback into a floating corner mini-player overlay that persists across page navigation with D-pad/click actions to restore full-screen playback or stop (mo-b1iniv, 20.10112).
