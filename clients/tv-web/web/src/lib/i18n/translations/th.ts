@@ -821,6 +821,12 @@ export const th: Translations = {
   "settings.playerPreferences.statusReady": "จะเลือก {{language}} โดยอัตโนมัติเมื่อมีให้ใช้งาน",
   "settings.playerPreferences.toastDefaultsSaved": "บันทึกค่าเริ่มต้นการเล่นในอุปกรณ์นี้แล้ว",
   "settings.playerPreferences.toastSaved": "บันทึกการตั้งค่าเครื่องเล่นแล้ว",
+  "settings.playerPreferences.resumeAnswersTitle": "คำถามการดูต่อ",
+  "settings.playerPreferences.resumeAnswersDescription": "ล้างคำตอบเริ่ม/ดูต่อที่บันทึกไว้ทั้งหมดในทุกซีรีส์ เพื่อให้ Playarr ถามอีกครั้งเมื่อจำเป็น",
+  "settings.playerPreferences.resumeAnswersAction": "ล้างคำตอบการดูต่อที่บันทึกไว้",
+  "settings.playerPreferences.resumeAnswersDone": "ล้างคำตอบการดูต่อแล้ว Playarr จะถามอีกครั้ง",
+  "settings.playerPreferences.resumeAnswersDoneCount": "ล้างคำตอบการดูต่อที่บันทึกไว้ {{count}} รายการแล้ว",
+  "settings.playerPreferences.resumeAnswersError": "ไม่สามารถล้างคำตอบการดูต่อได้ ({{message}})",
 
   "settings.profileLock.documentTitle": "การล็อกโปรไฟล์ - การตั้งค่า",
   "settings.profileLock.errorFourDigits": "กรุณาป้อนตัวเลข 4 หลักเท่านั้น",

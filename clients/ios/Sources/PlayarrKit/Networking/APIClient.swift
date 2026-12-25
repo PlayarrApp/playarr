@@ -229,6 +229,8 @@ public protocol PlayarrAPIClient: PlayarrRequestTransport {
     func reorderPlaylistItems(playlistID: UUID, body: ReorderPlaylistItemsRequest) async throws -> [PlaylistItem]
     func getPlayerPreferences() async throws -> PlayerPreferences
     func updatePlayerPreferences(_ body: PlayerPreferences) async throws -> PlayerPreferences
+    /// `DELETE /api/v1/playback/resume-plans/choices` -- forget every recorded Resume answer for this profile.
+    func clearAllResumeChoices() async throws
     func getProfileAvatar() async throws -> ProfileAvatarSetting
     func updateProfileAvatar(_ body: UpdateProfileAvatarRequest) async throws -> ProfileAvatarSetting
     func getProfilePinSetting() async throws -> ProfilePinSetting
@@ -308,6 +310,7 @@ public extension PlayarrAPIClient {
     func reorderPlaylistItems(playlistID: UUID, body: ReorderPlaylistItemsRequest) async throws -> [PlaylistItem] { throw APIError.http(status: 501, body: nil, rawBody: nil) }
     func getPlayerPreferences() async throws -> PlayerPreferences { PlayerPreferences(preferredAudioLanguage: "en") }
     func updatePlayerPreferences(_ body: PlayerPreferences) async throws -> PlayerPreferences { body }
+    func clearAllResumeChoices() async throws {}
     func getProfileAvatar() async throws -> ProfileAvatarSetting { ProfileAvatarSetting(preference: nil) }
     func updateProfileAvatar(_ body: UpdateProfileAvatarRequest) async throws -> ProfileAvatarSetting { ProfileAvatarSetting(preference: body.preference) }
     func getProfilePinSetting() async throws -> ProfilePinSetting { ProfilePinSetting(pinLocked: false) }
@@ -584,6 +587,11 @@ public final class APIClient: PlayarrAPIClient, PlayarrUploadTransport {
 
     public func updatePlayerPreferences(_ body: PlayerPreferences) async throws -> PlayerPreferences {
         try await authenticatedRequest("/api/v1/users/me/player-preferences", method: "PATCH", body: body)
+    }
+
+    /// `DELETE /api/v1/playback/resume-plans/choices` -- forget every recorded Resume answer for this profile.
+    public func clearAllResumeChoices() async throws {
+        try await authenticatedRequestWithoutResponse("/api/v1/playback/resume-plans/choices", method: "DELETE")
     }
 
     public func getProfileAvatar() async throws -> ProfileAvatarSetting {

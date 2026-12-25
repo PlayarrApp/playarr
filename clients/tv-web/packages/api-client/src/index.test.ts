@@ -46,6 +46,8 @@ describe("ApiClient resume plan", () => {
       const url = new URL(request.url);
       seen.push(`${request.method} ${url.pathname}`);
       if (request.method === "POST") choiceBody = await request.json();
+      if (url.pathname === "/api/v1/playback/resume-plans/choices") return jsonResponse(200, { removed: 4 });
+      if (url.pathname === "/api/v1/admin/users/u1/resume-choices") return jsonResponse(200, { removed: 3 });
       if (request.method === "DELETE") return jsonResponse(200, { removed: 2 });
       if (url.pathname === "/api/v1/playback/resume-plans") return jsonResponse(200, [plan]);
       return jsonResponse(200, plan);
@@ -60,11 +62,15 @@ describe("ApiClient resume plan", () => {
     await client.recordResumeChoice("s1", { kind: "missed_episode", episode_id: "e1" });
     expect(choiceBody).toEqual({ kind: "missed_episode", episode_id: "e1" });
     expect(await client.clearResumeChoices("s1")).toEqual({ removed: 2 });
+    expect(await client.clearAllResumeChoices()).toEqual({ removed: 4 });
+    expect(await client.adminClearUserResumeChoices("u1")).toEqual({ removed: 3 });
     expect(await client.listResumePlans()).toHaveLength(1);
     expect(seen).toEqual([
       "GET /api/v1/catalog/s1/resume-plan",
       "POST /api/v1/catalog/s1/resume-plan/choice",
       "DELETE /api/v1/catalog/s1/resume-plan/choices",
+      "DELETE /api/v1/playback/resume-plans/choices",
+      "DELETE /api/v1/admin/users/u1/resume-choices",
       "GET /api/v1/playback/resume-plans",
     ]);
   });

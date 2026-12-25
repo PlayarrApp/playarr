@@ -363,6 +363,10 @@ interface PlayarrApi {
     @DELETE("api/v1/catalog/{id}/resume-plan/choices")
     suspend fun clearResumeChoices(@Path("id") seriesWorkId: String): ResumeClearResponse
 
+    /** `DELETE /api/v1/playback/resume-plans/choices` -- forget every recorded answer for this viewer across all series. */
+    @DELETE("api/v1/playback/resume-plans/choices")
+    suspend fun clearAllResumeChoices(): ResumeClearResponse
+
     /** `GET /api/v1/playback/resume-plans` -- plans for series with history, newest first (Home). */
     @GET("api/v1/playback/resume-plans")
     suspend fun listResumePlans(): List<ResumePlan>

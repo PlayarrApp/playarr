@@ -1420,6 +1420,22 @@ internal enum class PlayarrString(
     ),
     SettingsPlayerForceOff("Off", "ปิด", "オフ"),
     SettingsPlayerForceOn("On", "เปิด", "オン"),
+    SettingsPlayerResumeAnswersTitle("Resume prompts", "คำถามการดูต่อ", "再開の確認"),
+    SettingsPlayerResumeAnswersDescription(
+        "Forget every recorded Start/Resume answer across all series so Playarr asks again when needed.",
+        "ล้างคำตอบเริ่ม/ดูต่อที่บันทึกไว้ทั้งหมดในทุกซีรีส์ เพื่อให้ Playarr ถามอีกครั้งเมื่อจำเป็น",
+        "すべてのシリーズで保存された開始・再開の選択をリセットし、必要なときに再度確認します。",
+    ),
+    SettingsPlayerResumeAnswersAction(
+        "Forget recorded resume answers",
+        "ล้างคำตอบการดูต่อที่บันทึกไว้",
+        "保存された再開の選択をリセット",
+    ),
+    SettingsPlayerResumeAnswersDone(
+        "Resume answers cleared. Playarr will ask again.",
+        "ล้างคำตอบการดูต่อแล้ว Playarr จะถามอีกครั้ง",
+        "再開の選択をリセットしました。次回から再び確認します。",
+    ),
     SettingsPlayerDeviceNote(
         "Quality and subtitle defaults are saved on this device. Audio language follows your profile.",
         "คุณภาพและคำบรรยายจะบันทึกในอุปกรณ์นี้ ภาษาเสียงจะบันทึกในโปรไฟล์ของคุณ",

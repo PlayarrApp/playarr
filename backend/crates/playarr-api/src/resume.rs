@@ -6,7 +6,9 @@
 //!
 //! * `GET    /api/v1/catalog/{id}/resume-plan`          -- the plan for one series.
 //! * `POST   /api/v1/catalog/{id}/resume-plan/choice`   -- record which option was picked.
-//! * `DELETE /api/v1/catalog/{id}/resume-plan/choices`  -- forget every recorded answer.
+//! * `DELETE /api/v1/catalog/{id}/resume-plan/choices`  -- forget every recorded answer for one series.
+//! * `DELETE /api/v1/playback/resume-plans/choices`     -- forget every recorded answer for the signed-in viewer.
+//! * `DELETE /api/v1/admin/users/{id}/resume-choices`   -- admin: forget every recorded answer for a profile.
 //! * `GET    /api/v1/playback/resume-plans`             -- plans for series with history (Home).
 
 use std::collections::HashMap;
@@ -23,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::auth_extractor::CatalogViewer;
+use crate::auth_extractor::{AdminUser, CatalogViewer};
 use crate::error::ApiError;
 use crate::AppState;
 
@@ -321,6 +323,57 @@ pub async fn clear_resume_choices_handler(
         .resume_dismissals
         .clear_for_series(viewer.user_id, id)
         .await?;
+    Ok(Json(ResumeClearResponse { removed }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/playback/resume-plans/choices",
+    tag = "playback",
+    responses(
+        (status = 200, description = "Every recorded Resume answer for the signed-in viewer was forgotten", body = ResumeClearResponse),
+        (status = 401, description = "Missing or invalid access token"),
+        (status = 403, description = "Caller has neither Playarr streaming access nor admin access")
+    )
+)]
+pub async fn clear_all_resume_choices_handler(
+    State(state): State<AppState>,
+    viewer: CatalogViewer,
+) -> Result<Json<ResumeClearResponse>, ApiError> {
+    if state.static_mode {
+        return Ok(Json(ResumeClearResponse { removed: 0 }));
+    }
+    let removed = state
+        .resume_dismissals
+        .clear_for_user(viewer.user_id)
+        .await?;
+    Ok(Json(ResumeClearResponse { removed }))
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/users/{id}/resume-choices",
+    tag = "users",
+    params(("id" = Uuid, Path, description = "Target user profile id")),
+    responses(
+        (status = 200, description = "Every recorded Resume answer for the target profile was forgotten", body = ResumeClearResponse),
+        (status = 401, description = "Missing or invalid access token"),
+        (status = 403, description = "Caller is not an admin"),
+        (status = 404, description = "No user with this id")
+    )
+)]
+pub async fn admin_clear_user_resume_choices_handler(
+    State(state): State<AppState>,
+    _admin: AdminUser,
+    Path(id): Path<Uuid>,
+) -> Result<Json<ResumeClearResponse>, ApiError> {
+    if state.user_repo.find_by_id(id).await?.is_none() {
+        return Err(ApiError::not_found(format!("user {id} not found")));
+    }
+    if state.static_mode {
+        return Ok(Json(ResumeClearResponse { removed: 0 }));
+    }
+    let removed = state.resume_dismissals.clear_for_user(id).await?;
     Ok(Json(ResumeClearResponse { removed }))
 }
 
@@ -757,5 +810,106 @@ mod tests {
         assert_eq!(plans[0].series_work_id, s.id);
         assert_eq!(plans[0].reason, ResumeReason::ResumeUnfinished);
         let _ = state;
+    }
+
+    #[tokio::test]
+    async fn viewer_can_clear_all_own_resume_choices() {
+        let (router, state, s, token) = setup(&[(1, 4), (2, 3)]).await;
+        let other = Uuid::new_v4();
+        seed_streaming_user_with_library_allow(&state, other, vec![s.source]).await;
+        let other_token = mint_access_token(&state, other);
+        for t in [&token, &other_token] {
+            for e in 2..=4 {
+                watch(&router, t, s.eps[&(1, e)].1, 1_800_000).await;
+            }
+            watch(&router, t, s.eps[&(2, 1)].1, 1_800_000).await;
+            call(
+                &router,
+                "POST",
+                &format!("/api/v1/catalog/{}/resume-plan/choice", s.id),
+                t,
+                Some(serde_json::json!({"kind": "next_in_series", "episode_id": s.eps[&(2, 2)].0})),
+            )
+            .await;
+        }
+        let uri = format!("/api/v1/catalog/{}/resume-plan", s.id);
+        assert!(!plan_of(call(&router, "GET", &uri, &token, None).await.1).needs_choice);
+        assert!(!plan_of(call(&router, "GET", &uri, &other_token, None).await.1).needs_choice);
+
+        let (status, json) = call(
+            &router,
+            "DELETE",
+            "/api/v1/playback/resume-plans/choices",
+            &token,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["removed"], 2);
+        assert!(plan_of(call(&router, "GET", &uri, &token, None).await.1).needs_choice);
+        // Other viewer's answers are untouched.
+        assert!(!plan_of(call(&router, "GET", &uri, &other_token, None).await.1).needs_choice);
+    }
+
+    #[tokio::test]
+    async fn admin_can_clear_target_user_resume_choices_and_non_admin_is_forbidden() {
+        let (router, state, s, viewer_token) = setup(&[(1, 4), (2, 3)]).await;
+        let admin = Uuid::new_v4();
+        crate::test_support::seed_admin_user(&state, admin).await;
+        let admin_token = mint_access_token(&state, admin);
+
+        let target = Uuid::new_v4();
+        seed_streaming_user_with_library_allow(&state, target, vec![s.source]).await;
+        let target_token = mint_access_token(&state, target);
+
+        for e in 2..=4 {
+            watch(&router, &target_token, s.eps[&(1, e)].1, 1_800_000).await;
+        }
+        watch(&router, &target_token, s.eps[&(2, 1)].1, 1_800_000).await;
+        let uri = format!("/api/v1/catalog/{}/resume-plan", s.id);
+        call(
+            &router,
+            "POST",
+            &format!("{uri}/choice"),
+            &target_token,
+            Some(serde_json::json!({"kind": "next_in_series", "episode_id": s.eps[&(2, 2)].0})),
+        )
+        .await;
+        assert!(!plan_of(call(&router, "GET", &uri, &target_token, None).await.1).needs_choice);
+
+        // Non-admin is forbidden.
+        let (status, _) = call(
+            &router,
+            "DELETE",
+            &format!("/api/v1/admin/users/{target}/resume-choices"),
+            &viewer_token,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Unknown user is 404.
+        let (status, _) = call(
+            &router,
+            "DELETE",
+            &format!("/api/v1/admin/users/{}/resume-choices", Uuid::new_v4()),
+            &admin_token,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+
+        // Admin clears target user's choices.
+        let (status, json) = call(
+            &router,
+            "DELETE",
+            &format!("/api/v1/admin/users/{target}/resume-choices"),
+            &admin_token,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(json["removed"], 2);
+        assert!(plan_of(call(&router, "GET", &uri, &target_token, None).await.1).needs_choice);
     }
 }

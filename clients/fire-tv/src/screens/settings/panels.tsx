@@ -310,6 +310,8 @@ export function PlayerPanel(): React.ReactElement {
   const {t} = useLanguage();
   const [defaults, setDefaults] = useState<PlayerDefaults>(readPlayerDefaults);
   const [audio, setAudio] = useState<string>('en');
+  const [resumeResetState, setResumeResetState] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
+  const [resumeResetError, setResumeResetError] = useState<string>('');
   const requestRef = useRef(0);
   useEffect(() => {
     let cancelled = false;
@@ -340,6 +342,18 @@ export function PlayerPanel(): React.ReactElement {
     },
     [client]
   );
+  const forgetResumeAnswers = useCallback(() => {
+    if (resumeResetState === 'saving') return;
+    setResumeResetState('saving');
+    setResumeResetError('');
+    client
+      .clearAllResumeChoices()
+      .then(() => setResumeResetState('done'))
+      .catch((error: unknown) => {
+        setResumeResetState('error');
+        setResumeResetError(error instanceof ApiError ? error.message : String(error));
+      });
+  }, [client, resumeResetState]);
   const levels = ['low', 'medium', 'high'] as const;
   const levelLabel = {low: t('quality.level.low'), medium: t('quality.level.medium'), high: t('quality.level.high')};
   const tierLabel = {sd: t('quality.tier.sd'), hd: t('quality.tier.hd'), fhd: t('quality.tier.fhd'), uhd: t('quality.tier.uhd')};
@@ -488,6 +502,37 @@ export function PlayerPanel(): React.ReactElement {
             />
           </React.Fragment>
         ))}
+        <Gap h={28} />
+        <Divider />
+        <Gap h={24} />
+        <SectionTitle>{t('settings.playerPreferences.resumeAnswersTitle')}</SectionTitle>
+        <Gap h={5.2} />
+        <T size={13.12} weight={400} lh={20.3} color={colour.inkMuted}>
+          {t('settings.playerPreferences.resumeAnswersDescription')}
+        </T>
+        <Gap h={14} />
+        <Segmented
+          accessibilityLabel={t('settings.playerPreferences.resumeAnswersAction')}
+          w={420}
+          value={resumeResetState === 'saving' ? 'busy' : 'action'}
+          options={[{id: 'action', label: t('settings.playerPreferences.resumeAnswersAction')}]}
+          onChange={forgetResumeAnswers}
+        />
+        {resumeResetState === 'done' ? (
+          <>
+            <Gap h={10} />
+            <T size={13.12} weight={400} lh={20.3} color={colour.inkSoft}>
+              {t('settings.playerPreferences.resumeAnswersDone')}
+            </T>
+          </>
+        ) : resumeResetState === 'error' ? (
+          <>
+            <Gap h={10} />
+            <T size={13.12} weight={400} lh={20.3} color={colour.danger}>
+              {t('settings.playerPreferences.resumeAnswersError', {message: resumeResetError})}
+            </T>
+          </>
+        ) : null}
       </Box>
     </ScrollView>
   );

@@ -3047,6 +3047,10 @@ internal class ParitySettingsViewModel @Inject constructor(
     fun savePlayerLanguage(language: String) = update(PlayarrString.SettingsPlayerSaved) {
         api.updatePlayerPreferences(UpdatePlayerPreferencesRequest(language))
     }
+
+    fun forgetAllResumeAnswers() = update(PlayarrString.SettingsPlayerResumeAnswersDone) {
+        api.clearAllResumeChoices()
+    }
     fun savePin(pin: String?, onSuccess: () -> Unit = {}) = viewModelScope.launch {
         if (_pinBusy.value) return@launch
         val success = when {
@@ -3738,6 +3742,16 @@ private fun SettingsSectionContent(
                     cells = true,
                 ) { forceAudio = it; forceSettings.audio = it }
                 Text(playarrString(PlayarrString.SettingsPlayerForceDirectAudioDescription), color = WebInkMuted, fontSize = 10.sp)
+                PlayerDefaultHeading(
+                    playarrString(PlayarrString.SettingsPlayerResumeAnswersTitle),
+                    playarrString(PlayarrString.SettingsPlayerResumeAnswersDescription),
+                    divider = true,
+                )
+                TvOutlinedPill(
+                    playarrString(PlayarrString.SettingsPlayerResumeAnswersAction),
+                    onClick = { viewModel.forgetAllResumeAnswers() },
+                    height = 44,
+                )
                 Text(
                     playarrString(PlayarrString.SettingsPlayerDeviceNote),
                     color = WebInkMuted,

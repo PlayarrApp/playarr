@@ -819,6 +819,12 @@ export const ja: Translations = {
   "settings.playerPreferences.statusReady": "{{language}}が利用可能な場合に選択されます。",
   "settings.playerPreferences.toastDefaultsSaved": "再生の初期設定をこの端末に保存しました。",
   "settings.playerPreferences.toastSaved": "プレイヤーの設定を保存しました。",
+  "settings.playerPreferences.resumeAnswersTitle": "再開の確認",
+  "settings.playerPreferences.resumeAnswersDescription": "すべてのシリーズで保存された開始・再開の選択をリセットし、必要なときに再度確認します。",
+  "settings.playerPreferences.resumeAnswersAction": "保存された再開の選択をリセット",
+  "settings.playerPreferences.resumeAnswersDone": "再開の選択をリセットしました。次回から再び確認します。",
+  "settings.playerPreferences.resumeAnswersDoneCount": "{{count}}件の再開の選択をリセットしました。",
+  "settings.playerPreferences.resumeAnswersError": "再開の選択をリセットできませんでした({{message}})。",
 
   "settings.profileLock.documentTitle": "プロフィールロック - 設定",
   "settings.profileLock.errorFourDigits": "4桁の数字を入力してください。",

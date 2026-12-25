@@ -18,6 +18,7 @@ import { SelectField, themeChoices } from '../design/components/SelectField';
 import type { AudioLanguage } from '../core/AudioLanguages';
 import { AUDIO_LANGUAGES, normaliseAudioLanguage, audioLanguageLabel } from '../core/AudioLanguages';
 import { getPlayerPreferences, updatePlayerPreferences, getProfilePinSetting, updateProfilePinSetting } from '../data/ProfileRepository';
+import { clearAllResumeChoices } from '../data/CatalogRepository';
 import type { Choice } from '../design/components/ChoiceSegments';
 
 import { getServerDirectory, saveThemeChoice, loadPlayerDefaults, savePlayerDefault, loadAppearance, saveAppearance, savedLanguageChoice, saveLanguageChoice, deviceLanguageTag } from '../AppContainer';
@@ -146,6 +147,8 @@ export struct SettingsScreen {
   @State private subtitleMode: string = 'off';
   @State private subtitleLanguage: string = 'en';
   @State private audioError: string = '';
+  @State private resumeResetStatus: string = 'idle';
+  @State private resumeResetError: string = '';
   /** Profile lock: 'loading', 'ready', 'saving', 'saved' or an error message in `lockError`. */
   @State private lockStatus: string = 'loading';
   @State private pinLocked: boolean = false;
@@ -441,6 +444,34 @@ export struct SettingsScreen {
         Text(this.audioStatusText()).fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
           .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
           .fontColor(toResourceColor(this.audioStatus === 'error' ? activeColors().danger : activeColors().inkSoft))
+        this.panelHeading(
+          t('settings.playerPreferences.resumeAnswersTitle', 'Resume prompts'),
+          t('settings.playerPreferences.resumeAnswersDescription', 'Forget every recorded Start/Resume answer across all series so Playarr asks again when needed.')
+        )
+        Button(t('settings.playerPreferences.resumeAnswersAction', 'Forget recorded resume answers'))
+          .fontFamily(nunitoAt(700, tv(PANEL_TEXT_SIZE)))
+          .fontSize(tv(PANEL_TEXT_SIZE))
+          .fontColor(toResourceColor(activeColors().ink))
+          .backgroundColor(toResourceColor(activeColors().surfaceSoft))
+          .border({ width: tv(1), color: toResourceColorWithAlpha(activeColors().line, 0.24) })
+          .borderRadius(tv(10))
+          .height(tv(48))
+          .padding({ left: tv(20), right: tv(20) })
+          .enabled(this.resumeResetStatus !== 'saving')
+          .onClick((): void => {
+            void this.forgetResumeAnswers();
+          })
+        if (this.resumeResetStatus === 'done') {
+          Text(t('settings.playerPreferences.resumeAnswersDone', 'Resume answers cleared. Playarr will ask again.'))
+            .fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+            .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
+            .fontColor(toResourceColor(activeColors().inkSoft))
+        } else if (this.resumeResetStatus === 'error') {
+          Text(t('settings.playerPreferences.resumeAnswersError', 'Could not clear recorded resume answers ({{message}}).').replace('{{message}}', this.resumeResetError))
+            .fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
+            .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
+            .fontColor(toResourceColor(activeColors().danger))
+        }
         Text('Quality and subtitle defaults are saved on this device. Audio language follows your profile.').fontFamily(nunitoAt(400, tv(PANEL_TEXT_SIZE)))
           .fontSize(tv(PANEL_TEXT_SIZE)).lineHeight(webLineHeight(tv(PANEL_TEXT_SIZE))).halfLeading(true)
           .fontColor(toResourceColor(activeColors().inkMuted))
@@ -452,6 +483,24 @@ export struct SettingsScreen {
     .height(isTvMetrics() ? tv(1080 - PANEL_TOP) : '100%')
     .scrollBar(BarState.Off)
     .align(Alignment.TopStart)
+  }
+
+  private async forgetResumeAnswers(): Promise<void> {
+    if (this.resumeResetStatus === 'saving') {
+      return;
+    }
+    this.resumeResetStatus = 'saving';
+    this.resumeResetError = '';
+    const result = await clearAllResumeChoices();
+    if (result.kind === 'ok') {
+      this.resumeResetStatus = 'done';
+    } else if (result.kind === 'network_failure') {
+      this.resumeResetStatus = 'error';
+      this.resumeResetError = result.message;
+    } else {
+      this.resumeResetStatus = 'error';
+      this.resumeResetError = String(result.status);
+    }
   }
 
   /** Web's Profile lock: a label, a four-digit PIN field with Set PIN / Replace, the lock status and Remove PIN. */

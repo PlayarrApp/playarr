@@ -439,6 +439,11 @@ struct SettingsView: View {
             offOnRow("Force direct video", isOn: $forceDirectVideo)
             offOnRow("Force direct audio", isOn: $forceDirectAudio)
         }
+        settingsCard(title: "Resume prompts", description: "Forget every recorded Start/Resume answer across all series so Playarr asks again when needed.") {
+            Button("Forget recorded resume answers") { forgetResumeAnswers() }
+                .parityButtonStyle(PlayarrPrimaryButtonStyle())
+                .disabled(busy)
+        }
         }
     }
 
@@ -587,6 +592,17 @@ struct SettingsView: View {
         Task {
             do { _ = try await environment.apiClient.updatePlayerPreferences(PlayerPreferences(preferredAudioLanguage: value)); statusMessage = "Player defaults saved" }
             catch { show(error) }
+        }
+    }
+
+    private func forgetResumeAnswers() {
+        busy = true
+        Task {
+            do {
+                try await environment.apiClient.clearAllResumeChoices()
+                statusMessage = "Resume answers cleared. Playarr will ask again."
+            } catch { show(error) }
+            busy = false
         }
     }
 

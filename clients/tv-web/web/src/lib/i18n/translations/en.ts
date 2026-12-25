@@ -914,6 +914,14 @@ export const en = {
   "settings.playerPreferences.title": "Player",
   "settings.playerPreferences.toastDefaultsSaved": "Playback defaults saved on this device.",
   "settings.playerPreferences.toastSaved": "Player preference saved.",
+  "settings.playerPreferences.resumeAnswersTitle": "Resume prompts",
+  "settings.playerPreferences.resumeAnswersDescription":
+    "Forget every recorded Start/Resume answer across all series so Playarr asks again when needed.",
+  "settings.playerPreferences.resumeAnswersAction": "Forget recorded resume answers",
+  "settings.playerPreferences.resumeAnswersDone": "Resume answers cleared. Playarr will ask again.",
+  "settings.playerPreferences.resumeAnswersDoneCount": "Cleared {{count}} recorded resume answers.",
+  "settings.playerPreferences.resumeAnswersError":
+    "Could not clear recorded resume answers ({{message}}).",
   "settings.profileLock.description": "Require a four-digit PIN before switching to {{name}}.",
   "settings.profileLock.documentTitle": "Profile lock - Settings",
   "settings.profileLock.errorFourDigits": "Enter exactly four digits.",

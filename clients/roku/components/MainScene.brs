@@ -871,6 +871,8 @@ sub onApiResult(event as Object)
         acceptPlaylistItemWork(result.data)
     else if action = "playerPrefs" or action = "playerPrefsSave"
         acceptPlayerPreferences(result.data)
+    else if action = "resumeChoicesClearAll"
+        m.settingsDetail.text = "Resume answers cleared. Playarr will ask again."
     else if action = "profilePin" or action = "profilePinSave"
         acceptProfilePinSetting(result.data)
     else if action = "watchlist" or action = "requests" or action = "calendar" or action = "railPrefs"
@@ -1081,7 +1083,10 @@ sub handleApiFailure(action as String, result as Object)
     ' of the settings screen -- a failed fetch leaves the "Loading…" detail
     ' text in place (still invalid, so the next section revisit retries) and
     ' a failed save just leaves the previous preferred_audio_language shown.
-    if action = "playerPrefs" or action = "playerPrefsSave"
+    if action = "playerPrefs" or action = "playerPrefsSave" or action = "resumeChoicesClearAll"
+        if action = "resumeChoicesClearAll"
+            m.settingsDetail.text = "Could not clear recorded resume answers."
+        end if
         return
     end if
 
@@ -2544,6 +2549,7 @@ sub renderPlayerSettings()
         if m.audioLanguageCodes[i] = m.preferredAudioLanguage then text += "  •  Current"
         labels.Push(text)
     end for
+    labels.Push("Forget recorded resume answers")
     setListContent(m.settingsActionList, labels)
 end sub
 
@@ -2674,6 +2680,8 @@ sub onSettingsActionSelected(event as Object)
     else if m.settingsSectionIndex = 3
         if index >= 0 and index < m.audioLanguageCodes.Count()
             saveAudioLanguage(m.audioLanguageCodes[index])
+        else if index = m.audioLanguageCodes.Count()
+            clearAllResumeChoices()
         end if
     else if m.settingsSectionIndex = 4
         if index = 0 then openServerDialog()
@@ -2695,6 +2703,10 @@ sub saveAudioLanguage(code as String)
     sendApi("playerPrefsSave", "PATCH", "/api/v1/users/me/player-preferences", {
         preferred_audio_language: code
     }, true)
+end sub
+
+sub clearAllResumeChoices()
+    sendApi("resumeChoicesClearAll", "DELETE", "/api/v1/playback/resume-plans/choices", invalid, true)
 end sub
 
 sub acceptPlayerPreferences(data as Object)
