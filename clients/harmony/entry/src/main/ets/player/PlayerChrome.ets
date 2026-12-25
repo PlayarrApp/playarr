@@ -447,6 +447,10 @@ export struct PlayerChrome {
   onOpenQuality: () => void = () => {};
   /** Info: the title and stream facts drawer (TV). */
   onOpenInfo: () => void = () => {};
+  /** Cast ("Play on another device"): opens the device picker or active session controls. */
+  @Prop castConnected: boolean = false;
+  @Prop castDeviceName: string = '';
+  onOpenCast: () => void = () => {};
   /** Previous and next in the session's queue (TV). */
   @Prop canPrevious: boolean = false;
   @Prop canNext: boolean = false;
@@ -790,7 +794,14 @@ export struct PlayerChrome {
             })
           }
           this.tvIcon($r('app.media.player_info'), this.onOpenInfo, true, 'Info and playback health')
-          this.tvIcon($r('app.media.player_cast'), (): void => {}, true, 'Play on another device')
+          this.tvIcon(
+            $r('app.media.player_cast'),
+            this.onOpenCast,
+            true,
+            this.castConnected && this.castDeviceName.length > 0
+              ? 'Playing on ' + this.castDeviceName
+              : t('remote.playOn.title', 'Play on another device')
+          )
           this.tvIcon($r('app.media.player_fullscreen'), (): void => {}, true, 'Enter fullscreen')
         }
         .width('100%')
@@ -936,7 +947,17 @@ export struct PlayerChrome {
         this.onOpenQuality();
       })
       this.phoneButton('Info and playback health', $r('app.media.player_info'), 20, this.onOpenInfo, false, 135, 722)
-      this.phoneButton('Play on another device', $r('app.media.player_cast'), 20, (): void => {}, false, 181, 722)
+      this.phoneButton(
+        this.castConnected && this.castDeviceName.length > 0
+          ? 'Playing on ' + this.castDeviceName
+          : t('remote.playOn.title', 'Play on another device'),
+        $r('app.media.player_cast'),
+        20,
+        this.onOpenCast,
+        false,
+        181,
+        722
+      )
       this.phoneButton('Enter fullscreen', $r('app.media.player_fullscreen'), 20, (): void => {}, false, 227, 722)
     }
     .width('100%')
