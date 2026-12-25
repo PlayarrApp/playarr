@@ -41,6 +41,46 @@ namespace Playarr.Core.Remote
         Task<RemoteOutcome> ExecuteAsync(string kind, JObject args);
     }
 
+    /// <summary>Builds the advertised remote capability list, keeping unsupported roles hidden.</summary>
+    public static class RemoteCapabilityAdvertiser
+    {
+        public static string[] Advertised(
+            bool canNavigate,
+            bool canText,
+            bool canControlPlayback,
+            bool canInput,
+            bool canHandOff)
+        {
+            var list = new List<string>();
+            if (canNavigate)
+            {
+                list.Add("navigate");
+            }
+
+            if (canText)
+            {
+                list.Add("text");
+            }
+
+            if (canControlPlayback)
+            {
+                list.Add("playback");
+            }
+
+            if (canInput)
+            {
+                list.Add("input");
+            }
+
+            if (canHandOff)
+            {
+                list.Add("handoff");
+            }
+
+            return list.ToArray();
+        }
+    }
+
     /// <summary>
     /// Makes this device a phone-remote target (the web's <c>RemoteTargetHost</c>): registers, long-polls the inbox and hands
     /// pairing requests and commands to the handlers. Handoff offers are answered "unsupported"; push (SSE) is not used, long polling
@@ -163,6 +203,10 @@ namespace Playarr.Core.Remote
                         break;
                     case "command":
                         outcome = await _handlers.ExecuteAsync((string?)payload["kind"] ?? string.Empty, payload["args"] as JObject ?? new JObject()).ConfigureAwait(false);
+                        break;
+                    case "handoff_offer":
+                    case "handoff_stop":
+                        outcome = RemoteOutcome.Unsupported("handoff not supported");
                         break;
                     default:
                         outcome = RemoteOutcome.Unsupported("unknown event");

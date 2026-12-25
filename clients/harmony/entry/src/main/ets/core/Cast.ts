@@ -117,6 +117,40 @@ export function emptyCastState(): CastState {
   };
 }
 
+export interface HarmonyRemoteCapabilityFlags {
+  canNavigate: boolean;
+  canText: boolean;
+  canControlPlayback: boolean;
+  canInput: boolean;
+  canHandOff: boolean;
+}
+
+/** Returns only the remote capabilities this Harmony device can honour. */
+export function advertiseHarmonyCapabilities(flags: HarmonyRemoteCapabilityFlags): string[] {
+  const out: string[] = [];
+  if (flags.canNavigate) {
+    out.push('navigate');
+  }
+  if (flags.canText) {
+    out.push('text');
+  }
+  if (flags.canControlPlayback) {
+    out.push('playback');
+  }
+  if (flags.canInput) {
+    out.push('input');
+  }
+  if (flags.canHandOff) {
+    out.push('handoff');
+  }
+  return out;
+}
+
+/** True when the given remote role is present in the advertised capability list. */
+export function isSupportedRemoteRole(capabilities: string[], role: string): boolean {
+  return capabilities.indexOf(role) !== -1;
+}
+
 /** Keeps online non-self targets that advertise the `handoff` capability. */
 export function filterCastTargets(targets: RemoteTarget[]): RemoteTarget[] {
   const out: RemoteTarget[] = [];

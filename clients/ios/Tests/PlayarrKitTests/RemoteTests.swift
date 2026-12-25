@@ -119,4 +119,43 @@ final class RemoteTests: XCTestCase {
         XCTAssertEqual(status.status, "failed")
         XCTAssertEqual(transport.calls[0].path, "/api/v1/remote/commands/c1")
     }
+
+    func testRegisterTargetIncludesFingerprintWhenProvided() async throws {
+        let transport = StubTransport { _ in
+            Data(#"{"device_id":"d1","name":"Phone","platform":"ios","capabilities":["navigate"],"online":true,"is_self":true}"#.utf8)
+        }
+        _ = try await RemoteClient(transport: transport).registerTarget(
+            name: "Phone",
+            platform: "ios",
+            capabilities: [RemoteCapability.navigate],
+            fingerprint: "fp-ios-1"
+        )
+        XCTAssertEqual(transport.calls[0].method, "PUT")
+        XCTAssertEqual(transport.calls[0].path, "/api/v1/remote/target")
+        XCTAssertTrue((transport.calls[0].body ?? "").contains(#""fingerprint":"fp-ios-1""#))
+    }
+
+    func testHandoffEndpointsAndDTOsMatchServerContract() async throws {
+        let sample = Data(#"{"id":"h1","status":"pending","source_device_id":"d1","destination_device_id":"d2","media_file_id":"m1","work_id":"w1","snapshot":{"position_ms":12000,"duration_ms":60000,"paused":false,"audio_language":"eng"},"acked_position_ms":null,"position_drift_ms":null,"failure_reason":null,"created_ms":100,"expires_ms":60100,"completed_ms":null}"#.utf8)
+        let transport = StubTransport { _ in sample }
+        let client = RemoteClient(transport: transport)
+        let request = CreateRemoteHandoffRequest(
+            requestKey: "rk-1",
+            sourceDeviceID: "d1",
+            destinationDeviceID: "d2",
+            mediaFileID: "m1",
+            snapshot: RemotePlaybackSnapshot(positionMs: 12_000, durationMs: 60_000, paused: false, audioLanguage: "eng")
+        )
+        let created = try await client.createHandoff(request)
+        XCTAssertEqual(created.id, "h1")
+        XCTAssertEqual(created.snapshot.positionMs, 12_000)
+        _ = try await client.getHandoff(id: "h1", wait: 20)
+        _ = try await client.ackHandoff(id: "h1", status: "playing", positionMs: 12_400)
+        _ = try await client.cancelHandoff(id: "h1")
+        XCTAssertEqual(transport.calls[0].path, "/api/v1/remote/handoffs")
+        XCTAssertEqual(transport.calls[1].path, "/api/v1/remote/handoffs/h1")
+        XCTAssertEqual(transport.calls[1].query, ["wait=20"])
+        XCTAssertEqual(transport.calls[2].path, "/api/v1/remote/handoffs/h1/ack")
+        XCTAssertEqual(transport.calls[3].path, "/api/v1/remote/handoffs/h1/cancel")
+    }
 }

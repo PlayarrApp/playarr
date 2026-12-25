@@ -37,7 +37,7 @@ export function registerRemoteTarget(
     platform: platform,
     capabilities: capabilities,
   };
-  return getPlayarrClient().postJson<RegisterRemoteTargetRequest, RemoteTarget>(
+  return getPlayarrClient().putJson<RegisterRemoteTargetRequest, RemoteTarget>(
     remoteTargetUrl(),
     body
   );
