@@ -13,6 +13,10 @@ struct LoginView: View {
     @State private var errorMessage: String?
     @State private var languageMenuOpen = false
     @State private var showingSignup = false
+    @State private var qrLogin: QRLoginViewModel
+    @State private var qrSecondsRemaining = QRLoginViewModel.maxDisplayedLifetimeSeconds
+    @State private var copiedLink = false
+    @State private var copiedCode = false
     @AppStorage("com.playarr.ios.language") private var language = "system"
     @FocusState private var focusedField: Field?
 
@@ -22,9 +26,17 @@ struct LoginView: View {
         self.environment = environment
         self.onBack = onBack
         _serverURL = State(initialValue: environment.serverBaseURL.absoluteString)
+        _qrLogin = State(initialValue: QRLoginViewModel(environment: environment))
         #if DEBUG
         _showingSignup = State(initialValue: ParityLaunch.screen == "signup")
         #endif
+    }
+
+    private var activeQRDeviceCode: String? {
+        if case .awaitingApproval(let code) = qrLogin.state {
+            return code.deviceCode
+        }
+        return nil
     }
 
     var body: some View {
@@ -43,7 +55,11 @@ struct LoginView: View {
                 ScrollView {
                     VStack {
                         Spacer(minLength: 0)
-                        authPanel(width: proxy.size.width, phone: phone)
+                        if qrLogin.mode == .qr {
+                            qrAuthPanel(width: proxy.size.width, phone: phone)
+                        } else {
+                            authPanel(width: proxy.size.width, phone: phone)
+                        }
                         Spacer(minLength: 0)
                     }
                     .frame(maxWidth: .infinity)
@@ -59,6 +75,29 @@ struct LoginView: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .tint(PlayarrStyle.accent)
+        .onDisappear {
+            qrLogin.cancel()
+        }
+        .task(id: activeQRDeviceCode) {
+            guard qrLogin.mode == .qr,
+                  case .awaitingApproval(let code) = qrLogin.state else { return }
+            copiedLink = false
+            copiedCode = false
+            qrSecondsRemaining = QRLoginViewModel.displayedLifetimeSeconds(for: code)
+            while !Task.isCancelled, qrSecondsRemaining > 0 {
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled,
+                      case .awaitingApproval(let current) = qrLogin.state,
+                      current.deviceCode == code.deviceCode else { return }
+                qrSecondsRemaining -= 1
+            }
+            if !Task.isCancelled,
+               qrLogin.mode == .qr,
+               case .awaitingApproval(let current) = qrLogin.state,
+               current.deviceCode == code.deviceCode {
+                qrLogin.renew()
+            }
+        }
         .fullScreenCover(isPresented: $showingSignup) {
             SignupView(
                 environment: environment,
@@ -175,6 +214,28 @@ struct LoginView: View {
                 .opacity(isSubmitting ? 0.45 : 1)
                 .padding(.top, 24)
 
+                Button(action: {
+                    focusedField = nil
+                    copiedLink = false
+                    copiedCode = false
+                    qrLogin.showQRLogin()
+                }) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "qrcode")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("Sign in with QR code")
+                    }
+                    .font(.custom("Avenir Next", fixedSize: 11.52).weight(.bold))
+                    .foregroundStyle(PlayarrStyle.inkSoft)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(PlayarrStyle.surface.opacity(0.65), in: Capsule())
+                    .overlay { Capsule().stroke(PlayarrStyle.lineStrong, lineWidth: 1) }
+                }
+                .parityButtonStyle(.plain)
+                .disabled(isSubmitting)
+                .padding(.top, 12)
+                .accessibilityIdentifier("login.qrButton")
+
                 Button("Have an invitation? Create account") { showingSignup = true }
                     .font(.custom("Avenir Next", fixedSize: 11.5).weight(.semibold))
                     .foregroundStyle(PlayarrStyle.inkSoft)
@@ -187,6 +248,209 @@ struct LoginView: View {
         }
         .frame(maxWidth: 560)
         .multilineTextAlignment(.center)
+    }
+
+    private func qrAuthPanel(width: CGFloat, phone: Bool) -> some View {
+        let titleSize = phone
+            ? min(52, max(36, width * 0.115))
+            : min(72, max(36.8, width * 0.04))
+        let bodySize: CGFloat = phone ? 15 : 15
+        let qrSize: CGFloat = phone ? 200 : 240
+        let codeSize: CGFloat = phone ? 34 : 42
+
+        return VStack(spacing: 0) {
+            Text("WELCOME HOME")
+                .font(.custom("Avenir Next", fixedSize: 9.28).weight(.heavy))
+                .tracking(1.6704)
+                .foregroundStyle(PlayarrStyle.muted)
+                .frame(height: 13.92)
+
+            Text("Sign in to Playarr")
+                .font(.custom("Avenir Next", fixedSize: titleSize).weight(.medium))
+                .tracking(titleSize * -0.072)
+                .foregroundStyle(PlayarrStyle.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.9)
+                .frame(height: titleSize * 0.95)
+                .padding(.top, 7.2)
+
+            Text("Scan the QR code with another signed-in device, or visit the link and enter the pairing code.")
+                .font(.custom("Avenir Next", fixedSize: bodySize))
+                .foregroundStyle(PlayarrStyle.muted)
+                .multilineTextAlignment(.center)
+                .lineSpacing(bodySize * 0.45)
+                .frame(maxWidth: phone ? .infinity : 420)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 14)
+                .padding(.bottom, 24)
+
+            qrStateContent(qrSize: qrSize, codeSize: codeSize, phone: phone)
+
+            Button(action: {
+                qrLogin.showPasswordLogin()
+            }) {
+                Text("Sign in with password")
+                    .font(.custom("Avenir Next", fixedSize: 11.52).weight(.bold))
+                    .foregroundStyle(PlayarrStyle.inkSoft)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(PlayarrStyle.surface.opacity(0.65), in: Capsule())
+                    .overlay { Capsule().stroke(PlayarrStyle.lineStrong, lineWidth: 1) }
+            }
+            .parityButtonStyle(.plain)
+            .padding(.top, 24)
+            .accessibilityIdentifier("login.passwordFallbackButton")
+        }
+        .frame(maxWidth: 560)
+        .multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder
+    private func qrStateContent(qrSize: CGFloat, codeSize: CGFloat, phone: Bool) -> some View {
+        switch qrLogin.state {
+        case .idle, .requestingCode:
+            qrProgressRow("Creating a pairing code…")
+        case .renewing:
+            qrProgressRow("Refreshing pairing code…")
+        case .authorizing:
+            qrProgressRow("Signing you in…")
+        case .signedIn:
+            qrProgressRow("Signed in. Loading your library…")
+        case .awaitingApproval(let code):
+            let displayURI = QRLoginViewModel.displayedVerificationURI(for: code.verificationUri)
+            let linkTarget = URL(string: code.verificationUriComplete) ?? URL(string: displayURI)
+
+            VStack(spacing: phone ? 12 : 14) {
+                if let image = QRLoginCodeRenderer.image(for: code.verificationUriComplete) {
+                    Image(uiImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: qrSize, height: qrSize)
+                        .padding(14)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 16))
+                        .shadow(color: .black.opacity(0.22), radius: 20, y: 10)
+                        .accessibilityLabel("QR code to sign in to Playarr")
+                }
+
+                Text("Or open this link on another device")
+                    .font(.custom("Avenir Next", fixedSize: 13))
+                    .foregroundStyle(PlayarrStyle.muted)
+                    .padding(.top, 4)
+
+                HStack(spacing: 8) {
+                    if let linkTarget {
+                        Link(displayURI, destination: linkTarget)
+                            .font(.custom("Avenir Next", fixedSize: phone ? 15 : 17).weight(.bold))
+                            .foregroundStyle(PlayarrStyle.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    } else {
+                        Text(displayURI)
+                            .font(.custom("Avenir Next", fixedSize: phone ? 15 : 17).weight(.bold))
+                            .foregroundStyle(PlayarrStyle.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = code.verificationUriComplete
+                        copiedLink = true
+                    } label: {
+                        Image(systemName: copiedLink ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(copiedLink ? PlayarrStyle.accent : PlayarrStyle.inkSoft)
+                            .frame(width: 30, height: 30)
+                    }
+                    .parityButtonStyle(.plain)
+                    .accessibilityLabel(copiedLink ? "Verification link copied" : "Copy verification link")
+                }
+
+                Text("Enter this pairing code")
+                    .font(.custom("Avenir Next", fixedSize: 13))
+                    .foregroundStyle(PlayarrStyle.muted)
+                    .padding(.top, 2)
+
+                HStack(spacing: 10) {
+                    Text(code.userCode)
+                        .font(.system(size: codeSize, weight: .heavy, design: .monospaced))
+                        .tracking(codeSize * 0.1)
+                        .foregroundStyle(PlayarrStyle.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .textSelection(.enabled)
+                        .accessibilityLabel("Pairing code \(code.userCode)")
+
+                    Button {
+                        UIPasteboard.general.string = code.userCode
+                        copiedCode = true
+                    } label: {
+                        Image(systemName: copiedCode ? "checkmark" : "doc.on.doc")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(copiedCode ? PlayarrStyle.accent : PlayarrStyle.inkSoft)
+                            .frame(width: 34, height: 34)
+                    }
+                    .parityButtonStyle(.plain)
+                    .accessibilityLabel(copiedCode ? "Pairing code copied" : "Copy pairing code")
+                }
+
+                Text("Waiting for approval…")
+                    .font(.custom("Avenir Next", fixedSize: 12.5))
+                    .foregroundStyle(PlayarrStyle.muted)
+
+                Text("Refreshes in \(QRLoginViewModel.formatCountdown(qrSecondsRemaining))")
+                    .font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(PlayarrStyle.inkSoft)
+                    .accessibilityLabel("Code refreshes in \(QRLoginViewModel.formatCountdown(qrSecondsRemaining))")
+            }
+            .frame(maxWidth: .infinity)
+        case .declined:
+            VStack(spacing: 14) {
+                Text("The pairing request was declined on the other device.")
+                    .font(.custom("Avenir Next", fixedSize: 14))
+                    .foregroundStyle(PlayarrStyle.danger)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button(action: { qrLogin.renew() }) {
+                    Text("Get a new code")
+                        .font(.custom("Avenir Next", fixedSize: 11.52).weight(.heavy))
+                        .foregroundStyle(PlayarrStyle.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(PlayarrStyle.accent, in: Capsule())
+                }
+                .parityButtonStyle(.plain)
+            }
+            .frame(maxWidth: 420)
+        case .failed(let message):
+            VStack(spacing: 14) {
+                Text(message)
+                    .font(.custom("Avenir Next", fixedSize: 14))
+                    .foregroundStyle(PlayarrStyle.danger)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Button(action: { qrLogin.start() }) {
+                    Text("Try again")
+                        .font(.custom("Avenir Next", fixedSize: 11.52).weight(.heavy))
+                        .foregroundStyle(PlayarrStyle.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(PlayarrStyle.accent, in: Capsule())
+                }
+                .parityButtonStyle(.plain)
+            }
+            .frame(maxWidth: 420)
+        }
+    }
+
+    private func qrProgressRow(_ label: String) -> some View {
+        HStack(spacing: 12) {
+            ProgressView()
+                .tint(PlayarrStyle.accent)
+            Text(label)
+                .font(.custom("Avenir Next", fixedSize: 15))
+                .foregroundStyle(PlayarrStyle.muted)
+        }
+        .frame(minHeight: 160)
     }
 
     private func authLabel(_ title: String) -> some View {
@@ -237,7 +501,13 @@ struct LoginView: View {
                 .offset(x: phone ? 21 : 42.73, y: logoTop)
                 .accessibilityHidden(true)
 
-            Button(action: onBack) {
+            Button(action: {
+                if qrLogin.mode == .qr {
+                    qrLogin.showPasswordLogin()
+                } else {
+                    onBack()
+                }
+            }) {
                 Image(systemName: "arrow.left")
                     .font(.system(size: 12.8, weight: .regular))
                     .foregroundStyle(PlayarrStyle.inkSoft)
