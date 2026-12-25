@@ -122,6 +122,8 @@ import { fetchWorkArtworkByPriority, COVER_ARTWORK_PRIORITY } from '../data/Artw
 
 import { AvPlayerController } from '../player/AvPlayerController';
 import type { AvPlayerControllerCallbacks } from '../player/AvPlayerController';
+import { playerSessionStore } from '../player/PlayerSessionStore';
+import type { LivePlayerSession } from '../player/PlayerSessionStore';
 import { PlaybackSessionReporter } from '../player/PlaybackSessionReporter';
 import type { PlaybackTeardownOutcome } from '../player/PlaybackSessionReporter';
 import { PlayerChrome } from '../player/PlayerChrome';
@@ -279,11 +281,14 @@ struct Player {
   @Prop localPath: string = '';
   /** Items queued after the current one (next episodes / tracks). */
   @Prop queue: QueueItem[] = [];
+  /** True when restoring an already-running session from the corner mini-player. */
+  @Prop resumeFromMiniPlayer: boolean = false;
 
-  /** One instance for this page's whole lifetime; `attachSource` may be
-   * called on it more than once (initial load, then any renegotiation) --
-   * see this file's header comment. */
-  private readonly controller: AvPlayerController = new AvPlayerController();
+  /** One instance for this page's whole lifetime; replaced only when
+   * restoring an already-running session handed back from `playerSessionStore`. */
+  private controller: AvPlayerController = new AvPlayerController();
+  /** True once ownership of the live session moved to `playerSessionStore`. */
+  private handedOffToMiniPlayer: boolean = false;
 
   @State private phase: PlayerPhase = 'loading';
   @State private errorMessage: string = '';
@@ -389,16 +394,62 @@ struct Player {
       this.getUIContext().getFocusController().activate(true, false);
     }
 
+    if (this.resumeFromMiniPlayer) {
+      const restored = playerSessionStore.takeSessionForRestore(this.mediaFileId);
+      if (restored !== null) {
+        this.applyRestoredSession(restored);
+        this.startUiTicker();
+        if (this.isPlaying) {
+          this.startHeartbeatTimer();
+        }
+        return;
+      }
+    }
+
+    playerSessionStore.beginFullscreen(this.mediaFileId, this.workId, this.title, this.localPath);
     this.controller.setCallbacks(this.buildControllerCallbacks());
     this.startUiTicker();
     void this.loadTitle();
     void this.loadInitial();
   }
 
+  private applyRestoredSession(session: LivePlayerSession): void {
+    this.controller = session.controller;
+    this.controller.setSurfaceTeardownSuppressed(false);
+    this.controller.setCallbacks(this.buildControllerCallbacks());
+    this.reporter = session.reporter;
+    this.currentInfo = session.currentInfo;
+    this.currentWork = session.currentWork;
+    this.activeMediaFileId = session.mediaFileId;
+    this.activeWorkId = session.workId;
+    this.title = session.title;
+    this.positionMs = session.controller.getCurrentPositionMs();
+    this.durationMs = session.durationMs;
+    this.bufferedPositionMs = session.bufferedPositionMs;
+    this.isPlaying = session.isPlaying;
+    this.phase = session.phase;
+    this.hasStartedOnce = session.hasStartedOnce;
+    this.currentSourceOffsetMs = session.currentSourceOffsetMs;
+    this.absoluteDurationMs = session.absoluteDurationMs;
+    this.muted = session.muted;
+    this.selectedSubtitleId = session.selectedSubtitleId;
+    this.selectedAudioId = session.selectedAudioId;
+    this.userSubtitleChoice = session.userSubtitleChoice;
+    this.userAudioStreamIndex = session.userAudioStreamIndex;
+    this.hasTracks = session.hasTracks;
+    this.qualityLabel = session.qualityLabel;
+    this.upNext = session.upNext.slice();
+    this.history = session.history.slice();
+    this.resetEndMachine();
+  }
+
   aboutToDisappear(): void {
     this.clearUiTicker();
     this.clearEndTimer();
     void this.exitImmersiveMode();
+    if (this.handedOffToMiniPlayer) {
+      return;
+    }
     // Safety net, matching player/AvPlayerController.ets's own
     // handleSurfaceDestroyed philosophy: if this page is torn down through
     // a path that never reached handleBack/handleEndOfStream/a native
@@ -421,7 +472,7 @@ struct Player {
   onPageHide(): void {
     this.endMachine.paused = true;
     void this.exitImmersiveMode();
-    if (!this.hasExited && this.reporter !== null) {
+    if (!this.handedOffToMiniPlayer && !this.hasExited && this.reporter !== null) {
       // Backgrounded or covered: pause and save the position now.
       void this.controller.pause();
       void this.reporter.flushProgress(this.controller.getCurrentPositionMs());
@@ -829,6 +880,47 @@ struct Player {
     void this.teardownAndExit({ kind: 'stop', reason: 'user_stopped' });
   }
 
+  /** Shrinks the player to the corner mini-player while keeping playback alive. */
+  private handleMinimise(): void {
+    if (this.hasExited || this.phase === 'error' || this.endPhase !== 'playing') {
+      this.handleBack();
+      return;
+    }
+    this.clearUiTicker();
+    this.clearHeartbeatTimer();
+    this.clearEndTimer();
+    this.handedOffToMiniPlayer = true;
+    const session: LivePlayerSession = {
+      controller: this.controller,
+      reporter: this.reporter,
+      currentInfo: this.currentInfo,
+      currentWork: this.currentWork,
+      mediaFileId: this.activeMediaFileId,
+      workId: this.activeWorkId,
+      title: this.title,
+      localPath: this.localPath,
+      positionMs: this.controller.getCurrentPositionMs(),
+      durationMs: this.durationMs,
+      bufferedPositionMs: this.bufferedPositionMs,
+      isPlaying: this.isPlaying,
+      phase: this.phase,
+      hasStartedOnce: this.hasStartedOnce,
+      currentSourceOffsetMs: this.currentSourceOffsetMs,
+      absoluteDurationMs: this.absoluteDurationMs,
+      muted: this.muted,
+      selectedSubtitleId: this.selectedSubtitleId,
+      selectedAudioId: this.selectedAudioId,
+      userSubtitleChoice: this.userSubtitleChoice,
+      userAudioStreamIndex: this.userAudioStreamIndex,
+      hasTracks: this.hasTracks,
+      qualityLabel: this.qualityLabel,
+      upNext: this.upNext.slice(),
+      history: this.history.slice(),
+    };
+    playerSessionStore.enterMinimised(session);
+    popRoute(getNavStack());
+  }
+
   /** Engine ended (spec section 2): save the item as watched, then show the
    * ended card or up-next countdown instead of leaving the player. The
    * session is closed here; Replay and Play next each negotiate a new one. */
@@ -1081,6 +1173,8 @@ struct Player {
     }
     this.hasExited = true;
     this.clearHeartbeatTimer();
+    this.controller.setSurfaceTeardownSuppressed(false);
+    playerSessionStore.clearIfMatching(this.activeMediaFileId);
 
     const reporter = this.reporter;
     const positionMs = this.controller.getCurrentPositionMs();
@@ -1490,6 +1584,9 @@ struct Player {
             onBack: () => {
               this.handleBack();
             },
+            onMinimise: () => {
+              this.handleMinimise();
+            },
             canPrevious: this.canPrevious,
             canNext: this.canNext,
             onPrevious: () => {
@@ -1647,5 +1744,6 @@ export function PlayerBuilder(name: string, param: Object): void {
     startPositionMs: ((param as PlayerRouteParams).startPositionMs ?? 0),
     localPath: ((param as PlayerRouteParams).localPath ?? ''),
     queue: ((param as PlayerRouteParams).queue ?? []),
+    resumeFromMiniPlayer: ((param as PlayerRouteParams).resumeFromMiniPlayer ?? false),
   });
 }

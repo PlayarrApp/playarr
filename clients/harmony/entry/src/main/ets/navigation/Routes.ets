@@ -140,4 +140,6 @@ export interface PlayerRouteParams {
   localPath?: string;
   /** Items queued after this one (next episodes); absent or empty means a plain ended card. */
   queue?: QueueItem[];
+  /** True when restoring an already-running session from the minimised corner player. */
+  resumeFromMiniPlayer?: boolean;
 }
