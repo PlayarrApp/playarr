@@ -1,1 +1,0 @@
-- Continue Watching now shows a stacked card with a resume-options badge when `/api/v1/playback/resume-plans` reports multiple choices for a series across Fire TV, Xbox, iOS, Apple TV, HarmonyOS, and Roku (`mo-9dgtq9`, `27.416`).
