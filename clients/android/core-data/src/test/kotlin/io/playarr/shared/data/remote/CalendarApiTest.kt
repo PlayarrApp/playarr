@@ -210,7 +210,12 @@ class CalendarApiTest {
             kind = "movie",
             title = "Test Movie A",
             year = 2026,
-            externalRefs = listOf(io.playarr.shared.data.model.ExternalRef(provider = "tmdb", externalId = "603")),
+            externalRefs = listOf(
+                io.playarr.shared.data.model.ExternalRef(
+                    provider = io.playarr.shared.data.model.ExternalProvider.Tmdb,
+                    externalId = "603",
+                ),
+            ),
         )
         val resolvedBody = """
             {
