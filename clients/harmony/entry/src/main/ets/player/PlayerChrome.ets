@@ -322,13 +322,14 @@ struct PlayPauseGlyph {
 @Component
 struct ChromeButton {
   label: string = '';
-  /** The control's accessible name (it is a button), empty for none. */
-  nodeName: string = '';
+  /** The control's accessible name (it is a button), empty for none. A `@Prop`, like `isPlaying` and `active`: a plain field keeps
+   * the value the button was created with, and the track list and the play state arrive later. */
+  @Prop nodeName: string = '';
   buttonWidth: number = 44;
   buttonHeight: number = 44;
   fontSize: number = BUTTON_LABEL_FONT_SIZE;
   showGlyph: boolean = false;
-  isPlaying: boolean = false;
+  @Prop isPlaying: boolean = false;
   glyphSize: number = 24;
 
   /** Plain (non-reactive) callback fields -- functions are not observable
@@ -336,7 +337,7 @@ struct ChromeButton {
    * design system (e.g. `design/components/PosterCard.ets#onSelect`). */
   /** Web TV player: a round button with a hairline ring (the play button's ring is heavier). */
   /** False draws the button dimmed and takes it out of focus (web's disabled previous and next). */
-  active: boolean = true;
+  @Prop active: boolean = true;
   circle: boolean = false;
   ringWidth: number = 1;
   /** Phone: web's lighter circle fill and ring, and an icon in place of a text label. */

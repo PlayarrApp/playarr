@@ -1,5 +1,5 @@
 import unittest
-from layout_export import ExportError
+from layout_export import ExportError, shown
 from layout_export import export as _export
 
 
@@ -296,6 +296,10 @@ class LayoutExportTest(unittest.TestCase):
         doc = export(column([col]), "x", "dark", (360, 780, 3))
         self.assertIn("video", [e["role"] for e in doc["elements"]])
         self.assertFalse(any("placeholder text" in l for l in doc["limits"]))
+
+    def test_the_apps_play_arrow_is_reported_as_the_character_web_uses(self):
+        self.assertEqual(shown("\u25ba"), "\u25b6")
+        self.assertEqual(shown("\u25b6\ufe0e"), "\u25b6")
 
 
 if __name__ == "__main__":
