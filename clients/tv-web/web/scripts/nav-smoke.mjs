@@ -170,15 +170,26 @@ try {
     await context.close();
   }
 
-  // 4. Alphabet jump lands on the first title of the letter and focuses it.
+  // 4. Alphabet jump puts the first title of the letter at the top of the grid; focus stays on the pressed letter.
   {
     const { context, page } = await newPage("/movies");
     await page.waitForSelector("[data-library-index]");
     await page.waitForTimeout(1200);
     await page.locator(".tv-alphabet button", { hasText: /^M$/ }).click();
-    await page.waitForTimeout(2500);
-    const letter = await page.evaluate(() => document.activeElement?.getAttribute("data-library-letter") ?? null);
-    check("alphabet: jump focuses a title starting with the letter", letter === "M", `letter ${letter}`);
+    // The jump pages the list until it holds the letter; the key shows a dot while it does.
+    await page.waitForFunction(() => {
+      const top = document.querySelector(".tv-library-grid-panel").getBoundingClientRect().top;
+      const el = document.querySelector('[data-library-letter="M"]');
+      return el && Math.abs(el.getBoundingClientRect().top - top) < 400;
+    }, null, { timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const jump = await page.evaluate(() => {
+      const top = document.querySelector(".tv-library-grid-panel").getBoundingClientRect().top;
+      const first = [...document.querySelectorAll("[data-library-letter]")].find((el) => el.getBoundingClientRect().top >= top - 1);
+      return { letter: first?.dataset.libraryLetter ?? null, focused: document.activeElement?.getAttribute("data-letter") ?? null };
+    });
+    check("alphabet: jump puts the letter's first title at the top of the grid", jump.letter === "M", JSON.stringify(jump));
+    check("alphabet: focus stays on the pressed letter", jump.focused === "M", JSON.stringify(jump));
     await context.close();
   }
 

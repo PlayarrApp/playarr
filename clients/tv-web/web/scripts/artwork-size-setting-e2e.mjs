@@ -43,6 +43,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
     const measured = [];
     for (const [name, path, sel] of surfaces) {
       await page.goto(new URL(path, page.url()).href);
+      await page.locator(sel).first().waitFor({ timeout: 10_000 }).catch(() => {});
       await page.waitForTimeout(1000);
       await page.addStyleTag({ content: '[class*="-card"], [class*="-art"], [class*="search-result"] { transform: none !important; transition: none !important; }' });
       measured.push([name, await cardWidth(page, sel)]);
