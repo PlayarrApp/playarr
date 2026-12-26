@@ -3374,7 +3374,7 @@ internal fun ExperienceParitySettingsScreen(
         androidx.compose.runtime.CompositionLocalProvider(io.playarr.shared.designsystem.page.LocalPlayarrBackFocus provides (if (LocalStageScale.current != 1f) tabletBackFocus else null)) {
         PlayarrPageLayout(
             pageId = PlayarrPageId.Settings,
-            header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), onBack = onBack, backActive = true, backLabel = playarrString(PlayarrString.ProfilesSettings), backAsButton = true),
+            header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), onBack = onBack, subtitle = playarrString(section.label), backActive = true, backLabel = playarrString(PlayarrString.ProfilesSettings), backAsButton = true),
             body = PlayarrPageBody.Bleed,
         ) {
             TvSettingsBody(
@@ -4386,7 +4386,6 @@ private fun TvSettingsBody(
     connectionTest: SettingsConnectionTest,
     viewModel: ParitySettingsViewModel,
 ) {
-    val locale = LocalPlayarrLanguage.current.locale
     val entries = phoneSettingsIndex
     // Web's 88 px option rows, 128 px list top and 545 px panel start are css px (clamped at 1280): a tablet draws them at 1 / stage scale.
     val stage = LocalStageScale.current
@@ -4410,15 +4409,6 @@ private fun TvSettingsBody(
             ),
         ),
     ) {
-        // Web (#1299): the section is the page header subtitle, wrapped under the title in the page ink (not pink). The 1 px rule web draws under the title is as wide
-        // as the title; its width would have to be measured from the localised title, so it is not drawn until that measurement exists (no English-title width is assumed).
-        val ku = if (tablet) 1f / stage else 1f
-        Text(
-            playarrString(section.label).uppercase(locale),
-            color = io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.ink,
-            fontSize = if (tablet) (9.92f * ku).sp else 11.136.sp, fontWeight = FontWeight(680), letterSpacing = if (tablet) (0.045f * 9.92f * ku).sp else 0.501.sp, lineHeight = if (tablet) (14f * ku).sp else 16.704.sp, style = cssLine(),
-            modifier = Modifier.offset(x = if (tablet) (178.31f * ku).dp else 226.6.dp, y = if (tablet) (98.58f * ku).dp else 117.7.dp),
-        )
         val isAdmin by viewModel.isAdmin.collectAsState()
         LazyColumn(
             // Padding, not offset: the list must end at the screen edge so rows past it (11 sections) scroll into view.

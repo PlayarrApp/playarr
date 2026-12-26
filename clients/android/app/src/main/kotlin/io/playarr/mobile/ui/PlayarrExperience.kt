@@ -4652,7 +4652,7 @@ private fun <T> LibraryFilterChoices(
         Column(verticalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 12.dp else 12.dp)) {
             PlayarrTvDrawerHeading(title)
             Row(horizontalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 6.dp else 8.dp)) {
-                values.forEach { value -> PlayarrChoice(label(value), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) } }
+                values.forEach { value -> PlayarrChoice(cssCapitalize(label(value), language.locale), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) } }
             }
         }
         return
@@ -4663,17 +4663,21 @@ private fun <T> LibraryFilterChoices(
             LibraryFilterLabel(title)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 values.forEach { value ->
-                    PlayarrChoice(label(value), value == selected, Modifier.weight(1f).fillMaxHeight(), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
+                    PlayarrChoice(cssCapitalize(label(value), language.locale), value == selected, Modifier.weight(1f).fillMaxHeight(), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
                 }
             }
         }
+/** CSS `text-transform: capitalize`, which the web sets on every filter choice: the first letter of each word, the rest unchanged. */
+internal fun cssCapitalize(text: String, locale: java.util.Locale): String =
+    text.split(' ').joinToString(" ") { word -> word.replaceFirstChar { it.titlecase(locale) } }
+
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         LibraryFilterLabel(title)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             values.forEach { value ->
-                PlayarrChoice(label(value), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
+                PlayarrChoice(cssCapitalize(label(value), language.locale), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
             }
         }
     }
