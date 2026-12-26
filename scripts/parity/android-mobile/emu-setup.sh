@@ -10,6 +10,8 @@ for k in window_animation_scale transition_animation_scale animator_duration_sca
 # The layout exporter reads the platform ellipsis string (hidden TextUtils.getEllipsisString) and fails without it: allow the
 # debug build to call hidden APIs on this test emulator (the app stays unchanged; the string is still the platform's own).
 adb shell settings put global hidden_api_policy 1
+# A fresh image covers the first full-screen app with its own "Viewing full screen" notice: mark it as read.
+adb shell settings put secure immersive_mode_confirmations confirmed
 if [ -n "${2:-}" ]; then adb shell wm size "$2"; adb shell wm density "${3:?density}"; fi
 # The static server's artwork listener is loopback-only: calendar posters carry loopback URLs, so forward the port.
 eval "$(node "$(dirname "$0")/../parity-config.mjs" --shell)"
