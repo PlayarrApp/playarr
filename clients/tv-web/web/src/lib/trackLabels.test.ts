@@ -36,6 +36,12 @@ describe("track labels (shared with Android)", () => {
     expect(trackTitle("eng", "eng", "English")).toBeUndefined();
   });
 
+  it("does not repeat the server's composed label of an untitled track", () => {
+    expect(audioTrackLabel({ label: "eng · AAC 1.0", language: "eng", codec: "AAC", channelsCount: 1 }, "en", words)).toBe("English · AAC · Mono");
+    expect(audioTrackLabel({ label: "fra · DTS-HD MA 7.1", language: "fra", codec: "DTS-HD MA", channelsCount: 8 }, "en", words)).toBe("French · DTS-HD MA · 7.1");
+    expect(audioTrackLabel({ label: "Engineer commentary", language: "eng", codec: "AAC", channelsCount: 2 }, "en", words)).toBe("English · Engineer commentary · AAC · Stereo");
+  });
+
   it("resolves bibliographic and unknown language codes", () => {
     expect(trackLanguageName("fre", "en")).toBe("French");
     expect(trackLanguageName("deu", "en")).toBe("German");
