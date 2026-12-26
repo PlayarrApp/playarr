@@ -1,1 +1,1 @@
-- The server builds on Windows again: pausing a download for live playback uses process signals only where they exist.
+- The server builds on Windows again: pausing a download for live playback uses process signals only where they exist, and the Dolby Vision profile list names its number type, which a Windows-only dependency had made ambiguous.
