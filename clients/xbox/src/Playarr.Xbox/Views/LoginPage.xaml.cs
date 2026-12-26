@@ -252,6 +252,13 @@ namespace Playarr.Xbox.Views
         /// <summary>Design-report capture: the Sign in manually / Sign in with QR code button.</summary>
         internal void ToggleManualForTest() => ModeButton_Click(this, null!);
 
+        /// <summary>Parity runs: pairs with the server at <paramref name="address"/> directly, as typing it and pressing Connect does.</summary>
+        internal void ConnectForTest(string address)
+        {
+            ServerAddressBox.Text = address;
+            ConnectButton_Click(this, null!);
+        }
+
         private void ConnectButton_Click(object sender, RoutedEventArgs e)
         {
             _viewModel.ServerAddress = ServerAddressBox.Text;

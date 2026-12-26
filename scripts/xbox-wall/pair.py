@@ -39,25 +39,29 @@ def require_device_test_identity():
         time.sleep(2)
     sys.exit('refusing Xbox parity run: signed-in account identity was not verified')
 
-code = None
+def io(*args): subprocess.check_call([os.environ['XBOX_IO'], *args])
+
+# Manual sign-in against this server: its own code comes up on screen, so no hosted link service takes part.
 for _ in range(90):
     t = trace()
     if t.get('screen') in ('profiles', 'home'):
         require_device_test_identity()
         sys.exit(0)
-    if t.get('code'): code = t['code']; break
+    if t.get('screen') == 'pairing': break
     time.sleep(2)
-if not code: sys.exit('no pairing code on screen')
-# The app shows a hosted-link code: mint a server device code, approve it, then hand it to the link service (as the web's /link page does).
-st, out = call('POST', srv + '/api/v1/oauth/device/code', {'client_platform': 'xbox'}, tok)
-print('server code', st)
-if st != 200: sys.exit(1)
-sc = json.loads(out)
-st, _ = call('POST', srv + '/api/v1/oauth/device/authorize', {'user_code': sc['user_code']}, tok)
+else: sys.exit('the app did not reach the sign-in page')
+io('write', 'parity.do', 'manual')  # cancels the QR pairing the page starts by itself
+time.sleep(3)
+hosted_code = trace().get('code') or ''
+io('write', 'parity.do', 'connect:' + srv)
+code = None
+for _ in range(45):
+    shown = trace().get('code') or ''
+    if shown and shown != hosted_code: code = shown; break
+    time.sleep(2)
+if not code: sys.exit('no pairing code from the server on screen')
+st, _ = call('POST', srv + '/api/v1/oauth/device/authorize', {'user_code': code}, tok)
 print('server authorize', st)
-if st >= 300: sys.exit(1)
-st, _ = call('POST', 'https://playarr.app/api/link/authorize', {'user_code': code, 'server_url': srv, 'server_device_code': sc['device_code'], 'server_urls': [srv]})
-print('link authorize', st)
 if st >= 300: sys.exit(1)
 for _ in range(60):
     if trace().get('screen') == 'profiles':
