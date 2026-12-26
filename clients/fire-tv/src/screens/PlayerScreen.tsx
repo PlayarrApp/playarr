@@ -60,7 +60,8 @@ import React, {forwardRef, useCallback, useEffect, useImperativeHandle, useMemo,
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import type {PlaybackQualityOption} from '@playarr-tv/api-client';
 import type {PlaybackEventKind} from '@playarr-tv/api-client';
-import {usePlaybackInfo} from '@playarr-tv/api-client/react';
+import type {PlaybackInfo} from '@playarr-tv/api-client';
+import {useAsyncData, type AsyncState} from '@playarr-tv/api-client/react';
 import {TokenStore} from '@playarr-tv/device-auth';
 import type {PlaybackEngineState} from '@playarr-tv/player-core';
 import {useApiClient} from '../api/ApiClientProvider';
@@ -185,11 +186,19 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
 
   // Read once per player: the switches change in Settings, not while a title plays.
   const [forceDefaults] = useState(readPlayerDefaults);
-  const negotiation = usePlaybackInfo(
-    client,
-    mediaFileId ?? undefined,
-    quality.profile ? playbackCapabilities(forceDefaults, {profile: quality.profile, forceTranscode: true}) : playbackCapabilities(forceDefaults),
+  const capabilities = quality.profile ? playbackCapabilities(forceDefaults, {profile: quality.profile, forceTranscode: true}) : playbackCapabilities(forceDefaults);
+  // The answer names its title: React can draw the answer for one title together with the choice of the next one.
+  const negotiated = useAsyncData(
+    async () => ({mediaFileId, info: await client.getPlaybackInfo(mediaFileId as string, capabilities)}),
+    [client, mediaFileId, JSON.stringify(capabilities)],
+    {enabled: Boolean(mediaFileId)},
   );
+  const negotiation = useMemo((): AsyncState<PlaybackInfo> => {
+    if (negotiated.status !== 'ready') return negotiated;
+    return negotiated.data.mediaFileId === mediaFileId ? {status: 'ready', data: negotiated.data.info} : {status: 'loading'};
+  }, [negotiated, mediaFileId]);
+  // The title the viewer wants now. An effect of an earlier render can still run after Back or another choice.
+  const wantedRef = useRef<string | null>(null);
 
   const loadedSessionIdRef = useRef<string | null>(null);
   const sessionRef = useRef<ActiveSession | null>(null);
@@ -294,6 +303,16 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     return Promise.all([paused, leaveSession()]).then(() => undefined);
   }, [commitSeek, engine, leaveSession]);
 
+  /** Starts playback, unless the viewer goes while the native player is still starting: then it must not win. */
+  const startPlayback = useCallback(async (): Promise<void> => {
+    const session = sessionRef.current;
+    await engine.play();
+    const current = sessionRef.current;
+    // Once the next session has asked for its own load, the engine is no longer this one's to pause.
+    const left = session?.left === true && (current === session || current?.engine === 'waiting');
+    if (!foregroundRef.current || left) await engine.pause();
+  }, [engine]);
+
   const recordEvent = useCallback(
     (event: PlaybackEventKind) => {
       const session = sessionRef.current;
@@ -310,7 +329,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
   // negotiation happened (a fresh `show()` call, or a retried negotiation
   // after a transient failure), which is exactly when a reload is correct.
   useEffect(() => {
-    if (negotiation.status !== 'ready' || !mediaFileId) return;
+    if (negotiation.status !== 'ready' || !mediaFileId || wantedRef.current !== mediaFileId) return;
     const info = negotiation.data;
     if (loadedSessionIdRef.current === info.session_id) return;
     loadedSessionIdRef.current = info.session_id;
@@ -336,20 +355,18 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     const persisted = readActivePlayerSession(userId);
     const localSeconds = persisted?.mediaFileId === mediaFileId ? persisted.startPositionSeconds : undefined;
 
-    // Resume point: where the replaced stream is, else an explicit launch position, else a position this device
-    // has not delivered yet (the server's row is older), else the server's row
-    // (the same call the web client makes), else the local session if the
-    // server could not be reached.
+    // Resume point: where the replaced stream is, else an explicit launch position, else the newer of the server's row
+    // (the same call the web client makes) and a position this device has not delivered yet, else the local session if
+    // the server could not be reached.
     const unsaved = progress.pending(mediaFileId);
+    const unsavedSeconds = unsaved && !unsaved.completed ? unsaved.positionMs / 1000 : undefined;
     const askedPosition = livePosition ?? launchOptions.startPositionSeconds;
     const resolveStart: Promise<number | undefined> =
       askedPosition !== undefined
         ? Promise.resolve(askedPosition)
-        : unsaved
-        ? Promise.resolve(unsaved.completed ? undefined : unsaved.positionMs / 1000)
         : client.getWatchProgress(mediaFileId).then(
-            (row) => resumeSecondsFromServer(row),
-            () => localSeconds
+            (row) => (unsaved && !(Date.parse(row.updated_at ?? '') > unsaved.occurredAtMs) ? unsavedSeconds : resumeSecondsFromServer(row)),
+            () => (unsaved ? unsavedSeconds : localSeconds)
           );
 
     void resolveStart
@@ -362,11 +379,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
         // Start first: a sidecar subtitle that never resolves or fails must not leave a loaded title paused.
         // Never behind the home screen of the TV, though: the viewer would lose their place in what they did not see.
         if (!foregroundRef.current) session.startOnReturn = true;
-        else {
-          await engine.play();
-          // Back or the Home key can come while the start is still in flight; it must not win.
-          if (!foregroundRef.current || (sessionRef.current === session && session.left)) await engine.pause();
-        }
+        else await startPlayback();
         if (info.subtitle_tracks.length === 0 || !isCurrent()) return;
         try {
           await engine.addExternalSubtitleTracks(
@@ -389,7 +402,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
         // exists only so it does not ALSO surface as an unhandled
         // rejection here.
       });
-  }, [negotiation, mediaFileId, client, engine, launchOptions, userId, leaveSession, commitSeek, progress, readPlayback]);
+  }, [negotiation, mediaFileId, client, engine, launchOptions, userId, leaveSession, commitSeek, progress, readPlayback, startPlayback]);
 
   // Drives session-lifecycle events off real engine state transitions,
   // rather than off the actions (play()/pause()/seek()) that caused them --
@@ -460,7 +473,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
       if (waiting?.startOnReturn && !waiting.left) {
         waiting.startOnReturn = false;
         // A failed start is in the engine's own error state.
-        void engine.play().catch(() => undefined);
+        void startPlayback().catch(() => undefined);
       }
       return;
     }
@@ -468,7 +481,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     if (state === 'playing' || state === 'buffering') void engine.pause();
     const session = sessionRef.current;
     if (session) void flushProgress(session);
-  }, [foreground, engine, flushProgress, progress]);
+  }, [foreground, engine, flushProgress, progress, startPlayback]);
 
   // The player is mounted for the app's whole life, but when it does go, what is playing must be saved and must stop.
   const endPlaybackRef = useRef(endPlayback);
@@ -489,10 +502,11 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     // Clearing `mediaFileId` (rather than leaving it set) is what makes a
     // later `show()` call for the SAME title negotiate a genuinely fresh
     // session instead of silently reusing the one `closeSession` just
-    // closed: `usePlaybackInfo`'s own `enabled` gate is `Boolean(mediaFileId)`,
+    // closed: the negotiation's own `enabled` gate is `Boolean(mediaFileId)`,
     // so `null -> mediaFileId` is a real dependency change even when the id
     // itself is unchanged, which re-runs negotiation and produces a new
     // `session_id` the loading effect above will treat as fresh.
+    wantedRef.current = null;
     setMediaFileId(null);
     loadedSessionIdRef.current = null;
     return settleWithin(ended, 4000);
@@ -506,6 +520,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     setMenu(null);
     setSeekTarget(null);
     setQuality(options?.profile ? {id: options.qualityId ?? 'original', profile: options.profile} : {id: 'original'});
+    wantedRef.current = id;
     setMediaFileId(id);
     setLaunchOptions(options ?? {});
     setVisible(true);
@@ -591,8 +606,9 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
   }, [visible]);
 
   const togglePlay = useCallback(() => {
-    void (engineState.state === 'playing' ? engine.pause() : engine.play());
-  }, [engine, engineState.state]);
+    // A failed start is in the engine's own error state.
+    void (engineState.state === 'playing' ? engine.pause() : startPlayback().catch(() => undefined));
+  }, [engine, engineState.state, startPlayback]);
 
   const stepSeek = useCallback(
     (direction: 1 | -1, fromKey: boolean) => {

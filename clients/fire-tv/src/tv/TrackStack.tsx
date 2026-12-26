@@ -110,6 +110,10 @@ export function TrackStack(props: TrackStackProps): React.ReactElement {
     return () => animation.stop();
   }, [shiftTarget, shift]);
 
+  // The page places the focus on the initial card once. After that the viewer's own focus stays, also when a plan read
+  // again after playback moves "next up", or when the initial card scrolls out and is mounted again.
+  const placed = useRef(false);
+
   // Each track scrolls through its own left offset, so the focus engine sees real frames (UP and DOWN stay geometric).
   const scrolls = useRef<Record<string, Animated.Value>>({});
   useEffect(() => () => {
@@ -171,6 +175,7 @@ export function TrackStack(props: TrackStackProps): React.ReactElement {
                         x={itemIndex * pitch}
                         token={props.token}
                         selected={active && focus?.item === itemIndex}
+                        placed={placed}
                         preferred={props.initial?.track === trackIndex && props.initial.item === itemIndex}
                         onFocus={() => {
                           focusItem(trackIndex, itemIndex);
@@ -192,17 +197,16 @@ export function TrackStack(props: TrackStackProps): React.ReactElement {
   );
 }
 
-function TrackCard({item, x, token, selected, preferred, onFocus}: {item: TrackItem; x: number; token: string | undefined; selected: boolean; preferred: boolean; onFocus: () => void}): React.ReactElement {
+function TrackCard({item, x, token, selected, placed, preferred, onFocus}: {item: TrackItem; x: number; token: string | undefined; selected: boolean; placed: React.MutableRefObject<boolean>; preferred: boolean; onFocus: () => void}): React.ReactElement {
   const {colour} = useTheme();
   // hasTVPreferredFocus only wins while nothing else holds focus; the detail page mounts its buttons first, so the
   // next-up episode takes focus explicitly once it exists (owner rule: a series page opens on the next item to play).
   const ref = useRef<View>(null);
-  // A plan read again after playback can move "next up" to a card already on screen: the viewer's own focus then stays.
-  const mounted = useRef(false);
   useEffect(() => {
-    if (preferred && (!mounted.current || !getFocusedTag())) focusNode(ref);
-    mounted.current = true;
-  }, [preferred]);
+    if (!preferred || (placed.current && getFocusedTag())) return;
+    placed.current = true;
+    focusNode(ref);
+  }, [placed, preferred]);
   if (item.person) {
     return (
       <Pressable

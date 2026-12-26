@@ -11,8 +11,11 @@
  * having been hydrated provides.
  */
 import {serverClockOffsetMs} from '../lib/serverClock';
+import {rememberServerSuccess} from '@playarr-tv/domain';
 import {clientForProfile, createApiClient} from './client';
 import {APP_CONFIG} from '../config/appConfig';
+
+jest.mock('@playarr-tv/domain', () => ({...jest.requireActual('@playarr-tv/domain'), rememberServerSuccess: jest.fn()}));
 
 const VERSION_ENVELOPE_BODY = JSON.stringify({
   instance_name: 'Test Streamarr',
@@ -113,6 +116,14 @@ describe('clientForProfile', () => {
     await expect(client.updateWatchProgress('file-a', position)).rejects.toMatchObject({status: 401});
     await expect(client.updateWatchProgress('file-a', position)).rejects.toThrow('another profile');
     expect(new Set(sent)).toEqual(new Set([`Bearer ${tokenOf('profile-1')}`]));
+  });
+
+  it('remembers the server under the address it is known by', async () => {
+    jest.mocked(rememberServerSuccess).mockClear();
+    global.fetch = (async () => new Response('{}', {status: 200, headers: {'Content-Type': 'application/json'}})) as typeof fetch;
+    const session = createApiClient('http://server.example.com:8080', {getAccessToken: () => tokenOf('profile-1')});
+    await clientForProfile(session, 'profile-1').updateWatchProgress('file-a', position);
+    expect(jest.mocked(rememberServerSuccess).mock.calls).toEqual([['http://server.example.com:8080']]);
   });
 
   it('keeps the server path and learns the server clock from the answer', async () => {

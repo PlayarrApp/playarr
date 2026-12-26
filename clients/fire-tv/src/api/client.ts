@@ -126,8 +126,13 @@ export function createApiClient(baseUrl: string, options: CreateApiClientOptions
     },
   });
 
-  return withPeerAddressSelfHealing(instance, baseUrl);
+  const client = withPeerAddressSelfHealing(instance, baseUrl);
+  baseUrls.set(client, baseUrl);
+  return client;
 }
+
+/** The address each client was made for, letter for letter: the remembered server group finds its servers by it. */
+const baseUrls = new WeakMap<ApiClient, string>();
 
 /**
  * The same server and session as `client`, for requests that belong to one profile. The token is chosen while a request
@@ -135,7 +140,7 @@ export function createApiClient(baseUrl: string, options: CreateApiClientOptions
  * instead of writing one profile's data to the other.
  */
 export function clientForProfile(client: ApiClient, userId: string | null): ApiClient {
-  return createApiClient(client.resolveUrl(''), {
+  return createApiClient(baseUrls.get(client) ?? client.resolveUrl(''), {
     getAccessToken: async (request) => {
       const token = await client.getAccessToken(request);
       if (token && (decodeAccessTokenUserId(token) ?? null) !== userId) throw new Error('another profile has signed in');

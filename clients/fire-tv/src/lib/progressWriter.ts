@@ -51,8 +51,8 @@ interface Slot {
 export interface ProgressWriter {
   /** Resolves once this position (or a newer one of the same title) is stored, or the server refused it for good. */
   save(mediaFileId: string, position: ProgressPosition, options?: {final?: boolean}): Promise<void>;
-  /** The newest position of this title the server has not confirmed yet. */
-  pending(mediaFileId: string): ProgressPosition | null;
+  /** The newest position of this title the server has not confirmed yet, and when it happened, on the server's clock as far as that is known. */
+  pending(mediaFileId: string): (ProgressPosition & {occurredAtMs: number}) | null;
   /** Sends everything unsaved now, rather than at its next retry. */
   flush(): void;
 }
@@ -232,7 +232,8 @@ export function createProgressWriter({send, clockOffsetMs, scope = currentScope}
     },
     pending(mediaFileId) {
       const slot = slots.get(keyOf(scope(), mediaFileId));
-      return slot?.next ?? slot?.sending ?? null;
+      const entry = slot?.next ?? slot?.sending;
+      return entry ? {...entry, occurredAtMs: entry.at + (entry.clockOffsetMs ?? clockOffsetMs() ?? 0)} : null;
     },
     flush,
   };

@@ -127,13 +127,17 @@ export function buildFallbackRails(
 
 const EMPTY: Work[] = [];
 
-/** Where the focused title is after the rails changed; the same place when it is gone. */
+/** Where the focused title is after the rails changed; the nearest card to its old place when it is gone. */
 export function followFocus(before: HomeRail[], after: HomeRail[], focus: {rail: number; item: number}): {rail: number; item: number} {
   const from = before[focus.rail];
   const work = from?.items[focus.item];
-  const rail = from ? after.findIndex((candidate) => candidate.id === from.id) : -1;
-  const item = work && rail >= 0 ? after[rail].items.findIndex((candidate) => candidate.id === work.id) : -1;
-  return item < 0 || (rail === focus.rail && item === focus.item) ? focus : {rail, item};
+  if (after.length === 0) return focus;
+  const sameRail = from ? after.findIndex((candidate) => candidate.id === from.id) : -1;
+  const rail = sameRail >= 0 ? sameRail : Math.min(focus.rail, after.length - 1);
+  const {items} = after[rail];
+  const sameItem = work && sameRail >= 0 ? items.findIndex((candidate) => candidate.id === work.id) : -1;
+  const item = sameItem >= 0 ? sameItem : Math.max(0, Math.min(focus.item, items.length - 1));
+  return rail === focus.rail && item === focus.item ? focus : {rail, item};
 }
 
 /** Longest Home holds its first render for the On Deck detail calls (the web's `ON_DECK_WAIT_MS`). */

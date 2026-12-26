@@ -18,8 +18,11 @@ class FakeEngine extends BasePlaybackEngine {
     if (this.loadGate) await this.loadGate;
     this.setState({state: 'ready'});
   }
+  /** When set, `play()` waits for it before reporting "playing", like the native player. */
+  playGate: Promise<void> | null = null;
   async play(): Promise<void> {
     this.plays += 1;
+    if (this.playGate) await this.playGate;
     this.setState({state: 'playing'});
   }
   async pause(): Promise<void> {
@@ -329,5 +332,85 @@ describe('PlayerScreen watch progress', () => {
     mockForeground = true;
     await render();
     expect(mockEngine.plays).toBe(1);
+  });
+
+  it('stays paused when the Home key or Back comes while Play is still starting', async () => {
+    for (const leave of ['home', 'back'] as const) {
+      await playTo('file-a', 100);
+      await run(() => mockEngine.emit({state: 'paused'}));
+      let started: () => void = () => undefined;
+      mockEngine.playGate = new Promise((resolve) => (started = resolve));
+      await run(() => mockKey?.('playPause'));
+      if (leave === 'home') {
+        mockForeground = false;
+        await render();
+      } else await pressBack();
+      await run(() => started());
+      expect([leave, mockEngine.getState().state]).toEqual([leave, 'paused']);
+      mockEngine.playGate = null;
+      mockForeground = true;
+      await render();
+      await run(() => void ref.current!.stop());
+    }
+  });
+
+  it('stays paused when the viewer leaves again while a held-back start is under way', async () => {
+    let open: () => void = () => undefined;
+    let started: () => void = () => undefined;
+    mockEngine.loadGate = new Promise((resolve) => (open = resolve));
+    mockEngine.playGate = new Promise((resolve) => (started = resolve));
+    await run(() => ref.current!.show('file-a'));
+    mockForeground = false;
+    await render();
+    await run(() => open());
+    mockForeground = true;
+    await render();
+    mockForeground = false;
+    await render();
+    await run(() => started());
+    expect(mockEngine.plays).toBe(1);
+    expect(mockEngine.getState().state).toBe('paused');
+  });
+
+  it('never loads the stream of one title as another when its answer and the next choice arrive together', async () => {
+    const answers = new Map<string, (value: unknown) => void>();
+    mockClient.getPlaybackInfo.mockImplementation((id) => new Promise((resolve) => answers.set(id, resolve)));
+    const info = (id: string) => ({session_id: `${id}-session`, url: `/stream/${id}`, mime_type: 'application/x-mpegurl', duration_ms: 3_600_000, subtitle_tracks: [], audio_tracks: [], quality_options: [], selected_quality_id: 'original'});
+    // The concurrent root draws both updates in one render; the default test root would draw them one by one.
+    await act(async () => {
+      renderer!.unmount();
+      renderer = create(<PlayerScreen ref={ref} />, {unstable_isConcurrent: true} as never);
+    });
+    await run(() => ref.current!.show('file-b'));
+    await act(async () => {
+      answers.get('file-b')!(info('file-b'));
+      await settle();
+      ref.current!.show('file-c');
+      await settle();
+    });
+    expect(mockEngine.loads).toEqual([]);
+    await run(() => answers.get('file-c')!(info('file-c')));
+    expect(mockEngine.loads.map((load) => load.url)).toEqual(['http://server.example.com/stream/file-c']);
+  });
+
+  it.each([
+    ['a newer position from another device wins', '2026-10-07T12:30:00Z', 4800],
+    ['the undelivered position wins over an older row', '2026-10-07T11:00:00Z', 200],
+  ])('resumes where the title was watched last: %s', async (_name, updatedAt, expected) => {
+    await playTo('file-a', 200);
+    mockClient.updateWatchProgress.mockImplementation(() => new Promise(() => undefined));
+    await pressBack();
+    mockClient.getWatchProgress.mockResolvedValue({state: 'part_watched', position_ms: 4_800_000, updated_at: updatedAt});
+    await run(() => ref.current!.show('file-a'));
+    expect(mockEngine.loads[mockEngine.loads.length - 1]?.startPositionSeconds).toBe(expected);
+  });
+
+  it('resumes from the undelivered position when the server row cannot be read', async () => {
+    await playTo('file-a', 200);
+    mockClient.updateWatchProgress.mockImplementation(() => new Promise(() => undefined));
+    await pressBack();
+    mockClient.getWatchProgress.mockRejectedValue(new TypeError('Network request failed'));
+    await run(() => ref.current!.show('file-a'));
+    expect(mockEngine.loads[mockEngine.loads.length - 1]?.startPositionSeconds).toBe(200);
   });
 });

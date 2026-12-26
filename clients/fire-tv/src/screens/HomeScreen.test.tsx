@@ -63,6 +63,14 @@ describe('followFocus', () => {
   it('keeps the place when the title is gone', () => {
     const focus = {rail: 0, item: 1};
     expect(followFocus([rail('primary', 'v', 'w')], [rail('primary', 'v', 'x')], focus)).toBe(focus);
-    expect(followFocus([], [rail('primary', 'v')], focus)).toBe(focus);
+  });
+
+  it('moves to the nearest card when its place is gone too', () => {
+    // The last title of On Deck was finished and left the rail.
+    expect(followFocus([rail('primary', 'v', 'w', 'x')], [rail('primary', 'v', 'w')], {rail: 0, item: 2})).toEqual({rail: 0, item: 1});
+    expect(followFocus([rail('new', 'a'), rail('primary', 'x', 'y')], [rail('new', 'a')], {rail: 1, item: 1})).toEqual({rail: 0, item: 0});
+    expect(followFocus([], [rail('primary', 'v')], {rail: 0, item: 1})).toEqual({rail: 0, item: 0});
+    const focus = {rail: 0, item: 1};
+    expect(followFocus([rail('primary', 'v', 'w')], [], focus)).toBe(focus);
   });
 });
