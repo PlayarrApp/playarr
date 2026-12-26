@@ -286,6 +286,7 @@ internal fun BoxScope.PhonePlayerOverlay(
                     onMenu(if (openMenu == PlayarrPlayerMenu.Subtitles) null else PlayarrPlayerMenu.Subtitles)
                 }
                 PhonePlayerButton(PlayarrWebIcons.PlayerPlaylist, playerPlaylistButtonName(playlistCount, playlistOpen), enabled = !controls.switching) { onTogglePlaylist() }
+                val qualityName = playerQualityButtonName(controls)
                 // `.player-quality-button`: a 42 px box whose HD glyph and wrapped label overflow it on both sides.
                 Box(
                     Modifier
@@ -303,7 +304,7 @@ internal fun BoxScope.PhonePlayerOverlay(
                         .clickable(enabled = controls.qualityOptions.isNotEmpty() && !controls.switching) {
                             onMenu(if (openMenu == PlayarrPlayerMenu.Quality) null else PlayarrPlayerMenu.Quality)
                         }
-                        .semantics { contentDescription = "Quality" },
+                        .semantics { contentDescription = qualityName },
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(Modifier.wrapContentSize(Alignment.Center, unbounded = true), verticalAlignment = Alignment.CenterVertically) {
