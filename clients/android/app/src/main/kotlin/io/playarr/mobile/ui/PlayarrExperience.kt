@@ -6781,7 +6781,7 @@ private fun ExperienceVideoDetailContent(
                 MovieDetailBrowser(
                     workTitle = detail.work.title,
                     mediaFileId = mediaFileId,
-                    chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L),
+                    chapters = chapters,
                     credits = credits,
                     similarWorks = similarWorks,
                     serverUrl = serverUrl,
@@ -6815,6 +6815,11 @@ private fun ExperienceVideoDetailContent(
                 movieRuntimeMs = movieMetadata?.durationMs,
                 chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L),
                 generatedChapters = movieChapters.isEmpty(),
+                val chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L)
+                // Web `.tv-rail-surface`: the frosted panel (62% of the stage) behind the tracks, drawn only when there is a track.
+                if (chapters.isNotEmpty() || credits.cast.isNotEmpty() || similarWorks.isNotEmpty()) {
+                    Box(Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd).parityBox("container").background(webRailSurfaceBrush()))
+                }
                 credits = credits,
                 similarWorks = similarWorks,
                 availabilityLag = availabilityLag,
@@ -8147,7 +8152,7 @@ internal fun MovieDetailBrowser(
     tvRails.onLeftEdge = { playFocus?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false }
     tvRails.onUpEdge = { _ -> playFocus?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false }
     if (isTelevision) {
-        // Web `.tv-media-track` stack: no panel, sections start at y = 540 and repeat every 314.3 dp.
+        // Web `.tv-media-track` stack: the caller draws the panel; sections start at y = 540 and repeat every 314.3 dp.
         Column(
             // Web's track stack starts at half the viewport height; a tablet's rails are 28 css px further apart than the 1080 gap gives.
             modifier.run { val trackScroll = rememberScrollState(); this.playarrEdgeFades(trackScroll.canScrollBackward, trackScroll.canScrollForward, androidx.compose.foundation.gestures.Orientation.Vertical,
