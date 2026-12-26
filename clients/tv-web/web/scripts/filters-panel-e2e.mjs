@@ -76,7 +76,7 @@ async function walkPanel(page, tag) {
 
 }
 
-const slow = await startServer({ distDir: opt("dist", join(root, "dist")), movies: 8, series: 2, languagesDelayMs: 2500 });
+const slow = await startServer({ distDir: opt("dist", join(root, "dist")), movies: 8, series: 2, languagesDelayMs: 8000 });
 for (const [width, height] of [[1920, 1080], [1280, 720]]) {
   const tag = `${width}x${height}`;
   {
@@ -89,7 +89,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
     }));
     check(`${tag}: language lists show a skeleton each while loading`, loading.skeletons === 2, JSON.stringify(loading));
     check(`${tag}: no "No languages indexed yet" while the lists load`, !loading.claimsEmpty);
-    await slowPage.waitForSelector("[data-language-filter] .ui-multiselect", { timeout: 8000 });
+    await slowPage.waitForSelector("[data-language-filter] .ui-multiselect", { timeout: 20_000 });
     const loaded = await slowPage.evaluate(() => ({
       skeletons: document.querySelectorAll(".tv-filter-language-skeleton").length,
       fields: document.querySelectorAll("[data-language-filter] .ui-multiselect").length,
@@ -157,7 +157,8 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
       const codes = (url.searchParams.get(param) ?? "").split(",").filter(Boolean);
       check(`${tag} ${which}: two languages toggled into ?${param}=`, codes.length === 2, page.url());
       await page.keyboard.press("Escape");
-      await page.waitForTimeout(300);
+      // Wait for the outcome, not a fixed delay; the check below still reports a list that never closes.
+      await page.waitForFunction((w) => !document.querySelector(`[data-language-filter="${w}"] [role="listbox"]`) && document.activeElement?.classList.contains("ui-multiselect-trigger"), which, { timeout: 5000 }).catch(() => {});
       const state = await page.evaluate((w) => ({
         listbox: !!document.querySelector(`[data-language-filter="${w}"] [role="listbox"]`),
         drawer: !!document.querySelector(".tv-filter-drawer"),
@@ -171,7 +172,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
     const trigger = page.locator('[data-language-filter="audio"] .ui-multiselect-trigger');
     await trigger.focus();
     await page.keyboard.press("Enter");
-    await page.waitForSelector('[data-language-filter="audio"] [role="listbox"]');
+    await page.waitForSelector('[data-language-filter="audio"] [role="listbox"] [role="option"]');
     const firstTwo = await page.evaluate(() => [...document.querySelectorAll('[data-language-filter="audio"] [role="option"]')].slice(0, 3).map((o) => o.getAttribute("aria-selected")));
     check(`${tag}: selected languages listed first`, firstTwo[0] === "true" && firstTwo[1] === "true" && firstTwo[2] === "false", JSON.stringify(firstTwo));
     if (shots) await page.screenshot({ path: `${shots}/multiselect-selected-${tag}.png` });

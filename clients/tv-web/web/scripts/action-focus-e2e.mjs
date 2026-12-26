@@ -6,6 +6,7 @@ import { animationsEnd, boot } from "./e2e-common.mjs";
 
 const { open, check, finish } = await boot({});
 const seed = await open("/series");
+await seed.page.waitForSelector('a[href^="/series/"]');
 const seriesPath = await seed.page.evaluate(() => document.querySelector('a[href^="/series/"]')?.getAttribute("href"));
 const pages = { film: "/movies/d2f71079-e37a-4ba4-ac2c-c4d02aea829b", series: seriesPath };
 const LOOK = ["backgroundColor", "color", "transform", "boxShadow", "transition", "borderColor"];
