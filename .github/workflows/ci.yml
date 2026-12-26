@@ -258,6 +258,7 @@ jobs:
               - 'scripts/apple-wall/**'
               - 'scripts/sim-vnc/**'
               - 'scripts/vidaa/**'
+              - '.github/actions/parity-server/**'
               - '.github/workflows/parity-*.yml'
               - '.github/workflows/ci.yml'
 

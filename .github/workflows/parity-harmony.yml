@@ -277,10 +277,10 @@ jobs:
             previewer.log
           if-no-files-found: ignore
           retention-days: 3
+      - name: Fail if the suite part failed
+        if: always() && steps.capture.outputs.suite_rc != '' && steps.capture.outputs.suite_rc != '0'
+        run: exit "${{ steps.capture.outputs.suite_rc }}"
       - name: Show the parity server log
         if: failure()
         shell: bash
         run: '[[ -z "${PARITY_SERVER_LOG:-}" ]] || tail -n 200 "$PARITY_SERVER_LOG"'
-      - name: Fail if the suite part failed
-        if: always() && steps.capture.outputs.suite_rc != '' && steps.capture.outputs.suite_rc != '0'
-        run: exit "${{ steps.capture.outputs.suite_rc }}"
