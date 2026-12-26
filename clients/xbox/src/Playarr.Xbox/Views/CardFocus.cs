@@ -43,7 +43,17 @@ namespace Playarr.Xbox.Views
         public static void ReserveFocusRoom(Control list, double left = 48, double top = 48, double right = 48, double bottom = 48)
         {
             list.Margin = new Thickness(list.Margin.Left - left, list.Margin.Top - top, list.Margin.Right - right, list.Margin.Bottom - bottom);
-            list.Padding = new Thickness(list.Padding.Left + left, list.Padding.Top + top, list.Padding.Right + right, list.Padding.Bottom + bottom);
+            if (list is ScrollViewer { Content: FrameworkElement content })
+            {
+                // A ScrollViewer's own Padding sits outside its clip box (its template puts it on the presenter's Margin), so the
+                // room must go on the content. A list pads its items inside the clip box.
+                content.Margin = new Thickness(content.Margin.Left + left, content.Margin.Top + top, content.Margin.Right + right, content.Margin.Bottom + bottom);
+            }
+            else
+            {
+                list.Padding = new Thickness(list.Padding.Left + left, list.Padding.Top + top, list.Padding.Right + right, list.Padding.Bottom + bottom);
+            }
+
             if (!double.IsNaN(list.Height))
             {
                 list.Height += top + bottom;
