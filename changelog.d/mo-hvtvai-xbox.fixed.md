@@ -1,0 +1,1 @@
+- Xbox: fixed live events after a start with a saved session and after QR pairing, dead event connections, dub track selection, Home rail titles in the chosen language, and filter drawer focus in Thai and Japanese (mo-hvtvai, 17.10974).

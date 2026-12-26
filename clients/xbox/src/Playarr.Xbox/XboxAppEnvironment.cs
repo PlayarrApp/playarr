@@ -140,6 +140,7 @@ namespace Playarr.Xbox
         private DeviceFlowClient _deviceFlowClient = null!;
         private LiveEventsCoordinator? _liveEvents;
         private bool _appActive = true;
+        private bool _savedSessionResumed;
         private Uri _serverUrl;
         private string _serverAddress;
         private PairingState _pairingState = PairingState.SignedOut;
@@ -193,6 +194,16 @@ namespace Playarr.Xbox
         /// </summary>
         public async Task<bool> HasPersistedSessionAsync(CancellationToken cancellationToken = default) =>
             await _tokenStore.GetSessionAsync(cancellationToken).ConfigureAwait(false) != null;
+
+        /// <summary>
+        /// Starts live events for a session saved by an earlier launch. <see cref="PairingState"/> stays as it is:
+        /// it describes a pairing in this run, and pages navigate when it becomes signed in.
+        /// </summary>
+        public void ResumeSavedSession()
+        {
+            _savedSessionResumed = true;
+            SyncLiveEvents();
+        }
 
         /// <summary>Profile claim used only to scope private calendar-link storage on this device.</summary>
         public async Task<Guid?> GetSignedInProfileIdAsync(CancellationToken cancellationToken = default)
@@ -249,6 +260,8 @@ namespace Playarr.Xbox
             ServerUrl = normalized;
             ServerAddress = normalized.ToString();
             _localSettings.Values[ServerUrlSettingsKey] = normalized.ToString();
+            // Stop first: an active stream would reopen on the new server with the old server's token.
+            _liveEvents?.Stop();
             RebuildClients();
             SignOut();
 
@@ -416,6 +429,7 @@ namespace Playarr.Xbox
         public void SignOut()
         {
             PairingState = PairingState.SignedOut;
+            _savedSessionResumed = false;
             _liveEvents?.Stop();
 
             // Fire-and-forget: PasswordVaultTokenStore's clear is a local,
@@ -434,7 +448,7 @@ namespace Playarr.Xbox
 
         private void SyncLiveEvents()
         {
-            _liveEvents?.SetActive(_appActive && PairingState == PairingState.SignedIn);
+            _liveEvents?.SetActive(_appActive && (_savedSessionResumed || PairingState == PairingState.SignedIn));
         }
 
         /// <summary>
@@ -504,8 +518,9 @@ namespace Playarr.Xbox
         /// Adopts <paramref name="url"/> as the current <see cref="ServerUrl"/>
         /// once pairing has actually proven it reachable -- persists it the
         /// same way <see cref="SaveServerAddress"/> does, and rebuilds
-        /// <see cref="ApiClient"/> so post-pairing catalog/playback calls
-        /// target it too. Deliberately doesn't touch <c>_deviceFlowClient</c>
+        /// <see cref="ApiClient"/> and the live-events transport so
+        /// post-pairing catalog/playback calls and the event stream target
+        /// it too. Deliberately doesn't touch <c>_deviceFlowClient</c>
         /// (the caller already holds the exact authorizer instance that
         /// just succeeded) or call <see cref="SignOut"/> (pairing is still
         /// in progress).
@@ -516,6 +531,7 @@ namespace Playarr.Xbox
             ServerAddress = url.ToString();
             _localSettings.Values[ServerUrlSettingsKey] = url.ToString();
             _apiClient = BuildApiClient(url);
+            _liveEvents?.UpdateTransport(new HttpLiveEventsTransport(url, _tokenStore), resetCursor: true);
         }
 
         private void RebuildClients()

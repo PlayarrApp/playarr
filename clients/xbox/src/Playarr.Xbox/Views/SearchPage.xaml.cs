@@ -105,7 +105,7 @@ namespace Playarr.Xbox.Views
                 Render();
                 Drawer.TryCloseCurrent();
             }));
-            Drawer.Open(Root, Lang.T("pages.library.libraryControls"), Lang.T("pages.search.filters"), body);
+            Drawer.Open(Root, Lang.T("pages.library.libraryControls"), Lang.T("pages.search.filters"), body, focusClose: true);
         }
 
         private void ResultsGrid_ItemClick(object sender, ItemClickEventArgs e)

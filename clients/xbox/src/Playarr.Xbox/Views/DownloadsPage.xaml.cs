@@ -95,7 +95,7 @@ namespace Playarr.Xbox.Views
             body.Children.Add(Drawer.Segmented(Lang.T("pages.downloads.filterStatus"), new[] { Lang.T("pages.downloads.statusAll"), Lang.T("pages.downloads.statusDownloading"), Lang.T("pages.downloads.statusPaused"), Lang.T("pages.downloads.statusReady"), Lang.T("pages.downloads.statusFailed") }, _status, i => { _status = i; Render(); Drawer.TryCloseCurrent(); }));
             body.Children.Add(Drawer.Segmented(Lang.T("pages.downloads.sortBy"), new[] { Lang.T("pages.downloads.sortRecent"), Lang.T("pages.downloads.sortTitle"), Lang.T("pages.downloads.sortSize") }, _sort, i => { _sort = i; Render(); Drawer.TryCloseCurrent(); }));
             body.Children.Add(Drawer.Action("\uE894", Lang.T("pages.downloads.clearFilters"), () => { _kind = _status = _sort = 0; Render(); Drawer.TryCloseCurrent(); }));
-            Drawer.Open(RootGrid, Lang.T("pages.downloads.title"), Lang.T("pages.downloads.filters"), body);
+            Drawer.Open(RootGrid, Lang.T("pages.downloads.title"), Lang.T("pages.downloads.filters"), body, focusClose: true);
         }
 
         private void Render()
