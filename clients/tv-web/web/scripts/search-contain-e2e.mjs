@@ -73,8 +73,12 @@ for (const theme of ["dark", "light"]) {
     const worst = Math.max(...m.cardsRight);
     check(`Search ${tag}: every card ends left of Filters`, worst <= limit + 0.5, `card ${worst} > ${limit}`);
     check(`Search ${tag}: focus ring ends left of Filters`, m.ringRight !== null && m.ringRight <= limit + 0.5, `ring ${m.ringRight} > ${limit}`);
-    check(`Search ${tag}: full focus glow ends left of Filters`, m.glowRight !== null && m.glowRight <= limit + 0.5, `glow ${m.glowRight} > ${limit}`);
-    check(`Search ${tag}: focus glow is not clipped by the viewport`, m.glowRight !== null && m.glowRight <= m.innerWidth, `glow ${m.glowRight} > ${m.innerWidth}`);
+    // The glow tail (24px) is wider than a phone's 16px page gutter on both sides since the cards run to the gutter (#198), so its
+    // full extent is only required where Filters sits beside the results; the ring above must be whole everywhere.
+    if (m.beside) {
+      check(`Search ${tag}: full focus glow ends left of Filters`, m.glowRight !== null && m.glowRight <= limit + 0.5, `glow ${m.glowRight} > ${limit}`);
+      check(`Search ${tag}: focus glow is not clipped by the viewport`, m.glowRight !== null && m.glowRight <= m.innerWidth, `glow ${m.glowRight} > ${m.innerWidth}`);
+    }
     if (SHOTS) await page.screenshot({ path: join(SHOTS, `${name}-${theme}.png`) });
     await context.close();
   }

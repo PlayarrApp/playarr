@@ -1,0 +1,4 @@
+- Parity: `static-server.sh` runs in a container without a systemd user session (the container's memory limit applies), and the static account works without `~/.secrets`.
+- Parity: the web driver can score offline playback and finds the Downloads notifications switch; the scrolled capture uses the installed Chromium instead of a pinned revision.
+- Web: Storybook renders the Navigation rail, Calendar, Device link and Folders stories again, and its smoke test reports an error display that has no message.
+- Web: the behaviour scripts wait for the state they check instead of a fixed delay.

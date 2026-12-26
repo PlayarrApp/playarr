@@ -251,6 +251,12 @@ for (const [w, h, touch] of ONLY === "phone" ? [] : [[390, 844, true], [1280, 72
     const btn = page.locator(".tv-alphabet button", { hasText: new RegExp(`^${letter}$`) });
     if (touch) await btn.tap(); else if (w === 1280) await btn.click(); else { await btn.focus(); await page.keyboard.press("Enter"); }
     await page.waitForFunction(() => ![...document.querySelectorAll('.tv-alphabet button')].some((b) => b.textContent === '·'), null, { timeout: 15000 });
+    // The dot can be painted after this check on a slow renderer: the jump is over once a card of the letter leads the grid.
+    await page.waitForFunction((l) => {
+      const top = document.querySelector(".tv-title-grid").getBoundingClientRect().top;
+      const first = document.querySelector(`[data-library-letter="${l}"]`);
+      return first && Math.abs(first.getBoundingClientRect().top - top) < 40;
+    }, letter, { timeout: 15000 }).catch(() => {});
     await settle(page);
     await page.waitForTimeout(600);
     const jumped = await page.evaluate(() => {

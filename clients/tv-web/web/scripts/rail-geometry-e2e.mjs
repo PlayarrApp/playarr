@@ -6,6 +6,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { launchChromium } from "./chromium-launch.mjs";
+import { focusSettled } from "./e2e-common.mjs";
 import { startServer } from "./nav-perf/server.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -74,9 +75,11 @@ for (const theme of THEMES) {
     await page.waitForTimeout(700);
     for (let i = 0; i < 12; i += 1) { await page.keyboard.press("ArrowRight"); await page.waitForTimeout(80); }
     await page.waitForTimeout(900);
+    await focusSettled(page);
     const before = await state(page);
     await page.keyboard.press(direction);
     await page.waitForTimeout(1200);
+    await focusSettled(page);
     const after = await state(page);
     const target = after.railIndex;
     const centres = (await centresOf(page, target)).filter((c) => c.inView);
@@ -113,9 +116,11 @@ for (const theme of THEMES) {
     if (direction === "ArrowUp") { await page.keyboard.press("ArrowDown"); await page.waitForTimeout(800); }
     for (let i = 0; i < 12; i += 1) { await page.keyboard.press("ArrowRight"); await page.waitForTimeout(80); }
     await page.waitForTimeout(900);
+    await focusSettled(page);
     const before = await state(page);
     await page.keyboard.press(direction);
     await page.waitForTimeout(1200);
+    await focusSettled(page);
     const after = await state(page);
     const label = `${theme} detail ${direction}`;
     const ok = before && after && after.railIndex === before.railIndex + (direction === "ArrowDown" ? 1 : -1);
@@ -130,6 +135,20 @@ for (const theme of THEMES) {
     check(`${label}: nearest card by x`, Math.abs(after.cx - before.cx) <= best + 2, `dx=${Math.abs(after.cx - before.cx)} best=${best}`);
     check(`${label}: target rail not scrolled to match`, after.scrolls[after.railIndex] === before.scrolls[after.railIndex], `before=${before.scrolls} after=${after.scrolls}`);
   }
+  // A slow frame applies every key that queued behind it at once: the last card must still be revealed when the batch
+  // runs past the end of the rail.
+  await page.goto(`${base}/`);
+  await page.waitForSelector(".tv-home-card");
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("ArrowRight");
+  await focusSettled(page);
+  await page.evaluate(() => {
+    for (let i = 0; i < 14; i += 1) (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+  });
+  await page.waitForTimeout(600);
+  await focusSettled(page);
+  const batch = await state(page);
+  check(`${theme}: keys applied in one frame past the rail's end leave the focused card on screen`, batch?.visible === true, JSON.stringify(batch));
   await context.close();
 }
 await browser.close();

@@ -13,6 +13,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { animationsEnd } from "./e2e-common.mjs";
 import { startServer } from "./nav-perf/server.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -110,6 +111,7 @@ for (const viewport of [{ width: 1920, height: 1080 }, { width: 1280, height: 72
         continue;
       }
       await page.waitForTimeout(500);
+      await animationsEnd(page);
       const leftover = await decorated(page);
       const stillSelected = await page.evaluate(() => document.querySelector(".calendar-entry.is-selected .calendar-entry-title")?.textContent ?? null);
       check(`${label}: focus on the ${name} leaves no ring or glow on any agenda entry (selected stays "${selectedBefore}")`, leftover.length === 0 && stillSelected === selectedBefore, JSON.stringify({ leftover, stillSelected }));

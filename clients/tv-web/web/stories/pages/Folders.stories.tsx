@@ -2,6 +2,7 @@ import { MockApi, json, setMockApi } from "../mockApi";
 import { useEffect, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { ArtworkSizeProvider } from "../../src/lib/artworkSize";
 import { FoldersPage } from "../../src/pages/Folders";
 
 const ROOT = {
@@ -42,7 +43,9 @@ function Page({ mode, items }: { mode: "default" | "loading" | "no-roots" | "err
   return (
     <MemoryRouter key={key} initialEntries={[`/folders?root=${ROOT.id}`]}>
       <MockApi>
-        <FoldersPage />
+        <ArtworkSizeProvider>
+          <FoldersPage />
+        </ArtworkSizeProvider>
       </MockApi>
     </MemoryRouter>
   );
@@ -51,6 +54,7 @@ function Page({ mode, items }: { mode: "default" | "loading" | "no-roots" | "err
 const meta = {
   title: "Pages/Folders",
   component: Page,
+  parameters: { ownRouter: true },
   args: { mode: "default", items: 18 },
   argTypes: {
     mode: { control: "select", options: ["default", "loading", "no-roots", "error", "missing-folder", "empty-folder"] },

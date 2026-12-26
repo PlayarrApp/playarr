@@ -513,9 +513,12 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     await assertDeviceTestPage({ page, allowedUsernames, expectedServerUrl: trustedServerUrl });
   };
   // No page yet means no authenticated session to check (build identity runs before start()).
-  const guard = () => (page ? assertDeviceTestPage({ page, allowedUsernames, expectedServerUrl: trustedServerUrl }) : undefined);
+  const checkSession = () => (page ? assertDeviceTestPage({ page, allowedUsernames, expectedServerUrl: trustedServerUrl }) : undefined);
+  const guard = checkSession;
   // "Frames advance": the video has data, then its playhead moves by advanceSeconds.
-  const frames = async (expect) => {
+  // offline: the caller holds the context offline, where the guard's profile request cannot succeed (and nothing can reach an account).
+  const frames = async (expect, { offline = false } = {}) => {
+    const guard = offline ? async () => {} : checkSession;
     await guard();
     const t0 = Date.now();
     const pos = () => page.evaluate(() => { const v = document.querySelector("video"); return v && !v.error && v.readyState >= 2 ? v.currentTime : null; });
@@ -759,23 +762,27 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
         await r.start(); await r.waitFor(ready, limit);
         try {
           await ctx.setOffline(true);
-          await page.evaluate((f) => { history.pushState({}, "", "/player/" + f); window.dispatchEvent(new PopStateEvent("popstate")); }, m.file); // in-app route change: a reload offline has no app shell
+          // In-app route change: a reload offline has no app shell. The path keeps the app's own base (the server hosts it under /tv).
+          await page.evaluate((path) => { history.pushState({}, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }, new URL(`${web}/player/${m.file}`).pathname);
           // The local copy loads asynchronously and the first negotiation can run before it: "Try again" is the user's retry.
           const retry = page.getByRole("button", { name: /try again/i });
           await retry.waitFor({ timeout: 6000 }).then(() => retry.click(), () => {});
           // Autoplay is blocked without a user gesture: the viewer presses Play.
           await page.waitForTimeout(1500);
           await page.evaluate(() => document.querySelector("video")?.play().catch(() => {}));
-          const f = await frames({ startWithinSeconds: 30, advanceSeconds: 3 });
-          if (f.state !== "playing" && env.PARITY_DEBUG) { await guard(); await page.screenshot({ path: `${env.PARITY_DEBUG}/${c.id}.png` }); }
-          return f.state === "playing" ? ok(`offline frames advanced ${f.advancedSeconds.toFixed(1)}s`) : bad(JSON.stringify(f));
+          const f = await frames({ startWithinSeconds: 30, advanceSeconds: 3 }, { offline: true });
+          if (f.state !== "playing" && env.PARITY_DEBUG) { await page.screenshot({ path: `${env.PARITY_DEBUG}/${c.id}.png` }); }
+          if (f.state === "playing") return ok(`offline frames advanced ${f.advancedSeconds.toFixed(1)}s`);
+          const seen = await page.evaluate(() => { const v = document.querySelector("video"); return { path: location.pathname, video: v && { source: v.currentSrc.split(":")[0], readyState: v.readyState, networkState: v.networkState, paused: v.paused, time: v.currentTime, error: v.error?.message ?? null }, text: document.body.innerText.replace(/\s+/g, " ").slice(0, 200) }; });
+          return bad(JSON.stringify({ ...f, ...seen }));
         } finally { await ctx.setOffline(false); }
       }
       case "notification": {
         await r.list();
-        const on = page.getByRole("button", { name: /turn on notifications/i });
+        const on = page.getByRole("button", { name: /^notifications( blocked)?$/i });
         await on.waitFor({ timeout: 10000 }).catch(() => {});
         if (!(await on.count())) return bad("no notifications switch on the Downloads page");
+        if (await page.locator("[data-notifications-blocked]").count()) return bad("this browser blocks notifications: they need a secure origin (PLAYARR_WEB_DIST serves the bundle on loopback) and full Chromium (PARITY_CHROME), not the headless shell");
         await on.click(); await page.waitForTimeout(1000);
         await page.evaluate(() => localStorage.removeItem("__notes"));
         await r.throttle(true); await r.start();

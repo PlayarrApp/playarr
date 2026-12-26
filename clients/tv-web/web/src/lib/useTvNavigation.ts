@@ -369,6 +369,17 @@ function clearRemoteLibraryFocus(): void {
   remoteCachedClientHeight = 0;
 }
 
+/**
+ * Hand the virtual focus to the browser when a move leaves the fast paths. A slow frame applies several keys at once, so
+ * the move onto this card can still be waiting for its reveal: run it first, or the card keeps focus off screen.
+ */
+function commitVirtualFocus(): void {
+  const virtual = remoteFocusElement;
+  runPendingApply();
+  clearRemoteLibraryFocus();
+  if (virtual?.isConnected) virtual.focus({ preventScroll: true });
+}
+
 function isConfirmKey(event: KeyboardEvent): boolean {
   return (
     event.key === "Enter" ||
@@ -557,7 +568,7 @@ function focusWithinTitleGrid(
   const nextIndex = titleGridNeighbourIndex(index, length, columns, direction);
 
   if (nextIndex === null) {
-    clearRemoteLibraryFocus();
+    commitVirtualFocus();
     if (direction === "right") {
       const activeLetter =
         document.querySelector<HTMLElement>(".tv-alphabet button.is-active") ??
@@ -689,7 +700,7 @@ function focusWithinUniformGrid(
       ? document.querySelector<HTMLElement>(edgeSelector)
       : null;
     if (edgeTarget) {
-      clearRemoteLibraryFocus();
+      commitVirtualFocus();
       edgeTarget.focus({ preventScroll: true });
       return true;
     }
@@ -1292,9 +1303,7 @@ function moveFocus(direction: Direction): void {
   // geometric search starts from the card the user actually sees, and drop the
   // marker so it cannot linger on a card focus has left.
   if (remoteFocusElement) {
-    const virtual = remoteFocusElement;
-    clearRemoteLibraryFocus();
-    if (virtual.isConnected) virtual.focus({ preventScroll: true });
+    commitVirtualFocus();
     return moveFocus(direction);
   }
 
@@ -1832,11 +1841,7 @@ export function useTvNavigation(
       flushQueuedMoves();
       document.body.dataset.inputMode = "pointer";
       // Commit deferred remote marker when leaving remote mode.
-      if (remoteFocusElement) {
-        const virtual = remoteFocusElement;
-        clearRemoteLibraryFocus();
-        if (virtual.isConnected) virtual.focus({ preventScroll: true });
-      }
+      if (remoteFocusElement) commitVirtualFocus();
     };
 
     const releaseConfirmCommit = acquireConfirmCommit();
