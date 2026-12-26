@@ -379,5 +379,8 @@ export async function dumpLayout(page, { screen, theme }) {
   return { screen, theme, ...doc };
 }
 
+/** Why the export refused a page (text the engine draws outside the DOM), or undefined when the error is anything else. */
+export const refusalOf = (error) => /Error: (.*is not measurable \([^)]*\))/.exec(`Error: ${error?.message ?? error}`)?.[1].replace(/^.*Error: /, "");
+
 /** Expression for an inspector eval (TV drivers): returns the same { viewport, elements }. */
 export const layoutExpression = (screen, opts) => `(${layoutPageFn.toString()})(${JSON.stringify(volatileFor(screen))}, ${JSON.stringify(opts ?? {})})`;
