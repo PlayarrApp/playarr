@@ -59,6 +59,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
   const { context, page } = await open("/playlists?panel=filters", { width, height, theme: "dark" });
   await page.waitForTimeout(600);
   const drawer = page.locator("#playlist-filter-drawer");
+  await drawer.locator('[role="group"] button[aria-pressed]').first().waitFor({ timeout: 10_000 }).catch(() => {});
   check(`${tag} playlists: no legacy choice grid`, (await drawer.locator(".tv-filter-choice-grid:not(.tv-segmented)").count()) === 0);
   const seg = drawer.locator('[role="group"] button[aria-pressed]');
   check(`${tag} playlists: 3 + 2 segmented buttons, no text input`, (await seg.count()) === 5 && (await drawer.locator("input").count()) === 0, String(await seg.count()));

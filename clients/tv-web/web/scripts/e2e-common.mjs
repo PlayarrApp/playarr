@@ -8,6 +8,17 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { startServer } from "./nav-perf/server.mjs";
 
+/** Waits until every finite animation and transition on the page has ended: a fixed sleep samples mid-transition on a slow renderer. */
+export const animationsEnd = (page) =>
+  page.evaluate(async () => {
+    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    await frame();
+    await frame();
+    const finite = document.getAnimations().filter((a) => a.playState === "running" && Number.isFinite(a.effect?.getComputedTiming().endTime));
+    await Promise.race([Promise.allSettled(finite.map((a) => a.finished)), new Promise((resolve) => setTimeout(resolve, 5000))]);
+    await frame();
+  });
+
 export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 export const opt = (n, d) => {

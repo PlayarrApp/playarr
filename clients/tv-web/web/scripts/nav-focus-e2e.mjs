@@ -23,6 +23,7 @@ const ROOT = "00000000-0000-4000-8000-000000000200";
   await page.keyboard.press("Enter");
   await page.waitForURL(/\/movies\/[0-9a-f-]+/, { timeout: 10_000 });
   await settle(page, 1200);
+  await page.waitForFunction(() => document.activeElement?.classList.contains("tv-detail-play"), null, { timeout: 10_000 }).catch(() => {});
   const info = await focusInfo(page);
   check("movie detail opened with OK: focus starts on Play", /tv-detail-play/.test(info?.cls ?? ""), JSON.stringify(info));
   // A1: a long wait (the shell re-renders every minute) must not yank focus back from where the user put it.
@@ -36,6 +37,7 @@ const ROOT = "00000000-0000-4000-8000-000000000200";
   const href = await page.evaluate(() => document.querySelector("[data-library-index]").getAttribute("href"));
   await page.goto(`${base}${href}`);
   await settle(page, 1200);
+  await page.waitForFunction(() => document.activeElement?.classList.contains("tv-detail-play"), null, { timeout: 10_000 }).catch(() => {});
   const info = await focusInfo(page);
   check("movie detail loaded directly: focus starts on Play", /tv-detail-play/.test(info?.cls ?? ""), JSON.stringify(info));
   await page.keyboard.press("ArrowDown");
