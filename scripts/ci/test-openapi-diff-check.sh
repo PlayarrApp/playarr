@@ -4,6 +4,7 @@
 set -euo pipefail
 
 script="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/openapi-diff-check.sh"
+ci="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -47,4 +48,50 @@ printf '/a:\n' > backend/openapi/playarr.yaml
 expect 1 "removed path" --base HEAD
 git commit -qam breaking
 expect 1 "removed path against the parent commit"
+
+# A tool failure is not a contract break.
+cat > "$work/bin/oasdiff" <<'STUB'
+#!/usr/bin/env bash
+exit 102
+STUB
+expect 2 "oasdiff error" --base HEAD
+
+# Without a local binary the check runs in Docker, with the same flags and the accepted-changes file.
+mv "$work/bin/oasdiff" "$work/oasdiff-error"
+cat > "$work/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "$*" >> "$DOCKER_LOG"
+[ "$1" = pull ] && exit "${DOCKER_PULL_EXIT:-0}"
+case " $* " in *" breaking --fail-on ERR "*) exit 1 ;; esac
+STUB
+chmod +x "$work/bin/docker"
+export DOCKER_LOG="$work/docker.log" OASDIFF_PULL_RETRY_SECONDS=0
+if ! command -v oasdiff > /dev/null; then
+  expect 1 "breaking change through docker" --base HEAD
+  grep -q 'oasdiff@sha256:' "$DOCKER_LOG" || { echo "FAIL: the image is not pinned by digest" >&2; exit 1; }
+  echo "accepted" > backend/openapi/accepted-breaking-changes.txt
+  expect 1 "accepted changes file" --base HEAD
+  grep -q -- '--err-ignore /specs/ignore.txt' "$DOCKER_LOG" || { echo "FAIL: accepted changes are not passed" >&2; exit 1; }
+  rm backend/openapi/accepted-breaking-changes.txt
+  DOCKER_PULL_EXIT=1 expect 2 "image pull failure" --base HEAD
+fi
+
+# Baseline per CI event. `main` has two commits here; a merge commit and a branch follow.
+baseline() { EVENT_NAME="$1" BEFORE_SHA="${2:-}" bash "$ci/openapi-baseline.sh"; }
+same() { [ "$1" = "$2" ] || { echo "FAIL: $3: got '$1', expected '$2'" >&2; exit 1; }; }
+first="$(git rev-parse HEAD~1)"
+git remote add origin "$work/repo"
+git commit -q --allow-empty -m "board fold"
+same "$(baseline push "$first")" "$first" "push of several commits"
+same "$(baseline workflow_dispatch)" "$first" "dispatch on main skips commits without a spec change"
+fold="$(git rev-parse HEAD)"
+git switch -qc topic
+echo '/d:' >> backend/openapi/playarr.yaml && git commit -qam one
+echo '/e:' >> backend/openapi/playarr.yaml && git commit -qam two
+same "$(baseline workflow_dispatch)" "$fold" "dispatch on a branch covers every branch commit"
+git switch -q main && git commit -q --allow-empty -m "main moves" && tip="$(git rev-parse HEAD)"
+git switch -q --detach && git merge -q --no-ff -m merge topic
+same "$(baseline pull_request)" "$tip" "pull request merge commit"
+if baseline push > /dev/null 2>&1; then echo "FAIL: a push without a baseline passed" >&2; exit 1; fi
+if baseline push 1111111111111111111111111111111111111111 > /dev/null 2>&1; then echo "FAIL: an unknown push baseline passed" >&2; exit 1; fi
 echo "openapi-diff-check tests passed"

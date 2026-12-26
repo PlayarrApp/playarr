@@ -1,1 +1,2 @@
 - Fixed the OpenAPI contract check so a breaking API change fails CI. The check had no baseline to compare with in CI, and it passed even when it reported a breaking change (mo-hvtvai, 17.10974).
+- The OpenAPI contract check now compares a push with the tip before it and a manual run with the branch's merge base, runs a pinned `oasdiff` image, reports tool failures apart from contract breaks, and accepts intentional breaks recorded in `backend/openapi/accepted-breaking-changes.txt`.
