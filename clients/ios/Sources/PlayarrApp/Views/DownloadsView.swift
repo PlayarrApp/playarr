@@ -74,16 +74,21 @@ struct DownloadsView: View {
 
     /// Web mobile Downloads page with nothing downloaded: storage line and bar, then the empty state.
     private var phoneEmpty: some View {
-        ZStack(alignment: .topLeading) {
+        let bodyTop = PlayarrPageTokens.bodyTop(topInset: WM.topInset)
+        // Web: the storage line (12), its gap (8), the bar (4) and the margin below them (14).
+        let emptyTop = PlayarrPageTokens.emptyStateTop(
+            screenHeight: UIScreen.main.bounds.height, topInset: WM.topInset, bottomInset: WM.bottomInset, above: 38
+        )
+        return ZStack(alignment: .topLeading) {
             WMText("\(PlayarrByteFormat.string(viewModel.storageUsedBytes) ?? "0 KB") used on this device", 8, 400, color: WM.muted, lh: 12)
-                .frame(width: 342, alignment: .leading)
-                .offset(x: 24, y: 24)
-            Capsule().fill(WM.artFill).frame(width: 342, height: 4).offset(x: 24, y: 44)
+                .frame(width: 358, alignment: .leading)
+                .offset(x: PlayarrPageTokens.gutter, y: bodyTop)
+            Capsule().fill(WM.artFill).frame(width: 358, height: 4).offset(x: PlayarrPageTokens.gutter, y: bodyTop + 20)
             WMEmptyStateRow(
                 title: "No downloads yet",
                 description: "Download a title from its detail page to watch it without a connection."
             )
-            .offset(x: 37, y: 80)
+            .offset(x: 29, y: emptyTop)
             PlayarrBackButton(action: goHome)
                 .offset(x: PlayarrPageTokens.gutter, y: PlayarrPageTokens.headerTop)
             WMText("Downloads", 21.6, 580, lh: 32, ls: -0.972, role: "heading").offset(x: 70, y: WM.topInset + 7.8)

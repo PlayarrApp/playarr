@@ -89,11 +89,20 @@ private struct WMListEmpty: View {
 
     var body: some View {
         if isError { errorBody } else {
-            // Web `TvEmptyState`: the disc and its copy sit at the top of the panel (42 px down, 21 px in).
+            // Web `TvEmptyState`: on a phone the disc and its copy are centred in the page body, 29 px from the edge.
             WMEmptyStateRow(title: title, description: description)
-                .padding(.leading, 21)
-                .padding(.top, -42)
+                .padding(.leading, isPhone ? 13 : 21)
+                .padding(.top, isPhone ? phoneTop : -42)
         }
+    }
+
+    private var isPhone: Bool { PlayarrLayout.isPhone(UIScreen.main.bounds.size) }
+
+    /// The distance from the top padding of `WMListPage`.
+    private var phoneTop: CGFloat {
+        PlayarrPageTokens.emptyStateTop(
+            screenHeight: UIScreen.main.bounds.height, topInset: WM.topInset, bottomInset: WM.bottomInset
+        ) - (84 + WM.topShift)
     }
 
     private var errorBody: some View {

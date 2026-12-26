@@ -9,6 +9,16 @@ enum PlayarrPageTokens {
     static let gutter: CGFloat = 16
     /// Header top is `--mobile-top-inset` + 2 pt (`--page-header-top`).
     @MainActor static var headerTop: CGFloat { WM.topInset + 2 }
+    /// `--page-body-top` on a phone: where the page body starts, below the header.
+    static func bodyTop(topInset: CGFloat) -> CGFloat { topInset + 72 }
+
+    /// Top of the 116 pt empty-state disc on a phone. The web centres it between the page body top and
+    /// `--mobile-bottom-clearance` (the 58 pt bar, its offset and one gutter). `above` is the height of any content before it.
+    static func emptyStateTop(screenHeight: CGFloat, topInset: CGFloat, bottomInset: CGFloat, above: CGFloat = 0) -> CGFloat {
+        let top = bodyTop(topInset: topInset) + above
+        let bottom = screenHeight - (58 + bottomInset + gutter)
+        return max(top, (top + bottom - 116) / 2)
+    }
 }
 
 /// The one Back button: a round `controlHeight` circle (owner decision Q10). Every page uses this view, never a

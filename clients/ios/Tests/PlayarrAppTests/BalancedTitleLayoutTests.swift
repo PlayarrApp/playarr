@@ -24,3 +24,18 @@ final class BalancedTitleLayoutTests: XCTestCase {
         XCTAssertNil(LibraryOverlayParity.previewWork(actionsWork: nil, focusedWork: nil, works: [String]()))
     }
 }
+
+/// The phone empty state follows the web layout, measured on the web at 390 x 844 with no safe area.
+final class EmptyStatePositionTests: XCTestCase {
+    func testDiscIsCentredInThePageBody() {
+        let watchlist = PlayarrPageTokens.emptyStateTop(screenHeight: 844, topInset: 14, bottomInset: 8)
+        XCTAssertEqual(watchlist + 58, 423.7, accuracy: 1)
+        let downloads = PlayarrPageTokens.emptyStateTop(screenHeight: 844, topInset: 14, bottomInset: 8, above: 38)
+        XCTAssertEqual(downloads + 58, 442.8, accuracy: 1)
+    }
+
+    func testDiscNeverCoversTheHeader() {
+        let top = PlayarrPageTokens.emptyStateTop(screenHeight: 240, topInset: 14, bottomInset: 21)
+        XCTAssertEqual(top, PlayarrPageTokens.bodyTop(topInset: 14))
+    }
+}
