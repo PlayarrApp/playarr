@@ -328,7 +328,7 @@ class PlayarrTvNavigationUiTest {
         val similar = listOf(work("s0"), work("s1"))
         compose.setContent {
             MovieDetailBrowser(
-                mediaFileId = "media", chapters = chapters, credits = WorkCreditsResponse(), similarWorks = similar,
+                workTitle = "Test Movie A", mediaFileId = "media", chapters = chapters, credits = WorkCreditsResponse(), similarWorks = similar,
                 serverUrl = "http://localhost", accessToken = null, isTelevision = true, launchSettings = null,
                 onPlay = { _, _, _ -> }, onOpenWork = {}, playFocus = playFocus, modifier = Modifier.fillMaxSize(),
             )

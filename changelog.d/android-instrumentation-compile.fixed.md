@@ -1,0 +1,1 @@
+- The Android instrumentation tests compile again (the TV calendar agenda and film detail tests missed newly required parameters).

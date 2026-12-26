@@ -167,7 +167,7 @@ class PlayarrCalendarTvNavUiTest {
             val window = CalendarWindow(monday, monday.plusDays(30))
             val state = CalendarUiState(CalendarViewMode.Agenda, monday, window)
             val item = all.firstOrNull { it.id == selected }?.let { CalendarItem.Single(it) }
-            TvCalendarAgenda(state, days, loading = false, selected = item, zone = zone, locale = Locale.ENGLISH,
+            TvCalendarAgenda(state, days, loading = false, selected = item, zone = zone, today = monday, locale = Locale.ENGLISH,
                 onSelect = { selected = it.key }, onOpenWork = {}, onPlay = {}, actions = holder, onJump = {})
         }
         compose.onNodeWithText(title(0, 0), substring = true).requestFocus()
