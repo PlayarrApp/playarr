@@ -441,6 +441,8 @@ export struct PlayerChrome {
   onMinimise: () => void = () => {};
   /** Subtitles and audio: the CC button (TV) shows only when the file has something to choose. */
   @Prop hasTracks: boolean = false;
+  /** The active audio track's label; empty disables the audio button (web: "Audio: Unavailable"). */
+  @Prop audioLabel: string = '';
   onOpenTracks: () => void = () => {};
   /** Quality: the negotiated quality's name on a pill (TV); empty while the server offers no choice. */
   @Prop qualityLabel: string = '';
@@ -615,6 +617,32 @@ export struct PlayerChrome {
     })
   }
 
+  /** The audio button, as on web: it names the active track and opens the tracks panel, also with a single track. It reads
+   * `audioLabel` itself, because a value passed to a @Builder does not refresh. */
+  @Builder
+  private audioButton(iconSize: number, size: number): void {
+    ChromeButton({
+      label: '',
+      icon: $r('app.media.player_audio'),
+      iconSize: iconSize,
+      nodeName: this.audioLabel.length > 0 ? 'Audio: ' + this.audioLabel : 'Audio: Unavailable',
+      circle: true,
+      fillAlpha: 0,
+      ringAlpha: 0,
+      active: this.audioLabel.length > 0,
+      buttonWidth: size,
+      buttonHeight: size,
+      onActivate: (): void => {
+        if (this.audioLabel.length > 0) {
+          this.onOpenTracks();
+        }
+      },
+      notifyFocusChanged: ((focused: boolean): void => {
+        this.setChildFocused(focused);
+      }),
+    })
+  }
+
   /** Previous / next as web draws them: a bar and a triangle in the 64 px slot, dimmed while there is nothing to skip to. */
   @Builder
   private tvSkip(previous: boolean, active: boolean, onTap: () => void): void {
@@ -773,8 +801,7 @@ export struct PlayerChrome {
               })
           }
           Blank()
-          // web: the audio-track button is disabled (opacity .28) with no alternative track, named "Audio: Unavailable"
-          this.tvIcon($r('app.media.player_audio'), (): void => {}, false, 'Audio: Unavailable')
+          this.audioButton(tv(20), tv(TV_SEEK_SIZE))
           this.tvIcon($r('app.media.player_subtitles'), (): void => { if (this.hasTracks) { this.onOpenTracks(); } }, true, 'Subtitles: Off')
           this.tvIcon($r('app.media.player_queue'), (): void => {}, true, 'Playlist: 1 item')
           if (this.qualityLabel.length > 0) {
@@ -922,7 +949,10 @@ export struct PlayerChrome {
         .position({ x: 66, y: 674 })
       this.phoneSkip(false, this.canNext, this.onNext, 112, 674)
       this.phoneButton('Mute', $r('app.media.player_volume'), 20, this.onToggleMute, false, 158, 674)
-      this.phoneButton('Audio: Unavailable', $r('app.media.player_audio'), 20, (): void => {}, false, 204, 674, true) // web: the audio button is disabled (opacity .28) with no alternative track
+      Column() {
+        this.audioButton(20, 44)
+      }
+      .position({ x: 204, y: 674 })
       this.phoneButton('Subtitles: Off', $r('app.media.player_subtitles'), 20, this.onOpenTracks, false, 250, 674)
       this.phoneButton('Playlist: 1 item', $r('app.media.player_queue'), 20, (): void => {}, false, 296, 674)
       // web phone: the button is 44 wide with no padding; its content (a 22 wide HD glyph, 8.8 gap, the label at its widest word) is wider

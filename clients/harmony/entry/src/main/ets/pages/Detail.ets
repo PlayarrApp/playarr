@@ -102,7 +102,7 @@
 
 import { t, tf } from '../core/Language';
 import { balanceTitle } from '../core/TitleBalance';
-import { nunito, nunitoAt, arrowFont, glyphFamily, webLineHeight, webLineSpacing } from '../design/Typography';
+import { nunito, nunitoAt, arrowFont, glyphFamily, glyphText, webLineHeight, webLineSpacing } from '../design/Typography';
 import { image } from '@kit.ImageKit';
 import { LengthMetrics } from '@kit.ArkUI';
 
@@ -1761,10 +1761,10 @@ struct Detail {
     return this.playFocused && !isTvMetrics() ? '#ffffff' : toResourceColor(isTvMetrics() ? activeColors().onAccent : activeColors().bg);
   }
 
-  /** Phone play glyph: a drawn triangle, because the Previewer renders the text glyph as an emoji box. */
+  /** Phone play glyph. */
   @Builder
   private playTriangle(): void {
-    Text('\u25B6').fontFamily(glyphFamily('\u25B6', nunito(400))) // web draws the glyph (7.3 x 13 at 9.5 vp)
+    Text(glyphText('\u25B6')).fontFamily(glyphFamily('\u25B6', nunito(400))) // web draws the glyph (7.3 x 13 at 9.5 vp)
       .fontSize(9.5).lineHeight(webLineHeight(9.5)).halfLeading(true)
       .fontColor(this.playInk())
   }
@@ -1782,7 +1782,7 @@ struct Detail {
 
     Row({ space: Spacing.sm }) {
       if (isTvMetrics()) {
-        Text('\u25B6').fontFamily(glyphFamily('\u25B6', nunitoAt(400, PLAY_BUTTON_ICON_SIZE)))
+        Text(glyphText('\u25B6')).fontFamily(glyphFamily('\u25B6', nunitoAt(400, PLAY_BUTTON_ICON_SIZE)))
           .fontSize(PLAY_BUTTON_ICON_SIZE).lineHeight(webLineHeight(PLAY_BUTTON_ICON_SIZE)).halfLeading(true)
           .fontColor(this.playInk())
       } else {
@@ -1903,7 +1903,7 @@ struct Detail {
   @Builder
   private actionPill(label: string, glyph: string, primary: boolean, enabled: boolean, onPress: () => void): void {
     Row({ space: tv(primary ? PILL_PRIMARY_GAP : PILL_SECONDARY_GAP) }) {
-      Text(glyph).fontFamily(glyphFamily(glyph, nunitoAt(400, tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15))))
+      Text(glyphText(glyph)).fontFamily(glyphFamily(glyph, nunitoAt(400, tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15))))
         .fontSize(tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15)).lineHeight(webLineHeight(tv(primary ? PILL_PRIMARY_FONT * 0.85 : PILL_SECONDARY_FONT * 1.15))).halfLeading(true)
         .fontColor(primary ? (this.filmPlayFocused(primary) ? '#ffffff' : toResourceColor(activeColors().bg)) : (resolvedThemeMode() === 'dark' ? PILL_GLYPH_DARK : PLAY_FOCUS_FILL))  // web: the secondary pills' glyph is pink
         .translate({ y: primary ? (this.isSeriesPage() ? -1.2 : 0) : (glyph === '+' || glyph === '\u2713' ? -1.15 : 1.35) })
