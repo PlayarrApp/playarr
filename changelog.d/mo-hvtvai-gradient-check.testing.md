@@ -1,1 +1,0 @@
-- The gradient image check compares image content instead of compressed bytes, so it passes on Node versions with a different zlib.

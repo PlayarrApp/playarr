@@ -1,3 +1,0 @@
-- HarmonyOS: fixed series Play on phones and tablets when there is a choice of episode, live events after sign-in and after temporary errors, and the household block that covered the Profiles page (mo-hvtvai, 17.10974).
-- HarmonyOS: fixed the mini-player losing progress, leaving a second player running and continuing after sign-out, seeking that dropped the chosen audio and quality, and a cancelled cast that still started (mo-hvtvai, 17.10974).
-- HarmonyOS: sign-out and profile changes no longer wait on an unreachable server while the mini-player closes, and a late progress save cannot reach the next profile (mo-hvtvai, 17.10974).
