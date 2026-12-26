@@ -20,9 +20,18 @@ internal fun webVu(minCss: Float, percent: Float, maxCss: Float): Dp {
     return ((percent * viewportHeightCss / 100f).coerceIn(minCss, maxCss) / scale).dp
 }
 
-/** A configuration size in dp at [densityDpi], converted to the television canvas's 160 dpi (0 is Android's "undefined"). */
-internal fun tvCanvasDp(sizeDp: Int, densityDpi: Int): Int =
-    if (sizeDp <= 0 || densityDpi <= 0) sizeDp else Math.round(sizeDp * densityDpi / 160f)
+/**
+ * The density that makes a television panel [screenWidthDp] wide at [densityDpi] a 1920 dp canvas: 160 at 1080p, 107 at 720p, 320 at 4K.
+ * A window narrower than half that canvas (picture-in-picture) is not a panel and keeps 160, as does an undefined size.
+ */
+internal fun tvCanvasDensityDpi(screenWidthDp: Int, densityDpi: Int): Int {
+    val widthPx = screenWidthDp * densityDpi / 160f
+    return if (widthPx < 960f) 160 else Math.round(widthPx * 160f / 1920f)
+}
+
+/** A configuration size in dp at [fromDpi], converted to the television canvas's [toDpi] (0 is Android's "undefined"). */
+internal fun tvCanvasDp(sizeDp: Int, fromDpi: Int, toDpi: Int): Int =
+    if (sizeDp <= 0 || fromDpi <= 0) sizeDp else Math.round(sizeDp * fromDpi / toDpi.toFloat())
 
 /** Top padding of the library grid: web's `--library-rail-top` less the header, never negative (a 720p viewport's 128 px is less than the header). */
 internal fun tvLibraryGridTop(railTop: Dp, header: Dp = 140.dp): Dp = (railTop - header).coerceAtLeast(0.dp)
