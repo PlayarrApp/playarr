@@ -211,13 +211,15 @@ class PlayarrTvNavigationUiTest {
             val device = androidx.compose.ui.platform.LocalConfiguration.current
             val viewport = remember(device) { android.content.res.Configuration(device).apply { viewportHeightDp?.let { screenHeightDp = it } } }
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides viewport) {
-                LibraryResults(
-                    works = works, viewMode = LibraryViewMode.Screen, artworkSize = LibraryArtworkSize.Medium,
-                    serverUrl = "http://localhost", accessToken = null, isTelevision = true, selectedId = focused,
-                    progressByWork = emptyMap(), progressLoaded = true,
-                    onSelected = { focused = it.id }, onOpen = {}, onContext = {},
-                    grid = grid, gridState = rememberLazyGridState(),
-                )
+                WithDisplayPreferences {
+                    LibraryResults(
+                        works = works, viewMode = LibraryViewMode.Screen, artworkSize = LibraryArtworkSize.Medium,
+                        serverUrl = "http://localhost", accessToken = null, isTelevision = true, selectedId = focused,
+                        progressByWork = emptyMap(), progressLoaded = true,
+                        onSelected = { focused = it.id }, onOpen = {}, onContext = {},
+                        grid = grid, gridState = rememberLazyGridState(),
+                    )
+                }
             }
             LaunchedEffect(Unit) { grid.focus(0, 0) }
         }
