@@ -2198,7 +2198,7 @@ private fun TvCalendarDetails(item: CalendarItem, locale: Locale, zone: ZoneId, 
             "$kindLabel · ${calendarReleaseTypeLabel(entry.releaseType)}".uppercase(locale), color = palette.brandInk,
             fontSize = webVw(9.28f, 0.64f, 13f).value.sp, lineHeight = 18.432.sp, fontWeight = FontWeight(860), letterSpacing = 0.983.sp, style = WebTextStyle,
         )
-        WebHeroTitle(item.title, Modifier.padding(top = (if (tablet) 29.6.dp else 24.3.dp)), maxLines = 3, exportRole = "text")
+        WebHeroTitle(item.title, Modifier.padding(top = (if (tablet) 29.6.dp else 24.3.dp)), exportRole = "text")
         WebInlineRow(
             listOf(calendarItemSubtitle(item), whenText).filter(String::isNotBlank), gap = 12.8.dp + (if (tablet) 6.dp else 0.dp),
             style = WebTextStyle.merge(androidx.compose.ui.text.TextStyle(fontSize = metaFont.sp, lineHeight = (metaFont * 1.5f).sp, fontWeight = FontWeight(600))),

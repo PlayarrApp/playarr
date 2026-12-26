@@ -3403,13 +3403,39 @@ internal fun WebClampedText(
     }
 }
 
+/** [text] cut at every place a line may break (Unicode line breaking), each piece with its trailing space. */
+internal fun webLineBreakPieces(text: String, locale: java.util.Locale = java.util.Locale.ROOT): List<String> {
+    val breaks = java.text.BreakIterator.getLineInstance(locale).apply { setText(text) }
+    val pieces = ArrayList<String>()
+    var from = breaks.first()
+    while (true) {
+        val to = breaks.next()
+        if (to == java.text.BreakIterator.DONE) return pieces
+        pieces += text.substring(from, to)
+        from = to
+    }
+}
+
+/** Lines that greedy wrapping of [count] pieces needs when [fits] (from, to) tells whether a run fits; one piece always takes a line. */
+internal fun greedyLineCount(count: Int, fits: (Int, Int) -> Boolean): Int {
+    var lines = 0
+    var at = 0
+    while (at < count) {
+        var end = at + 1
+        while (end < count && fits(at, end + 1)) end++
+        at = end
+        lines++
+    }
+    return lines
+}
+
 /**
- * Web hero title (`h2`: 69.12 px / 560, tracking -0.072em, line-height 0.9, max-width 9ch, at most two lines).
+ * Web hero title (`h2`: 69.12 px / 560, tracking -0.072em, line-height 0.9, max-width 9ch, as many lines as the title needs).
  * Compose will not compress a line box below the font's own metrics, so each wrapped line is drawn in its own
  * 62.208 dp box with the glyphs centred, which is where CSS puts them.
  */
 @Composable
-internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines: Int = 2, exportRole: String = "heading") {
+internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, exportRole: String = "heading") {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = LocalDensity.current
     val style = androidx.compose.ui.text.TextStyle(
@@ -3421,7 +3447,7 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
         fontFamily = webFontFamily,
         textMotion = if (webFontFamily != null) androidx.compose.ui.text.style.TextMotion.Animated else null,
     )
-    val lines = remember(title, density, webFontFamily, maxLines) {
+    val lines = remember(title, density, webFontFamily) {
         // CSS `max-width: 9ch`: nine advances of the "0" glyph in the title font, without the letter spacing.
         // Exact (float) advance, floored once: nine rounded-up single advances made the box ~4 px wider than web's.
         val nineCh = measurer.measure("0".repeat(9), style.copy(letterSpacing = 0.sp)).getLineRight(0).toInt()
@@ -3429,22 +3455,26 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
             text = title,
             style = style,
             constraints = androidx.compose.ui.unit.Constraints(maxWidth = width),
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
         )
         // CSS `text-wrap: balance` as Chrome does it: keep the greedy line count, then choose the break set with the smallest
         // sum of squared line widths plus a one-word-last-line penalty (checked against Chrome on 400 random titles: 97% of titles). Breaks fall after spaces and hyphens.
         val greedy = measureAt(nineCh)
-        val tokens = title.split(Regex("(?<=\\s)|(?<=-)")).filter { it.isNotEmpty() }
+        var tokens = title.split(Regex("(?<=\\s)|(?<=-)")).filter { it.isNotEmpty() }
         fun lineText(from: Int, to: Int) = tokens.subList(from, to).joinToString("").trimEnd()
         val widthMemo = HashMap<Long, Float>()
         fun lineWidth(from: Int, to: Int) = widthMemo.getOrPut(from.toLong() * 1000 + to) {
             measurer.measure(lineText(from, to), style, softWrap = false, maxLines = 1).size.width.toFloat()
         }
-        if (greedy.lineCount < 2 || greedy.multiParagraph.didExceedMaxLines || tokens.size < 2) {
+        // Compose breaks a word wider than the box between letters; CSS keeps it whole and lets it overflow. ICU gives the real break
+        // opportunities (Thai and CJK have some without a space), and each over-wide piece takes a line of its own.
+        val pieces = webLineBreakPieces(title)
+        val overWide = pieces.any { measurer.measure(it.trimEnd(), style, softWrap = false, maxLines = 1).size.width > nineCh }
+        if (overWide) tokens = pieces
+        if (overWide && tokens.size < 2) return@remember listOf(title)
+        if (greedy.lineCount < 2 || tokens.size < 2) {
             return@remember (0 until greedy.lineCount).map { title.substring(greedy.getLineStart(it), greedy.getLineEnd(it, visibleEnd = true)).trimEnd() }
         }
-        val lineCount = greedy.lineCount
+        val lineCount = if (overWide) greedyLineCount(tokens.size) { from, to -> lineWidth(from, to) <= nineCh } else greedy.lineCount
         // best[k][i]: least sum of squared widths for tokens i.. in exactly k lines (each line fits, or is one token).
         val best = HashMap<Long, Pair<Float, Int>?>()
         fun solve(i: Int, k: Int): Pair<Float, Int>? = best.getOrPut(i.toLong() * 100 + k) {
@@ -3482,6 +3512,7 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
                     style = style,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Visible,
                     modifier = Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true).then(if (exportRole == "heading") Modifier.semantics { heading() } else Modifier),
                 )
             }
@@ -4636,6 +4667,10 @@ private fun PhoneLanguageMultiSelect(title: String, entries: List<LanguageFacetE
     }
 }
 
+/** CSS `text-transform: capitalize`, which the web sets on every filter choice: the first letter of each word, the rest unchanged. */
+internal fun cssCapitalize(text: String, locale: java.util.Locale): String =
+    text.split(' ').joinToString(" ") { word -> word.replaceFirstChar { it.titlecase(locale) } }
+
 @Composable
 private fun <T> LibraryFilterChoices(
     title: String,
@@ -4667,10 +4702,6 @@ private fun <T> LibraryFilterChoices(
                 }
             }
         }
-/** CSS `text-transform: capitalize`, which the web sets on every filter choice: the first letter of each word, the rest unchanged. */
-internal fun cssCapitalize(text: String, locale: java.util.Locale): String =
-    text.split(' ').joinToString(" ") { word -> word.replaceFirstChar { it.titlecase(locale) } }
-
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -6723,7 +6754,9 @@ private fun ExperienceVideoDetailContent(
                 Modifier
                     .width(455.dp + playarrPageMetrics(true).start + 28.dp)
                     .fillMaxHeight()
-                    .padding(start = playarrPageMetrics(true).start, top = tvHeroTop(), end = 28.dp, bottom = 64.dp),
+                    .padding(start = playarrPageMetrics(true).start, top = tvHeroTop(), end = 28.dp)
+                    // Web `.tv-detail-copy` has no height limit: a long title moves the pills down, it never squeezes them.
+                    .wrapContentHeight(Alignment.Top, unbounded = true),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 VideoDetailCopy(
@@ -6782,6 +6815,11 @@ private fun ExperienceVideoDetailContent(
                         .align(Alignment.CenterEnd),
                 )
             } else if (mediaFileId != null) {
+                val chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L)
+                // Web `.tv-rail-surface`: the frosted panel (62% of the stage) behind the tracks, drawn only when there is a track.
+                if (chapters.isNotEmpty() || credits.cast.isNotEmpty() || similarWorks.isNotEmpty()) {
+                    Box(Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd).parityBox("container").background(webRailSurfaceBrush()))
+                }
                 MovieDetailBrowser(
                     workTitle = detail.work.title,
                     mediaFileId = mediaFileId,
@@ -6819,11 +6857,6 @@ private fun ExperienceVideoDetailContent(
                 movieRuntimeMs = movieMetadata?.durationMs,
                 chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L),
                 generatedChapters = movieChapters.isEmpty(),
-                val chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L)
-                // Web `.tv-rail-surface`: the frosted panel (62% of the stage) behind the tracks, drawn only when there is a track.
-                if (chapters.isNotEmpty() || credits.cast.isNotEmpty() || similarWorks.isNotEmpty()) {
-                    Box(Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd).parityBox("container").background(webRailSurfaceBrush()))
-                }
                 credits = credits,
                 similarWorks = similarWorks,
                 availabilityLag = availabilityLag,
