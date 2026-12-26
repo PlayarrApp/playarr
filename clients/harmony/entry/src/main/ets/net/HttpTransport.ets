@@ -35,6 +35,7 @@
 
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { LiveResponseGate } from '../core/LiveEvents.ts';
 
 /** Default connect/read timeout for an ordinary JSON request (brief
  * section 3.2 / 7.3: "a 60 s connect/read timeout"). */
@@ -300,7 +301,7 @@ export function openStreamingGetRequest(
 ): StreamingHttpHandle {
   const client = http.createHttp();
   let closed = false;
-  let headersDelivered = false;
+  const gate = new LiveResponseGate();
 
   const finish = (cleanClose: boolean): void => {
     if (closed) {
@@ -319,13 +320,12 @@ export function openStreamingGetRequest(
   };
 
   client.on('headersReceive', (headerObj: Object): void => {
-    if (closed || headersDelivered) {
+    if (closed) {
       return;
     }
-    headersDelivered = true;
-    const headerMap = toHeaderMap(headerObj);
-    const contentType = findHeader(headerMap, 'content-type');
-    callbacks.onHeaders(200, contentType);
+    if (gate.onHeaders(findHeader(toHeaderMap(headerObj), 'content-type'))) {
+      callbacks.onHeaders(200, gate.contentType());
+    }
   });
 
   client.on('dataReceive', (chunk: ArrayBuffer): void => {
@@ -336,7 +336,10 @@ export function openStreamingGetRequest(
   });
 
   client.on('dataEnd', (): void => {
-    finish(true);
+    // A short error body can end before the status is known; the request result below then closes the stream.
+    if (gate.mayEnd()) {
+      finish(true);
+    }
   });
 
   const options: http.HttpRequestOptions = {
@@ -351,11 +354,8 @@ export function openStreamingGetRequest(
     if (closed) {
       return;
     }
-    if (!headersDelivered) {
-      headersDelivered = true;
-      callbacks.onHeaders(Number(statusCode), null);
-    } else if (Number(statusCode) !== 200) {
-      callbacks.onHeaders(Number(statusCode), null);
+    if (gate.onFinalStatus(Number(statusCode))) {
+      callbacks.onHeaders(Number(statusCode), gate.contentType());
     }
     finish(Number(statusCode) === 200);
   }).catch((): void => {

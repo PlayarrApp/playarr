@@ -56,6 +56,7 @@ import { window } from '@kit.ArkUI';
 
 import { resolveClientPlatform } from './core/AppConfig.ts';
 import { DeviceProfile } from './core/DeviceProfile.ts';
+import { LiveEventsGate } from './core/LiveEvents.ts';
 
 import {
   getCalendarLink,
@@ -91,6 +92,7 @@ let sessionManagerInstance: SessionManager | null = null;
 let playarrClientInstance: PlayarrClient | null = null;
 let deviceAuthServiceInstance: DeviceAuthService | null = null;
 let liveEventsServiceInstance: LiveEventsService | null = null;
+let liveEventsGate: LiveEventsGate | null = null;
 
 /**
  * The `clientPlatform` wire name to boot with: the `DeviceProfile`
@@ -128,11 +130,16 @@ export async function bootstrapAppContainer(context: common.Context, windowStage
   playarrClientInstance = client;
   deviceAuthServiceInstance = deviceAuth;
   liveEventsServiceInstance = liveEvents;
+  const gate = new LiveEventsGate(liveEvents);
+  liveEventsGate = gate;
+  session.setSessionChangeListener((): void => {
+    gate.sessionChanged(session.getAccessToken() !== null);
+  });
 
   await directory.initialize();
   await session.initialize();
   session.startProactiveRefreshTimer();
-  liveEvents.setActive(session.getAccessToken() !== null);
+  gate.sessionChanged(session.getAccessToken() !== null);
 }
 
 function requireInstance<T>(instance: T | null, accessorName: string): T {
@@ -169,10 +176,10 @@ export function getLiveEventsService(): LiveEventsService {
   return requireInstance(liveEventsServiceInstance, 'getLiveEventsService');
 }
 
-/** Safe lifecycle hook for `EntryAbility#onForeground` / `onBackground`. */
+/** Safe lifecycle hook for `EntryAbility#onForeground` / `onBackground`. Live events also need a session (`LiveEventsGate`). */
 export function setLiveEventsActive(active: boolean): void {
-  if (liveEventsServiceInstance !== null) {
-    liveEventsServiceInstance.setActive(active);
+  if (liveEventsGate !== null) {
+    liveEventsGate.setForeground(active);
   }
 }
 

@@ -89,7 +89,8 @@ class PlayerSessionStoreImpl {
   private artworkWorkId: string = '';
   private tickHandle: number | null = null;
   private heartbeatHandle: number | null = null;
-  private tearingDown: boolean = false;
+  /** Sessions whose teardown is running: a guard per session, so closing one never skips another. */
+  private tearingDown: LivePlayerSession[] = [];
 
   public getActiveController(): AvPlayerController | null {
     return this.activeSession !== null ? this.activeSession.controller : null;
@@ -99,10 +100,11 @@ class PlayerSessionStoreImpl {
     return this.snapshot;
   }
 
-  /** Marks a fullscreen playback session active (stops any prior minimised session first). */
+  /** Marks a fullscreen playback session active. Any minimised session is stopped first, also one of the same file: the page
+   * that calls this owns a new player, and a restore has already claimed its session through `takeSessionForRestore`. */
   public beginFullscreen(mediaFileId: string, workId: string, title: string, localPath: string): void {
     const existing = this.activeSession;
-    if (existing !== null && existing.mediaFileId !== mediaFileId) {
+    if (existing !== null) {
       void this.teardownLiveSession(existing, { kind: 'stop', reason: 'user_stopped' });
       this.activeSession = null;
       this.clearTimers();
@@ -217,6 +219,7 @@ class PlayerSessionStoreImpl {
           session.isPlaying
         );
         if (state === 'playing') {
+          this.reportEnteredPlaying(session);
           this.startHeartbeat(session);
         } else if (state === 'paused') {
           this.clearHeartbeat();
@@ -263,6 +266,19 @@ class PlayerSessionStoreImpl {
     return callbacks;
   }
 
+  /** The same rule as `Player.ets#handleEnteredPlaying`: one `start` per negotiated session, `resume` after that. */
+  private reportEnteredPlaying(session: LivePlayerSession): void {
+    if (session.reporter === null) {
+      return;
+    }
+    if (!session.hasStartedOnce) {
+      session.hasStartedOnce = true;
+      session.reporter.reportStart();
+      return;
+    }
+    session.reporter.reportResume(session.controller.getCurrentPositionMs());
+  }
+
   private async handleMinimisedEnded(session: LivePlayerSession): Promise<void> {
     this.clearTimers();
     this.activeSession = null;
@@ -284,17 +300,21 @@ class PlayerSessionStoreImpl {
   }
 
   private async teardownLiveSession(session: LivePlayerSession, outcome: PlaybackTeardownOutcome): Promise<void> {
-    if (this.tearingDown) {
+    if (this.tearingDown.indexOf(session) !== -1) {
       return;
     }
-    this.tearingDown = true;
-    session.controller.setSurfaceTeardownSuppressed(false);
-    const positionMs: number = session.controller.getCurrentPositionMs();
-    if (session.reporter !== null) {
-      await session.reporter.teardown(outcome, positionMs);
+    this.tearingDown.push(session);
+    try {
+      session.controller.setSurfaceTeardownSuppressed(false);
+      // Read before the controller clears it, then stop the player at once: the reporter waits for the network.
+      const positionMs: number = session.controller.getCurrentPositionMs();
+      await session.controller.teardown();
+      if (session.reporter !== null) {
+        await session.reporter.teardown(outcome, positionMs);
+      }
+    } finally {
+      this.tearingDown = this.tearingDown.filter((entry: LivePlayerSession): boolean => entry !== session);
     }
-    await session.controller.teardown();
-    this.tearingDown = false;
   }
 
   private async ensureArtwork(workId: string): Promise<void> {

@@ -182,6 +182,8 @@ struct Profiles {
   /** The avatar chosen in Settings > Profile avatar ('' until one is saved on the server). */
   @StorageProp('currentAvatarPreset') private avatarOverride: string = '';
 
+  private signingOut: boolean = false;
+
   aboutToAppear(): void {
     savedLanguageChoice().then((value: string) => { this.languageChoice = value; });
     syncCurrentAvatar();
@@ -338,7 +340,16 @@ struct Profiles {
    * preserves the server address list) or, defensively, `ROUTES.ServerSetup`
    * when `ServerDirectory` reports none at all. */
   private async handleSignOut(): Promise<void> {
-    await getSessionManager().signOut();
+    if (this.signingOut) {
+      return;
+    }
+    // signOut() first waits for the minimised player's last progress save (`SessionManager#setBeforeSessionChange`).
+    this.signingOut = true;
+    try {
+      await getSessionManager().signOut();
+    } finally {
+      this.signingOut = false;
+    }
     const activeBaseUrl = getServerDirectory().getActiveBaseUrl();
     if (activeBaseUrl === null) {
       replaceRoute(getNavStack(), ROUTES.ServerSetup);

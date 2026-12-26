@@ -180,6 +180,9 @@ function resolveAudioRendererInfo(mimeType: string): audio.AudioRendererInfo {
  */
 export class PlaybackSurfaceController extends XComponentController {
   private readonly owner: AvPlayerController;
+  /** The callback id of the surface created last. One controller serves the fullscreen and the mini `XComponent` in turn, so a
+   * late destroy of the old surface must not touch the new one. Compared with the callback id, not the accessor's. */
+  private currentCallbackId: string | null = null;
 
   constructor(owner: AvPlayerController) {
     super();
@@ -187,6 +190,7 @@ export class PlaybackSurfaceController extends XComponentController {
   }
 
   onSurfaceCreated(surfaceId: string): void {
+    this.currentCallbackId = surfaceId;
     // Prefer the controller's own accessor as the authoritative surface id
     // -- `getXComponentSurfaceId()` is the documented canonical read; the
     // callback parameter is cross-checked against it defensively rather
@@ -197,6 +201,11 @@ export class PlaybackSurfaceController extends XComponentController {
   }
 
   onSurfaceDestroyed(surfaceId: string): void {
+    if (this.currentCallbackId !== null && surfaceId !== this.currentCallbackId) {
+      logInfo(LOG_TAG, 'a superseded XComponent surface was destroyed; the current one stays');
+      return;
+    }
+    this.currentCallbackId = null;
     this.owner.handleSurfaceDestroyed(surfaceId);
   }
 }
@@ -220,6 +229,7 @@ export class AvPlayerController {
   private pendingLocalSeekMs: number | null = null;
   private currentAudioRendererInfo: audio.AudioRendererInfo | null = null;
   private suppressSurfaceTeardown: boolean = false;
+  private endSuppressionOnNextSurface: boolean = false;
 
   constructor() {
     this.surfaceController = new PlaybackSurfaceController(this);
@@ -230,12 +240,23 @@ export class AvPlayerController {
   /** Allows a fullscreen-to-mini-player surface handoff without releasing the live AVPlayer. */
   public setSurfaceTeardownSuppressed(suppressed: boolean): void {
     this.suppressSurfaceTeardown = suppressed;
+    this.endSuppressionOnNextSurface = false;
+  }
+
+  /** Restoring to fullscreen: keeps the AVPlayer alive until the new surface exists, whichever order the old one is destroyed in. */
+  public suppressSurfaceTeardownUntilNextSurface(): void {
+    this.suppressSurfaceTeardown = true;
+    this.endSuppressionOnNextSurface = true;
   }
 
   /** Called only by `PlaybackSurfaceController#onSurfaceCreated`. Not meant for a page to call directly. */
   public handleSurfaceCreated(surfaceId: string): void {
     logInfo(LOG_TAG, 'XComponent surface created');
     this.surfaceId = surfaceId;
+    if (this.endSuppressionOnNextSurface) {
+      this.endSuppressionOnNextSurface = false;
+      this.suppressSurfaceTeardown = false;
+    }
     const player = this.player;
     if (player !== null) {
       try {

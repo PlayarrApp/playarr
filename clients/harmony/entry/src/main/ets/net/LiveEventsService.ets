@@ -13,6 +13,7 @@ import { clientVersion } from '../core/AppConfig.ts';
 import {
   LIVE_STATE_IDLE,
   LiveEventsCoordinator,
+  LiveEventsSwitch,
   LiveInvalidation,
   LiveStreamCallbacks,
   LiveStreamOpenHandle,
@@ -111,7 +112,7 @@ class LiveEventsStreamTransport implements LiveStreamTransport {
   }
 }
 
-export class LiveEventsService {
+export class LiveEventsService implements LiveEventsSwitch {
   private readonly coordinator: LiveEventsCoordinator;
   private readonly stateListeners: ((state: string) => void)[] = [];
   private readonly invalidationListeners: ((items: LiveInvalidation[]) => void)[] = [];

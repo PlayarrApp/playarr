@@ -56,6 +56,7 @@ import { getSystemVersion } from '../data/SystemRepository';
 import { getHouseholdStatus } from '../data/HouseholdRepository';
 import {
   HouseholdBlockState,
+  householdAppliesToRoute,
   householdBlockFromStatus,
   householdRemainingMinutes,
 } from '../core/Household.ts';
@@ -69,7 +70,7 @@ import { HouseholdBlockedOverlay, HouseholdRemainingBadge } from '../design/comp
 import { ROUTES } from '../navigation/Routes';
 import { installNavStack, pushRoute } from '../navigation/NavStack';
 import { MiniPlayerOverlay } from '../player/MiniPlayerOverlay';
-import { MINI_PLAYER_VISIBLE_KEY } from '../player/PlayerSessionStore';
+import { MINI_PLAYER_VISIBLE_KEY, playerSessionStore } from '../player/PlayerSessionStore';
 
 import { logWarn } from '../util/Log';
 
@@ -88,6 +89,10 @@ struct Index {
   @State private householdBlockUntil: string = '';
   @State private householdRemainingMin: number = -1;
   private householdPollTimer: number = -1;
+  /** Bumped per status request: an answer that a newer request has overtaken is dropped (it may be the previous profile's). */
+  private householdRequest: number = 0;
+  /** The route on show, '' before the first page. */
+  @State private topRoute: string = '';
 
   // The ONE shared NavPathStack for the whole app, obtained here, at
   // construction, exactly once, see navigation/NavStack.ets's own header
@@ -110,7 +115,30 @@ struct Index {
       // any click/focus handler.
       this.getUIContext().getFocusController().activate(true, false);
     }
+    // The minimised player belongs to the session it was started in: stop it before the tokens change hands.
+    getSessionManager().setBeforeSessionChange((): Promise<void> => playerSessionStore.stopFromMiniPlayer());
+    this.navPathStack.setInterception({
+      didShow: (): void => {
+        this.handleRouteShown();
+      },
+    });
     this.runBoot();
+  }
+
+  private handleRouteShown(): void {
+    const names: string[] = this.navPathStack.getAllPathName();
+    const next: string = names.length > 0 ? names[names.length - 1] : '';
+    if (next === this.topRoute) {
+      return;
+    }
+    const leftProfileChoice: boolean = !householdAppliesToRoute(this.topRoute) && householdAppliesToRoute(next);
+    this.topRoute = next;
+    if (leftProfileChoice) {
+      // Another profile may be signed in now: drop the old answer and ask again.
+      this.householdBlocked = false;
+      this.householdRemainingMin = -1;
+      void this.refreshHouseholdStatus();
+    }
   }
 
   aboutToDisappear(): void {
@@ -121,13 +149,15 @@ struct Index {
   }
 
   private async refreshHouseholdStatus(): Promise<void> {
+    const request: number = this.householdRequest + 1;
+    this.householdRequest = request;
     if (getSessionManager().getAccessToken() === null) {
       this.householdBlocked = false;
       this.householdRemainingMin = -1;
       return;
     }
     const res = await getHouseholdStatus();
-    if (res.kind !== 'ok') {
+    if (res.kind !== 'ok' || request !== this.householdRequest) {
       return;
     }
     const block: HouseholdBlockState | null = householdBlockFromStatus(res.value);
@@ -157,6 +187,8 @@ struct Index {
   /** Step 1, and the entry point into step 2, see this file's header
    * comment for the full boot sequence. */
   private async runBoot(): Promise<void> {
+    // Before the early returns below: a run that starts at pairing needs the household screens too.
+    this.startHouseholdPolling();
 
     const directory = getServerDirectory();
     const activeBaseUrl = directory.getActiveBaseUrl();
@@ -221,7 +253,6 @@ struct Index {
       return;
     }
     pushRoute(this.navPathStack, ROUTES.Profiles);
-    this.startHouseholdPolling();
   }
 
   build() {
@@ -245,7 +276,7 @@ struct Index {
         MiniPlayerOverlay()
       }
 
-      if (this.householdBlocked) {
+      if (this.householdBlocked && householdAppliesToRoute(this.topRoute)) {
         HouseholdBlockedOverlay({
           blockKind: this.householdBlockKind,
           blockUntil: this.householdBlockUntil,
@@ -254,7 +285,7 @@ struct Index {
             pushRoute(this.navPathStack, ROUTES.Profiles);
           },
         })
-      } else if (this.householdRemainingMin >= 0) {
+      } else if (this.householdRemainingMin >= 0 && householdAppliesToRoute(this.topRoute)) {
         Row() {
           HouseholdRemainingBadge({ minutes: this.householdRemainingMin })
         }
