@@ -12,11 +12,17 @@ mkdir -p "$work/bin" "$work/repo/scripts" "$work/repo/backend/openapi"
 cat > "$work/bin/oasdiff" <<'STUB'
 #!/usr/bin/env bash
 [ "$1" = breaking ] || exit 0
-fail_on=0
-for arg in "$@"; do case "$arg" in --fail-on | --fail-on=*) fail_on=1 ;; esac; done
+fail_on=0; ignore=/dev/null; prev=
+for arg in "$@"; do
+  case "$arg" in --fail-on | --fail-on=*) fail_on=1 ;; esac
+  [ "$prev" = --err-ignore ] && ignore="$arg"
+  prev="$arg"
+done
 base="${*: -2:1}"; current="${*: -1}"
 while read -r line; do
-  if ! grep -qxF -- "$line" "$current"; then echo "removed: $line"; exit "$fail_on"; fi
+  if ! grep -qxF -- "$line" "$current" && ! grep -qxF -- "GET $line removed" "$ignore"; then
+    echo "error at $current, in API GET $line removed"; exit "$fail_on"
+  fi
 done < "$base"
 STUB
 chmod +x "$work/bin/oasdiff"
@@ -46,6 +52,14 @@ printf '/a:\n/b:\n/c:\n' > backend/openapi/playarr.yaml
 expect 0 "added path" --base HEAD
 printf '/a:\n' > backend/openapi/playarr.yaml
 expect 1 "removed path" --base HEAD
+# The line that a failure prints, recorded in the accepted-changes file, accepts that break and no other.
+accepted=backend/openapi/accepted-breaking-changes.txt
+tail -n 1 "$work/out" > "$accepted"
+expect 0 "recorded break" --base HEAD
+printf '/b:\n' > backend/openapi/playarr.yaml
+expect 1 "unrecorded break" --base HEAD
+rm "$accepted"
+printf '/a:\n' > backend/openapi/playarr.yaml
 git commit -qam breaking
 expect 1 "removed path against the parent commit"
 

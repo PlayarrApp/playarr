@@ -39,8 +39,10 @@
 #   2  usage/tooling error (spec missing, git ref not found, oasdiff or its image failed, etc.)
 #
 # Intentional breaking changes: add the change to backend/openapi/accepted-breaking-changes.txt in the same PR, one
-# line per change, copied from `oasdiff breaking -f singleline` output (oasdiff's --err-ignore format). The file is
-# optional. Remove its entries once the baseline contains the change.
+# line per change. On a failure this script prints the lines to copy, for example:
+#   GET /api/v1/example API path removed without deprecation [api-path-removed-without-deprecation].
+# The file is optional. Keep an entry until a later spec change is on main: a manual run on main compares with the
+# parent of the last spec change, so it still sees the break until then.
 
 set -euo pipefail
 
@@ -197,7 +199,10 @@ case "${status}" in
     ;;
   1)
     echo "openapi-diff-check.sh: BREAKING CHANGES DETECTED (see above)." >&2
-    echo "    If the break is intentional, record it in ${BREAKING_IGNORE_REL} (see this script's header)." >&2
+    echo "    If a break is intentional, add its line to ${BREAKING_IGNORE_REL}:" >&2
+    # oasdiff matches on "METHOD /path description"; its own "error at <file>, in API" prefix would stop the match.
+    "${OASDIFF[@]}" breaking -f singleline ${IGNORE_ARGS[@]+"${IGNORE_ARGS[@]}"} "${SPECS}/base.yaml" "${SPECS}/current.yaml" |
+      sed -nE 's/^error at [^,]*, (in API |in )?//p' >&2 || true
     exit 1
     ;;
   *)
