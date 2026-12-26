@@ -409,7 +409,7 @@ struct TVWorkDetailView: View {
 
     private func playLabel(_ text: String, light: Bool, focusedLook: Bool = false, playName: String? = nil) -> some View {
         HStack(spacing: 8.8) {
-            Text("\u{25B6}")
+            Text("\u{25B6}\u{FE0E}") // text style: without the selector tvOS draws the colour emoji
                 .font(TVTheme.font(size: 10.88, weight: .regular))
                 .parityLayout(text: "\u{25B6}", size: 10.88, weight: Int(TVTheme.cssWeight(.regular)), color: light ? DesignTokens.Color.backgroundBase : Color.white)
             Text(text)
