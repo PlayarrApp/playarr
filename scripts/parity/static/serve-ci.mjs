@@ -62,13 +62,13 @@ async function probe() {
 }
 let failure = new Error("not probed");
 for (const deadline = Date.now() + 90_000; failure && Date.now() < deadline;) {
-  if (server.exitCode !== null || art.exitCode !== null) break;
+  if ([server, art].some((c) => c.exitCode !== null || c.signalCode !== null)) break;
   failure = await probe().then(() => null, (e) => e);
   if (failure) await new Promise((r) => setTimeout(r, 500));
 }
 if (failure) {
   console.error(readFileSync(log, "utf8").split("\n").slice(-60).join("\n"));
-  console.error(`static parity server did not become ready: ${failure.message} (server exit ${server.exitCode}, artwork exit ${art.exitCode})`);
+  console.error(`static parity server did not become ready: ${failure.message} (server exit ${server.exitCode ?? server.signalCode}, artwork exit ${art.exitCode ?? art.signalCode})`);
   for (const child of [server, art]) try { child.kill(); } catch { /* already gone */ }
   process.exit(1);
 }

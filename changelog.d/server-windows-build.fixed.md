@@ -1,1 +1,2 @@
 - The server builds on Windows again: pausing a download for live playback uses process signals only where they exist, and the Dolby Vision profile list names its number type, which a Windows-only dependency had made ambiguous.
+- The server no longer crashes at start on Windows: it runs on a thread with an 8 MiB stack on every platform, where Windows gives a main thread only 1 MiB (mo-jzux2e, 17.10973).
