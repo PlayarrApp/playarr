@@ -167,8 +167,8 @@ namespace Playarr.Xbox.Views
             return false;
         }
 
-        // Control row in D-pad order (audio tracks are chosen in the audio and subtitles panel, so the audio icon is no stop): disabled controls are skipped, as on web (where the mute and fullscreen buttons are not D-pad stops on a TV).
-        private Button[] Row() => new[] { PrevButton, PlayPauseButton, NextButton, SubtitlesButton, QueueButton, QualityButton, InfoButton, DeviceButton }
+        // Control row in D-pad order (as on web, the audio button is the first stop of the right-hand group): disabled controls are skipped, as on web (where the mute and fullscreen buttons are not D-pad stops on a TV).
+        private Button[] Row() => new[] { PrevButton, PlayPauseButton, NextButton, AudioButton, SubtitlesButton, QueueButton, QualityButton, InfoButton, DeviceButton }
             .Where(b => b.IsEnabled && b.Visibility == Visibility.Visible).ToArray();
 
         private static char DirectionOf(Windows.System.VirtualKey key) => key switch

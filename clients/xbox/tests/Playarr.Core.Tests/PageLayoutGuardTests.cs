@@ -74,7 +74,14 @@ namespace Playarr.Core.Tests
         public void TitlesDoNotOverlapTheirNeighbours()
         {
             Assert.Contains("new Thickness(0, 6, CloseWidth + CloseGap, 0)", File.ReadAllText(Path.Combine(ViewsDir(), "Drawer.cs")));
-            Assert.DoesNotContain("MMMM yyyy", Source("CalendarPage"));
+            Assert.DoesNotContain("\"MMMM yyyy\"", Source("CalendarPage")); // a full date such as "d MMMM yyyy" is fine
+        }
+
+        /// <summary>Web's D-pad row stops on the audio button between Next and Subtitles.</summary>
+        [Fact]
+        public void PlayerRowStopsOnTheAudioButton()
+        {
+            Assert.Contains("NextButton, AudioButton, SubtitlesButton, QueueButton", Source("PlayerPage"));
         }
     }
 }
