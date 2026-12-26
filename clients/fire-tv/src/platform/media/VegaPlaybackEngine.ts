@@ -474,15 +474,18 @@ export class VegaPlaybackEngine extends BasePlaybackEngine implements PlaybackEn
   async load(source: PlaybackSource): Promise<void> {
     if (this.destroyed) throw new Error('VegaPlaybackEngine has been destroyed');
 
+    // Taken before the teardown: destroying the previous Shaka player rejects a load it still had pending, and that load
+    // must already know it was replaced, or it would report its rejection as this one's fatal error.
+    const generation = ++this.loadGeneration;
+
     // Single-decoder discipline (design doc §6.3): `teardownPromise` is a
     // CHAIN, not a flag, precisely so a `load()` arriving while a previous
     // teardown is still in flight queues fully behind it rather than racing
     // it -- `destroy()`'s own teardown and this one can never overlap.
     this.teardownPromise = this.teardownPromise.then(() => this.teardownCurrentPlayer());
     await this.teardownPromise;
-    if (this.destroyed) return;
+    if (generation !== this.loadGeneration || this.destroyed) return;
 
-    const generation = ++this.loadGeneration;
     this.externalSubtitleSources.clear();
     this.externalSubtitleShakaTrackIds.clear();
     this.externalSubtitleNativeTracks.clear();

@@ -238,6 +238,30 @@ describe('VegaPlaybackEngine', () => {
     expect(engine.getVideoPlayer()).toBe(videoPlayerB);
   });
 
+  it('does not report a load interrupted by the next one as an error', async () => {
+    const pending = new FakeShakaPlayer();
+    let interrupt: (error: Error) => void = () => undefined;
+    let reached: () => void = () => undefined;
+    const loading = new Promise<void>((resolve) => (reached = resolve));
+    pending.load = () => {
+      reached();
+      return new Promise((_, reject) => (interrupt = reject));
+    };
+    pending.destroy = async () => interrupt(new Error('LOAD_INTERRUPTED'));
+    const players = [pending, new FakeShakaPlayer()];
+    const engine = new VegaPlaybackEngine({createVideoPlayer: () => new FakeVideoPlayer(), resolveShaka: () => fakeShakaNamespace(players.shift()!)});
+    const states: string[] = [];
+    engine.onStateChange((state) => states.push(state.state));
+
+    const first = engine.load(HLS_SOURCE);
+    await loading;
+    await engine.load({...HLS_SOURCE, url: 'https://example.test/other.m3u8'});
+    await first;
+
+    expect(states).not.toContain('error');
+    expect(engine.getState().state).toBe('ready');
+  });
+
   it('play()/pause() delegate to the underlying player and update state', async () => {
     const {videoPlayer, engine} = createHarness();
     await engine.load(HLS_SOURCE);

@@ -16,6 +16,7 @@ import {useApiClient} from '../api/ApiClientProvider';
 import {albumArtworkUrl} from '../api/artworkUrl';
 import {ArtworkImage} from '../components/ArtworkImage';
 import {useLanguage} from '../i18n/LanguageProvider';
+import {onProgressSaved} from '../lib/progressWriter';
 import type {RouteName} from '../navigation/routes';
 import {mix} from '../theme/color';
 import {useTheme} from '../theme/ThemeProvider';
@@ -102,7 +103,7 @@ export function MusicDetailScreen({route, navigation, onPlay}: MusicDetailScreen
   const {t} = useLanguage();
   const workId = route.params.workId;
   const state = useWorkDetail(client, workId);
-  const progress = useAsyncData<WatchProgress[]>(() => client.listWatchProgress().catch(() => [] as WatchProgress[]), [client]);
+  const progress = useAsyncData<WatchProgress[]>(() => client.listWatchProgress(), [client], {subscribe: onProgressSaved});
   const albums = useMemo(() => (state.status === 'ready' ? artistChildren(state.data.children).filter((entry) => playableTracks(entry).length > 0) : []), [state]);
   const [albumIndex, setAlbumIndex] = useState(0);
   const [trackIndex, setTrackIndex] = useState(0);
