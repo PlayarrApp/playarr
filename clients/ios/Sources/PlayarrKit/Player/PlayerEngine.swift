@@ -138,6 +138,9 @@ public protocol PlayerEngine: AnyObject {
     /// Whether the current system and player layer can enter Picture-in-Picture.
     var isPictureInPicturePossible: Bool { get }
 
+    /// Whether the video is showing in the system Picture-in-Picture window now.
+    var isPictureInPictureActive: Bool { get }
+
     /// Starts system Picture-in-Picture when possible.
     func startPictureInPicture() -> Bool
 
@@ -148,6 +151,7 @@ public protocol PlayerEngine: AnyObject {
 @MainActor
 public extension PlayerEngine {
     var isPictureInPicturePossible: Bool { false }
+    var isPictureInPictureActive: Bool { false }
     func startPictureInPicture() -> Bool { false }
     func stopPictureInPicture() {}
 }
@@ -295,6 +299,10 @@ public final class AVPlayerEngine: NSObject, PlayerEngine {
     public var isPictureInPicturePossible: Bool {
         guard let controller = pictureInPictureController else { return false }
         return AVPictureInPictureController.isPictureInPictureSupported() && controller.isPictureInPicturePossible
+    }
+
+    public var isPictureInPictureActive: Bool {
+        pictureInPictureController?.isPictureInPictureActive ?? false
     }
 
     public func setPictureInPictureLayer(_ layer: AVPlayerLayer?) {

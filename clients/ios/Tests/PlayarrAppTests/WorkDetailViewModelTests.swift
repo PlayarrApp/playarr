@@ -367,6 +367,26 @@ final class PlayerViewModelLifecycleTests: XCTestCase {
         XCTAssertEqual(kinds.last, "stop")
     }
 
+    func testLeavingTheAppPausesUnlessPictureInPictureIsActive() async {
+        let cases: [(active: Bool, expected: PlayerPlaybackState)] = [(false, .paused), (true, .playing)]
+        for (pictureInPicture, expected) in cases {
+            let (viewModel, engine, recorder, mediaFileID) = makePlayer()
+            await viewModel.play(mediaFileID: mediaFileID, title: "Test Film")
+            engine.isPictureInPictureActive = pictureInPicture
+            engine.stateSubject.send(.playing)
+            engine.timeSubject.send(55)
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(viewModel.engineState, .playing)
+
+            viewModel.didEnterBackground()
+            try? await Task.sleep(for: .milliseconds(100))
+
+            XCTAssertEqual(engine.state, expected)
+            let writes = await recorder.progressWrites
+            XCTAssertEqual(writes.last?.positionMS, 55_000)
+        }
+    }
+
     func testStopNeverWritesZeroPositionWhenPlaybackNeverStarted() async {
         let (viewModel, _, recorder, mediaFileID) = makePlayer()
         await viewModel.play(mediaFileID: mediaFileID, title: "Test Film")
@@ -574,7 +594,8 @@ private final class PlayerEngineSpy: PlayerEngine {
     var didPlay = false
 
     let avPlayer: AVPlayer? = AVPlayer()
-    var statePublisher: AnyPublisher<PlayerPlaybackState, Never> { Empty().eraseToAnyPublisher() }
+    let stateSubject = PassthroughSubject<PlayerPlaybackState, Never>()
+    var statePublisher: AnyPublisher<PlayerPlaybackState, Never> { stateSubject.eraseToAnyPublisher() }
     let timeSubject = CurrentValueSubject<Double, Never>(0)
     var currentTimePublisher: AnyPublisher<Double, Never> { timeSubject.eraseToAnyPublisher() }
 
@@ -590,6 +611,7 @@ private final class PlayerEngineSpy: PlayerEngine {
     func selectSubtitleTrack(id: String?) {}
     func setPictureInPictureLayer(_ layer: AVPlayerLayer?) {}
     var isPictureInPicturePossible: Bool { false }
+    var isPictureInPictureActive = false
     func startPictureInPicture() -> Bool { false }
     func stopPictureInPicture() {}
 }

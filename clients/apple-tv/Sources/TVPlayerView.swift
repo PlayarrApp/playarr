@@ -8,6 +8,11 @@ import UIKit
 import AppKit
 #endif
 
+extension Notification.Name {
+    /// Posted when a closed player's last progress write has been delivered: resume plans read before it are stale.
+    static let tvPlaybackProgressFlushed = Notification.Name("PlayarrTVPlaybackProgressFlushed")
+}
+
 struct TVPlayerView: View {
     @Environment(\.setShellChromeHidden) private var setShellChromeHidden
     let mediaFileID: UUID
@@ -398,7 +403,11 @@ struct TVPlayerView: View {
         }
         .onDisappear {
             UIApplication.shared.isIdleTimerDisabled = false
-            viewModel.stop()
+            let flush = viewModel.stop()
+            Task {
+                await flush.value
+                NotificationCenter.default.post(name: .tvPlaybackProgressFlushed, object: nil)
+            }
         }
     }
 

@@ -1481,6 +1481,11 @@ public struct SeriesResumePlan: Decodable, Sendable {
         (needsChoice ?? false) && options.count > 1
     }
 
+    /// The series that need a choice, in the server's order (newest activity first).
+    public static func stackedSeriesIDs(in plans: [SeriesResumePlan]) -> [UUID] {
+        plans.filter(\.isStacked).compactMap(\.seriesWorkID)
+    }
+
     enum CodingKeys: String, CodingKey {
         case seriesWorkID = "series_work_id"
         case action, reason, target, options

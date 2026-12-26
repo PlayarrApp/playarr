@@ -115,8 +115,15 @@ struct TVRootView: View {
         }
         .preferredColorScheme(TVParityLaunch.theme ?? displayPreferences.colorScheme)
         .tint(DesignTokens.Color.brandPrimary)
-        .task(id: isSignedIn) {
-            if isSignedIn { await environment.refreshShellState() }
+        .task(id: shellSessionID) {
+            guard shellSessionID != nil else { return }
+            await environment.refreshShellState()
+            // An approval, a spent budget or the end of a schedule window changes the household state while the app is open.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled else { return }
+                await environment.refreshHouseholdStatus()
+            }
         }
         .onAppear {
 #if DEBUG && (os(tvOS) || os(macOS))
@@ -142,6 +149,9 @@ struct TVRootView: View {
         if case .signedIn = environment.pairingState { return true }
         return false
     }
+
+    /// Changes on sign-in, sign-out and profile switch, so the shell state is read again for each profile.
+    private var shellSessionID: String? { isSignedIn ? environment.currentUserID : nil }
 
     private var signedInShell: some View {
         signedInShell(forcedSelection: nil, detailWork: nil)
@@ -250,7 +260,7 @@ struct TVRootView: View {
     @ViewBuilder
     private func stageContent(tab: TVNavTab, detailWork: Work?) -> some View {
         if environment.householdBlocked {
-            TVHouseholdBlockedView(onSwitchProfile: nil)
+            TVHouseholdBlockedView()
         } else if TVParityLaunch.route == "playlist-detail" {
             TVParityLivePlaylistView()
         } else if TVParityLaunch.liveDetail != nil {
@@ -390,6 +400,7 @@ private struct TVProductionShell<Stage: View>: View {
                 NavigationStack(path: $path) {
                     stageContent()
                         .environment(\.homeCardFocusReturnRequest, homeCardFocusReturnRequest)
+                        .environment(\.openProfiles) { showProfiles = true }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .toolbar(.hidden, for: .navigationBar)
                         .navigationBarBackButtonHidden(true)
@@ -509,6 +520,8 @@ private struct TVProductionShell<Stage: View>: View {
                 .allowsHitTesting(false)
                 .zIndex(80)
 
+            householdRemaining
+                .zIndex(75)
         }
         .overlay {
             if let actionsWork {
@@ -569,6 +582,25 @@ private struct TVProductionShell<Stage: View>: View {
             MacKeyboard.shared.popBackHandler(macBackHandlerID)
         }
         #endif
+    }
+
+    /// Time left in the last hour of a budget or schedule window, centred at the top (clear of the logo and the clock).
+    private var householdRemaining: some View {
+        ZStack {
+            if !chromeHidden, !environment.householdBlocked, let minutes = environment.householdRemainingMinutes {
+                TVHouseholdRemainingBadge(minutes: minutes)
+                    .padding(.top, 24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+        }
+        .allowsHitTesting(false)
+        .onChange(of: environment.householdBlocked) { _, blocked in
+            // The blocked screen is the stage's root: a block that starts now must not stay under a pushed page or player.
+            guard blocked else { return }
+            actionsWork = nil
+            playing = nil
+            path = []
+        }
     }
 
     private func handleStageFocusRequest(_ request: TVHomeStageFocusRequest) {
@@ -1406,6 +1438,7 @@ struct TVDeviceLoginChrome: View {
 
     @Environment(TVAppEnvironment.self) private var environment
     @Environment(TVDisplayPreferences.self) private var displayPreferences
+    @State private var connectTask: Task<Void, Never>?
     @FocusState private var authFocus: TVAuthFocus?
 
     private var palette: TVAuthPalette {
@@ -1494,6 +1527,21 @@ struct TVDeviceLoginChrome: View {
             if authFocus == nil {
                 authFocus = .formPrimary
             }
+        }
+        .onDisappear {
+            connectTask?.cancel()
+            connectTask = nil
+        }
+    }
+
+    /// Finding the server's port can take a few seconds; the button stays enabled so it keeps the focus.
+    private func connectManually() {
+        guard connectTask == nil else { return }
+        connectTask = Task {
+            let saved = await environment.saveServerAddress()
+            guard !Task.isCancelled else { return }
+            connectTask = nil
+            if saved { onManualConnect?() }
         }
     }
 
@@ -1603,13 +1651,9 @@ struct TVDeviceLoginChrome: View {
                 .overlay(
                     Rectangle().stroke(palette.lineStrong, lineWidth: 1)
                 )
-                Button {
-                    if environment.saveServerAddress() {
-                        onManualConnect?()
-                    }
-                } label: {
+                Button(action: connectManually) {
                     // Style owns fill/type — web `.btn.btn-primary.auth-submit`.
-                    Text("Connect")
+                    Text(connectTask == nil ? "Connect" : "Connecting…")
                 }
                 .buttonStyle(TVPrimaryPillButtonStyle(
                     palette: palette,

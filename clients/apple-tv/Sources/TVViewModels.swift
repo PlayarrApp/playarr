@@ -74,7 +74,7 @@ final class TVHomeViewModel {
             .filter { seen.insert($0.workID).inserted }
             .prefix(10)
         var orderedIDs = recent.map(\.workID)
-        for seriesID in stackedPlans.keys where seen.insert(seriesID).inserted && orderedIDs.count < 10 {
+        for seriesID in SeriesResumePlan.stackedSeriesIDs(in: rawPlans) where seen.insert(seriesID).inserted && orderedIDs.count < 10 {
             orderedIDs.append(seriesID)
         }
         let progress = Dictionary(recent.map { ($0.workID, $0.durationMS > 0 ? Double($0.positionMS) / Double($0.durationMS) : 0) },
@@ -312,6 +312,14 @@ final class TVWorkDetailViewModel {
         }
     }
 
+    /// Re-reads the plan after playback, which may have moved it to another episode; a failed read keeps the current plan.
+    func refreshResumePlan() async {
+        guard state == .loaded, detail?.work.kind == .series,
+              let updated = try? await apiClient.fetchSeriesResumePlan(seriesID: workID) else { return }
+        resumePlan = updated
+        resumeTarget = updated.target
+    }
+
     func recordResumeChoice(_ option: SeriesResumeTarget) async {
         guard let kind = option.kind else { return }
         if let updated = try? await apiClient.recordResumeChoice(seriesID: workID, kind: kind, episodeID: option.episodeID) {
@@ -388,6 +396,8 @@ final class TVPlayerViewModel {
     /// Negotiated audio list from `PlaybackInfo` (source streams plus any dub tracks).
     @ObservationIgnored private var serverAudioTracks: [PlayerTrack] = []
     @ObservationIgnored private var serverSelectedAudioID: String?
+    /// The server's own subtitle selection. `selectedSubtitleID` is an engine track id, which the server does not know.
+    @ObservationIgnored private var serverSelectedSubtitleID: String?
     @ObservationIgnored private var positionObservation: AnyCancellable?
     let engine: PlayerEngine
     /// End card / up-next countdown; see `EndOfPlaybackMachine`.
@@ -609,30 +619,45 @@ final class TVPlayerViewModel {
 
     func selectAudio(_ id: String?) {
         guard id != selectedAudioID else { return }
+        let previousAudioID = selectedAudioID
         selectedAudioID = id
         serverSelectedAudioID = id
         if let id, serverAudioTracks.contains(where: { $0.id == id }), let mediaFileID = activeMediaFileID {
             let qualityID = selectedQualityID
-            let subtitleID = selectedSubtitleID
+            let serverSubtitleID = serverSelectedSubtitleID
+            let engineSubtitleID = selectedSubtitleID
             let resumeSeconds = position
             let startPaused = !isPlaying
             let title = currentTitle
             Task { [weak self] in
                 guard let self else { return }
-                _ = try? await self.apiClient.updateMediaPlaybackOptions(
-                    mediaFileID: mediaFileID,
-                    body: MediaPlaybackPreference(
-                        qualityID: qualityID,
-                        audioTrackID: id,
-                        subtitleTrackID: subtitleID
+                do {
+                    _ = try await self.apiClient.updateMediaPlaybackOptions(
+                        mediaFileID: mediaFileID,
+                        body: MediaPlaybackPreference(
+                            qualityID: qualityID,
+                            audioTrackID: id,
+                            subtitleTrackID: serverSubtitleID
+                        )
                     )
-                )
+                } catch {
+                    // Nothing was stored: the stream keeps its track, so the menu shows that one again.
+                    if self.selectedAudioID == id {
+                        self.selectedAudioID = previousAudioID
+                        self.serverSelectedAudioID = previousAudioID
+                    }
+                    return
+                }
                 await self.play(
                     mediaFileID: mediaFileID,
                     title: title,
                     resumeAtSeconds: resumeSeconds,
                     startPaused: startPaused
                 )
+                // The new stream starts with subtitles off: turn the viewer's track on again when it is still there.
+                if let engineSubtitleID, self.subtitleTracks.contains(where: { $0.id == engineSubtitleID }) {
+                    self.selectSubtitle(engineSubtitleID)
+                }
             }
             return
         }
@@ -789,6 +814,7 @@ final class TVPlayerViewModel {
             )
         }
         serverAudioTracks = mappedAudio
+        serverSelectedSubtitleID = info.selectedSubtitleTrackID
         serverSelectedAudioID = info.selectedAudioTrackID ?? mappedAudio.first(where: \.isDefault)?.id ?? mappedAudio.first?.id
         if !mappedAudio.isEmpty {
             audioTracks = mappedAudio
