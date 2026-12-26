@@ -258,6 +258,9 @@ jobs:
               - 'scripts/apple-wall/**'
               - 'scripts/sim-vnc/**'
               - 'scripts/vidaa/**'
+              # The Harmony preview patcher and the Sailfish layout tests read these client sources.
+              - 'clients/harmony/entry/src/main/ets/**'
+              - 'clients/sailfish/qml/**'
               - '.github/workflows/parity-*.yml'
               - '.github/workflows/ci.yml'
 

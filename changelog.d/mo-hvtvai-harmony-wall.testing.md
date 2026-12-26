@@ -1,0 +1,1 @@
+- Fixed the Harmony preview patcher, which stopped with an assertion after the resume chooser was added to the detail page. The harness tests now also run when the Harmony or Sailfish sources that they read change (mo-hvtvai, 17.10974).
