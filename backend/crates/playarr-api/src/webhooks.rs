@@ -6,6 +6,7 @@
 //! enqueues it for the reconciliation poller -- see that crate's docs for
 //! why the webhook body itself is never trusted as authoritative.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::extract::{Path, State};
@@ -26,10 +27,33 @@ pub const WEBHOOK_SECRET_HEADER: &str = "x-playarr-webhook-secret";
 /// instance, preventing repeated webhook deliveries from flooding the source.
 const WEBHOOK_REFRESH_MIN_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Per-instance rate limiter for webhook-triggered calendar refreshes.
-#[derive(Default)]
+/// Per-instance rate limiter for webhook-triggered calendar refreshes. A
+/// webhook inside the interval is not dropped: one trailing refresh covers
+/// every webhook that arrives before the interval ends.
 pub struct WebhookRefreshLimiter {
-    last_refresh: DashMap<Uuid, Instant>,
+    instances: DashMap<Uuid, RefreshSlot>,
+    min_interval: Duration,
+}
+
+struct RefreshSlot {
+    last_refresh: Instant,
+    trailing_pending: bool,
+}
+
+/// What to do about the calendar refresh for one webhook.
+#[derive(Debug, PartialEq, Eq)]
+enum RefreshAdmission {
+    Now,
+    /// Refresh after this wait, then call `WebhookRefreshLimiter::trailing_done`.
+    After(Duration),
+    /// A trailing refresh that is already scheduled covers this webhook.
+    Covered,
+}
+
+impl Default for WebhookRefreshLimiter {
+    fn default() -> Self {
+        Self::with_min_interval(WEBHOOK_REFRESH_MIN_INTERVAL)
+    }
 }
 
 impl WebhookRefreshLimiter {
@@ -37,17 +61,64 @@ impl WebhookRefreshLimiter {
         Self::default()
     }
 
-    /// Returns `true` if a calendar refresh should be triggered for
-    /// `instance_id` now, updating the last-refresh timestamp.
-    pub fn allow(&self, instance_id: Uuid) -> bool {
+    fn with_min_interval(min_interval: Duration) -> Self {
+        Self {
+            instances: DashMap::new(),
+            min_interval,
+        }
+    }
+
+    fn admit(&self, instance_id: Uuid) -> RefreshAdmission {
         let now = Instant::now();
-        if let Some(last) = self.last_refresh.get(&instance_id) {
-            if now.saturating_duration_since(*last) < WEBHOOK_REFRESH_MIN_INTERVAL {
-                return false;
+        // The entry guard makes the check and the update one atomic step.
+        match self.instances.entry(instance_id) {
+            dashmap::mapref::entry::Entry::Vacant(vacant) => {
+                vacant.insert(RefreshSlot {
+                    last_refresh: now,
+                    trailing_pending: false,
+                });
+                RefreshAdmission::Now
+            }
+            dashmap::mapref::entry::Entry::Occupied(mut occupied) => {
+                let slot = occupied.get_mut();
+                if slot.trailing_pending {
+                    return RefreshAdmission::Covered;
+                }
+                let elapsed = now.saturating_duration_since(slot.last_refresh);
+                if elapsed >= self.min_interval {
+                    slot.last_refresh = now;
+                    RefreshAdmission::Now
+                } else {
+                    slot.trailing_pending = true;
+                    RefreshAdmission::After(self.min_interval - elapsed)
+                }
             }
         }
-        self.last_refresh.insert(instance_id, now);
-        true
+    }
+
+    /// Marks the trailing refresh as started. Call it before the refresh, so
+    /// that a webhook that arrives during the refresh schedules another one.
+    fn trailing_done(&self, instance_id: Uuid) {
+        if let Some(mut slot) = self.instances.get_mut(&instance_id) {
+            slot.last_refresh = Instant::now();
+            slot.trailing_pending = false;
+        }
+    }
+
+    /// Calls `refresh` now, or once at the end of the current interval.
+    fn request(self: &Arc<Self>, instance_id: Uuid, refresh: impl FnOnce() + Send + 'static) {
+        match self.admit(instance_id) {
+            RefreshAdmission::Now => refresh(),
+            RefreshAdmission::Covered => {}
+            RefreshAdmission::After(wait) => {
+                let limiter = self.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    limiter.trailing_done(instance_id);
+                    refresh();
+                });
+            }
+        }
     }
 }
 
@@ -161,9 +232,10 @@ pub async fn arr_webhook_handler(
 
     // Something changed at the source: refresh its calendar data soon
     // (rate-limited per instance to avoid flooding the source).
-    if state.webhook_refresh_limiter.allow(instance_id) {
-        state.calendar_cache.request_refresh(Some(instance_id));
-    }
+    let calendar_cache = state.calendar_cache.clone();
+    state.webhook_refresh_limiter.request(instance_id, move || {
+        calendar_cache.request_refresh(Some(instance_id));
+    });
 
     Ok(StatusCode::ACCEPTED)
 }
@@ -191,6 +263,43 @@ mod tests {
             best_effort: false,
             group_library_id: None,
         }
+    }
+
+    #[tokio::test]
+    async fn webhooks_inside_the_interval_get_one_trailing_refresh() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let interval = Duration::from_millis(300);
+        let limiter = Arc::new(WebhookRefreshLimiter::with_min_interval(interval));
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let instance_id = Uuid::new_v4();
+        let webhook = |id: Uuid| {
+            let refreshes = refreshes.clone();
+            limiter.request(id, move || {
+                refreshes.fetch_add(1, Ordering::SeqCst);
+            });
+        };
+
+        webhook(instance_id);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        webhook(instance_id);
+        webhook(instance_id);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+        // Another instance has its own interval.
+        webhook(Uuid::new_v4());
+        assert_eq!(refreshes.load(Ordering::SeqCst), 2);
+
+        tokio::time::sleep(interval * 2).await;
+        assert_eq!(
+            refreshes.load(Ordering::SeqCst),
+            3,
+            "the later webhooks must cause exactly one more refresh"
+        );
+
+        // The mark is cleared: a later webhook refreshes again.
+        tokio::time::sleep(interval).await;
+        webhook(instance_id);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 4);
     }
 
     #[tokio::test]

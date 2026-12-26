@@ -19,6 +19,7 @@ use playarr_arr_client::{DubarrClient, DubarrTrack};
 use playarr_model::{SourceInstance, SourceKind};
 use uuid::Uuid;
 
+use crate::playback::PlaybackAudioTrackOption;
 use crate::source_cache::{Fetched, SwrCache};
 use crate::SourceInstanceRegistry;
 
@@ -41,6 +42,21 @@ pub(crate) struct DubTrack {
 impl DubTrack {
     pub(crate) fn option_id(&self) -> String {
         format!("dubarr-{}", self.track.id)
+    }
+
+    /// The dub as an audio option, listed after the source-container streams.
+    pub(crate) fn audio_option(&self) -> PlaybackAudioTrackOption {
+        PlaybackAudioTrackOption {
+            id: self.option_id(),
+            stream_index: self.stream_index,
+            label: self.track.title.clone(),
+            language: Some(self.track.language.clone()),
+            codec: Some(self.track.codec.clone()),
+            channels: Some(self.track.channels),
+            profile: None,
+            codec_label: None,
+            is_default: false,
+        }
     }
 
     pub(crate) fn client(&self) -> DubarrClient {

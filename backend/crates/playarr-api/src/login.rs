@@ -224,6 +224,18 @@ fn resolve_login_source_ip(
         .unwrap_or(hops[0]))
 }
 
+/// The client address for per-IP limits on unauthenticated routes: the
+/// right-most untrusted hop when the peer is a trusted proxy, otherwise the
+/// peer itself. Unlike a trusted-network login, it never rejects a request.
+pub(crate) fn rate_limit_client_ip(
+    remote_ip: IpAddr,
+    headers: &HeaderMap,
+    trusted_proxies: &[IpNet],
+) -> IpAddr {
+    resolve_login_source_ip(&AuthMode::FullAccount, remote_ip, headers, trusted_proxies)
+        .unwrap_or(remote_ip)
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/auth/login",

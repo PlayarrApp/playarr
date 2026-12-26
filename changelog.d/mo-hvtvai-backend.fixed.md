@@ -1,0 +1,5 @@
+- Fixed the client version floors, which refused iOS, web, webOS and Tizen builds with a 426 response (mo-hvtvai, 17.10974).
+- Fixed dub audio tracks being refused when a client saves its playback options (mo-hvtvai, 17.10974).
+- Fixed a relayed account row that blocked the newer row from the account's own server, and a crash on a relayed row for a deleted account (mo-hvtvai, 17.10974).
+- Fixed the device-code rate limit, which counted all clients behind a trusted proxy as one, and added the retry time to its response (mo-hvtvai, 17.10974).
+- Fixed a webhook that arrives shortly after another one being dropped: the calendar now gets one more refresh (mo-hvtvai, 17.10974).

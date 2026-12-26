@@ -1255,17 +1255,7 @@ pub(crate) async fn negotiate_playback(
     // Dubarr dub tracks are offered as extra audio options after the source
     // streams. Best-effort: lookup failures never affect playback.
     let mut audio_tracks = audio_tracks;
-    audio_tracks.extend(dub_tracks.iter().map(|dub| PlaybackAudioTrackOption {
-        id: dub.option_id(),
-        stream_index: dub.stream_index,
-        label: dub.track.title.clone(),
-        language: Some(dub.track.language.clone()),
-        codec: Some(dub.track.codec.clone()),
-        channels: Some(dub.track.channels),
-        profile: None,
-        codec_label: None,
-        is_default: false,
-    }));
+    audio_tracks.extend(dub_tracks.iter().map(|dub| dub.audio_option()));
     let persisted_preferences = if query.ignore_saved_preferences {
         None
     } else {
