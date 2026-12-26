@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# preview.sh build|run <tv|phone>: the HarmonyOS Previewer of the public SDK on hosted runners (build: Linux, run: macOS).
-#  build: copies clients/harmony to $WORK/app, applies the preview-only overlay (never committed) and runs hvigor PreviewBuild.
+# preview.sh build|patch|run <tv|phone>: the HarmonyOS Previewer of the public SDK on hosted runners (build: Linux, run: macOS).
+#  patch: copies clients/harmony to $WORK/app and applies the preview-only overlay and patches (never committed); needs no SDK.
+#  build: patch, then hvigor PreviewBuild.
 #  run:   starts the bridge (harmony_vnc.py: frames, keys, routes on 127.0.0.1:$CTL) and the darwin Previewer; needs SDK_MAC_DIR.
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 APP_SRC=$(cd "$HERE/../../clients/harmony" && pwd)
 WORK=${WORK:-$RUNNER_TEMP/harmony-wall}
 CACHE=${OHOS_SDK_CACHE:-$HOME/.cache/ohos-sdk}
-DEVICE=${2:-tv}
+export DEVICE=${2:-tv} # patch_index.py sizes the stage by it
 case $DEVICE in
   tv) CTL=40017; WS=40007; DBG=40027; DEV_ARGS=(-device tv -sd 160 -or 3000 1740 -cr 3000 1740 -o landscape) ;;
   phone) CTL=40117; WS=40107; DBG=40127; DEV_ARGS=(-device phone -sd 480 -or 1800 3600 -cr 1800 3600 -o portrait) ;;
@@ -20,7 +21,7 @@ if [ "$1" = build ]; then
 fi
 I="$WORK/app/entry/.preview/default/intermediates"
 
-build() {
+patch() {
   rm -rf "$WORK/app"; mkdir -p "$WORK"; cp -R "$APP_SRC" "$WORK/app"; cd "$WORK/app"
   cp -R "$HERE/overlay/." entry/
   if [ "$DEVICE" = phone ]; then sed -i "s/'deviceType': 'tv'/'deviceType': 'phone'/; s/Previewer TV/Previewer Phone/" entry/src/mock/deviceinfo.mock.ets; fi
@@ -44,6 +45,10 @@ build() {
   python3 "$HERE/patch_hide.py" entry/src/main/ets # key every component and bind its visibility, for the occlusion probe
   sed -i "s/PREVIEW_PORT: number = 40017/PREVIEW_PORT: number = $CTL/" entry/src/main/ets/util/PreviewState.ets
   python3 -c "import json;p='entry/src/main/resources/base/profile/main_pages.json';d=json.load(open(p));d['src'].append('pages/PreviewBoot');json.dump(d,open(p,'w'),indent=2)"
+}
+
+build() {
+  patch
   ohpm install --all
   # PreviewBuild keeps watching after it succeeds: stop it once it reports the result.
   hvigorw --mode module -p module=entry@default -p product=default -p previewMode=true -p buildRoot=.preview --no-daemon PreviewBuild > "$WORK/hvigor.log" 2>&1 &

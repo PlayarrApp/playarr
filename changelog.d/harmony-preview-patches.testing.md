@@ -1,0 +1,1 @@
+- Pull requests that change the HarmonyOS or Sailfish client sources now run the parity tool tests, including the whole HarmonyOS preview patch stage for TV and phone (mo-jzux2e, 17.10973).

@@ -1,12 +1,11 @@
 name: "Parity captures: Apple iOS"
 
 # iPhone and iPad parity runs on GitHub-hosted macOS runners, one parallel job per device and part (dark screens, light
-# screens, playback cases): no chaining. Each job builds the app, boots a simulator, signs in as the device test account
+# screens, playback cases): no chaining. Each job builds the app, boots a simulator, signs in to its own loopback parity server
 # and runs the shared suite (scripts/parity, docs/parity/SUITE.md) through drivers/apple-ios.mjs. Artifacts are named
 # apple-wall-<device>-<run id>-<part> and carry build.json plus the part's results. Touch devices skip the D-pad checks.
 #
-# Safety (public repository): workflow_dispatch only, no pull_request trigger, so forks never get a secret. Each secret is
-# passed to the one step that needs it.
+# Safety (public repository): workflow_dispatch only, no pull_request trigger, no secrets.
 
 run-name: Parity captures Apple iOS [${{ inputs.devices }}]
 
@@ -63,11 +62,8 @@ permissions:
 
 # Hosted walls have no isolated parity account; stable capture (the suite default) needs one.
 env:
-  # Captures run against the static seeded parity server (a named tunnel to the lab host), never the live server.
-  # These three repo secrets are the one place that switches every hosted parity workflow.
-  PARITY_SERVER_URL: ${{ secrets.PARITY_STATIC_URL }}
-  PARITY_USERNAME: ${{ secrets.PARITY_STATIC_USERNAME }}
-  PARITY_PASSWORD: ${{ secrets.PARITY_STATIC_PASSWORD }}
+  # Every capture job runs its own static seeded parity server on loopback (.github/actions/parity-server), which sets
+  # PARITY_SERVER_URL, PARITY_USERNAME and PARITY_PASSWORD for the steps after it. No outside server and no secret is used.
   PARITY_STATIC_SERVER: "1" # the static server's deck is canonical: no live-fixture seeding or pins
   PARITY_STABLE: "0"
 
@@ -91,18 +87,20 @@ jobs:
           print("matrix=" + json.dumps({"include": include}))
           P
 
+  server:
+    name: Parity server
+    uses: ./.github/workflows/parity-server.yml
+    with:
+      platform: macos
+
   run:
     name: ${{ matrix.device }} ${{ matrix.part }}
-    needs: plan
+    needs: [plan, server]
     strategy:
       fail-fast: false
-      max-parallel: 1
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: macos-26
     timeout-minutes: 120
-    # Both download jobs share the server's transcode slots: one at a time.
-    concurrency:
-      group: ${{ matrix.part == 'downloads' && 'ios-wall-downloads' || format('ios-wall-{0}-{1}-{2}', matrix.device, matrix.part, github.run_id) }}
     env:
       DEVICE: ${{ matrix.device }}
       PART: ${{ matrix.part }}
@@ -339,6 +337,10 @@ jobs:
         timeout-minutes: 60
         run: bash "$TRUSTED/scripts/apple-wall/wall.sh" build "$DEVICE"
 
+      - name: Start the static parity server
+        timeout-minutes: 15
+        uses: ./trusted/.github/actions/parity-server
+
       - name: Start the simulator
         timeout-minutes: 15
         env:
@@ -434,6 +436,11 @@ jobs:
           path: ${{ runner.temp }}/capture
           if-no-files-found: ignore
           retention-days: 14
+
+      - name: Show the parity server log
+        if: failure()
+        shell: bash
+        run: '[[ -z "${PARITY_SERVER_LOG:-}" ]] || tail -n 200 "$PARITY_SERVER_LOG"'
 
       - name: Delete the simulator
         if: always()

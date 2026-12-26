@@ -88,7 +88,7 @@ test("a confirmed native theme choice permits its matching capture", () => {
   assert.equal(themeCaptureAllowed({ themeChoice: "light", themeIsLight: true }, "light"), true);
 });
 
-test("player-controls fixture is configured as a secret, not a workflow input", () => {
+test("player-controls plays the pinned file of the job's own parity server, not a workflow input", () => {
   const workflow = readFileSync(new URL("../../../.github/workflows/parity-xbox.yml", import.meta.url), "utf8");
   const driver = readFileSync(new URL("./driver.mjs", import.meta.url), "utf8");
   const suite = JSON.parse(readFileSync(new URL("../screens.json", import.meta.url), "utf8"));
@@ -107,5 +107,5 @@ test("player-controls fixture is configured as a secret, not a workflow input", 
   }
   assert.doesNotMatch(workflow, /^\s+direct_play_media_id:/m);
   assert.doesNotMatch(workflow, /inputs\.direct_play_media_id/);
-  assert.match(workflow, /PLAYARR_DEVICE_TEST_DIRECT_PLAY_MEDIA_ID: \$\{\{ secrets\.PLAYARR_DEVICE_TEST_DIRECT_PLAY_MEDIA_ID \}\}/);
+  assert.match(workflow, /PLAYARR_DEVICE_TEST_DIRECT_PLAY_MEDIA_ID: \$\{\{ env\.PARITY_DIRECT_PLAY_FILE_ID \}\}/);
 });

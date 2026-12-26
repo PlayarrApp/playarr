@@ -1,0 +1,146 @@
+name: "Parity server build"
+
+# Builds the static parity server for the hosted parity workflows: the seeded library (database, artwork, clip) once on Linux and the
+# server binary once for the capture OS. Every capture job then starts its own copy on loopback (.github/actions/parity-server), so a
+# parity run needs no server outside the job and no secret. Both results are cached on the exact sources they come from.
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        description: OS of the capture jobs (macos or windows)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  data:
+    name: Seeded library
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Cache the seeded library
+        id: data
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: parity-data
+          key: parity-server-data-${{ hashFiles('backend/migrations/**', 'scripts/parity/static/build-db.mjs', 'scripts/parity/static/catalogue.mjs', 'scripts/parity/screens.json', 'scripts/parity/parity.env', 'scripts/fixtures/catalog.mjs', 'scripts/fixtures/fonts/**') }}
+      - name: Report the cache
+        run: echo "seeded library cache hit - ${{ steps.data.outputs.cache-hit == 'true' }}"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: steps.data.outputs.cache-hit != 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.data.outputs.cache-hit != 'true'
+        with:
+          workspaces: backend -> target
+          cache-directories: ~/.cache/ort.pyke.io
+          prefix-key: v1-parity-server
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.data.outputs.cache-hit != 'true'
+        with:
+          node-version: "22"
+      - name: Build the seeded library
+        if: steps.data.outputs.cache-hit != 'true'
+        run: |
+          sudo -n apt-get update -qq && sudo -n apt-get install -y -qq --no-install-recommends ffmpeg
+          (cd backend && cargo build --bin playarr-server)
+          PLAYARR_PARITY_STATIC_PASSWORD="$(node --input-type=module -e 'import("./scripts/fixtures/catalog.mjs").then((m) => process.stdout.write(m.FIXTURE_PASSWORD))')"
+          export PLAYARR_PARITY_STATIC_PASSWORD
+          node scripts/parity/static/build-db.mjs --server-bin backend/target/debug/playarr-server --home parity-data
+          rm -rf parity-data/build-artwork
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: parity-server-data
+          path: parity-data
+          if-no-files-found: error
+          retention-days: 1
+
+  macos:
+    name: Server for macOS
+    if: inputs.platform == 'macos'
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Cache the server binary
+        id: bin
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: parity-bin
+          key: parity-server-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/**', 'rust-toolchain.toml') }}
+      - name: Report the cache
+        run: echo "server binary cache hit - ${{ steps.bin.outputs.cache-hit == 'true' }}"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: steps.bin.outputs.cache-hit != 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.bin.outputs.cache-hit != 'true'
+        with:
+          workspaces: backend -> target
+          cache-directories: ~/Library/Caches/ort.pyke.io
+          cache-on-failure: true
+          prefix-key: v1-parity-server
+      - name: Build the server
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: |
+          (cd backend && cargo build --bin playarr-server)
+          mkdir -p parity-bin && cp backend/target/debug/playarr-server parity-bin/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: parity-server-${{ runner.os }}
+          path: parity-bin
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    name: Server for Windows
+    if: inputs.platform == 'windows'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Cache the server binary
+        id: bin
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: parity-bin
+          key: parity-server-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('backend/**', 'rust-toolchain.toml') }}
+      - name: Report the cache
+        run: echo "server binary cache hit - ${{ steps.bin.outputs.cache-hit == 'true' }}"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        if: steps.bin.outputs.cache-hit != 'true'
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: steps.bin.outputs.cache-hit != 'true'
+        with:
+          workspaces: backend -> target
+          cache-directories: ~/AppData/Local/ort.pyke.io
+          cache-on-failure: true
+          prefix-key: v1-parity-server
+      - name: Build the server
+        if: steps.bin.outputs.cache-hit != 'true'
+        run: |
+          (cd backend && cargo build --bin playarr-server)
+          mkdir -p parity-bin && cp backend/target/debug/playarr-server.exe parity-bin/
+          # DLLs a dependency's build script placed next to the binary, if any.
+          find backend/target/debug -maxdepth 1 -name '*.dll' ! -name 'playarr*' -exec cp {} parity-bin/ \;
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: parity-server-${{ runner.os }}
+          path: parity-bin
+          if-no-files-found: error
+          retention-days: 1

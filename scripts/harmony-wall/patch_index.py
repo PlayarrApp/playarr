@@ -55,7 +55,7 @@ builder = """
 
   build() {"""
 s = s.replace("\n  build() {", builder, 1)
-s = s.replace("    .hideTitleBar(true)\n  }\n}", "    .hideTitleBar(true)\n    .navDestination(this.previewRoutes)\n  }\n}", 1)
+s = s.replace("      .hideTitleBar(true)\n", "      .hideTitleBar(true)\n      .navDestination(this.previewRoutes)\n", 1)
 assert '.navDestination(this.previewRoutes)' in s
 open(p, 'w').write(s)
 
@@ -68,7 +68,12 @@ if '.clip(false)' not in s:
         fixed = '.width(1920)\n    .height(1080)\n    .margin({ left: 240, top: 60 })'
     else:
         fixed = '.width(360)\n    .height(780)\n    .margin({ left: 60, top: 60 })'
-    s = s.replace('.mode(NavigationMode.Stack)', '.mode(NavigationMode.Stack)\n    ' + fixed + '\n    .clip(false)', 1)
+    # The root Stack is the stage: its overlays (mini-player, household block) must align to it, not to the window.
+    root_size = "    }\n    .width('100%')\n    .height('100%')\n  }\n}\n"
+    assert s.count(root_size) == 1
+    s = s.replace(root_size, '    }\n    ' + fixed + '\n    .clip(false)\n  }\n}\n', 1)
+    assert s.count('      .mode(NavigationMode.Stack)\n') == 1
+    s = s.replace('      .mode(NavigationMode.Stack)\n', '      .mode(NavigationMode.Stack)\n      .clip(false)\n', 1)
     open(p, 'w').write(s)
 
 # The device profile is read from the stage, not the larger window.

@@ -247,8 +247,11 @@ jobs:
               - 'clients/tv-web/web/src/styles/global.css'
               - 'docs/parity/fonts/**'
               - '.github/workflows/ci.yml'
-            # Parity tool tests read the parity workflows and screens.json beside the tools themselves.
+            # Parity tool tests read the parity workflows and screens.json beside the tools themselves. The harmony-wall and
+            # Sailfish tests also patch or load the client sources, so a client change can break them.
             parity-tools:
+              - 'clients/harmony/entry/src/main/**'
+              - 'clients/sailfish/qml/**'
               - 'scripts/parity/**'
               - 'scripts/fixtures/**'
               - 'scripts/harmony-wall/**'

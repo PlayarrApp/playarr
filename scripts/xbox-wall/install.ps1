@@ -16,5 +16,9 @@ Remove-Item "$stage\AppxSignature.p7x", "$stage\AppxBlockMap.xml", "$stage\[[]Co
 $m = "$stage\AppxManifest.xml"; (Get-Content $m -Raw) -replace 'Publisher="CN=Playarr[^"]*"', 'Publisher="CN=Playarr"' | Set-Content $m -NoNewline -Encoding UTF8
 robocopy $stage $app /MIR /NFL /NDL /NJH /NJS | Out-Null
 Add-AppxPackage -Register "$app\AppxManifest.xml" -ForceApplicationShutdown -ForceUpdateFromAnyVersion
+# UWP apps cannot reach the machine's own loopback, where the parity server listens, without this exemption.
+$family = (Get-AppxPackage Playarr.PlayarrXbox).PackageFamilyName
+CheckNetIsolation.exe LoopbackExempt -a "-n=$family"
+if ($LASTEXITCODE -ne 0) { throw 'could not exempt the app from loopback isolation' }
 Get-AppxPackage Playarr.PlayarrXbox | Select-Object Name, Version | Format-List | Out-String
 exit 0   # robocopy leaves exit code 1 (files copied), which pwsh would report as failure

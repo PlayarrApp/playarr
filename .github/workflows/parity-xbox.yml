@@ -1,14 +1,13 @@
 name: "Parity captures: Xbox"
 
 # The Xbox / Windows UWP app (row 10088) on GitHub-hosted Windows runners, replacing the single wall VM for parity runs: one job
-# builds the unsigned sideload package, then PARALLEL matrix jobs sideload it (Developer Mode, loose layout), sign in fresh as the
-# Device Test account (the pairing code is read from the app's parity trace and approved with the repository secrets) and run one
+# builds the unsigned sideload package, then PARALLEL matrix jobs sideload it (Developer Mode, loose layout), start their own
+# static parity server on loopback, sign in to it (the pairing code is read from the app's parity trace) and run one
 # part of the shared parity suite each: screens dark, screens light, D-pad, playback. Artifacts follow the other walls' layout:
 # dev/<id>.png, dev/light/<id>.png, dev/build.json, dev/dpad.json, dev/playback.json. Home runs also upload a separate guarded
 # web-home reference artifact with home.png, expected.json, and reference-build.json for each theme. Pull Xbox frames into the legend with
 # scripts/xbox-wall/pull-captures.sh.
-# Public repository: workflow_dispatch only, no pull_request trigger. Each secret reaches one step; no frame showing the server
-# address is uploaded.
+# Public repository: workflow_dispatch only, no pull_request trigger, no secrets.
 
 on:
   workflow_dispatch:
@@ -22,7 +21,7 @@ on:
         type: boolean
         default: false
       screens:
-        description: Comma-separated Xbox screens; player-controls is opt-in and requires the configured direct-play fixture secret
+        description: Comma-separated Xbox screens; player-controls plays the pinned film of the static library
         type: string
         default: home,movies,series,music,search,settings,calendar-agenda,calendar-week,calendar-month,film-detail,series-detail,filters,profiles,actions,player-controls
 
@@ -41,19 +40,16 @@ on:
         default: ""
 
 concurrency:
-  group: xbox-wall-device-test-account
-  cancel-in-progress: false
+  group: parity-xbox-${{ github.ref }}-${{ inputs.parts }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 # Hosted walls have no isolated parity account; stable capture (the suite default) needs one.
 env:
-  # Captures run against the static seeded parity server (a named tunnel to the lab host), never the live server.
-  # These three repo secrets are the one place that switches every hosted parity workflow.
-  PARITY_SERVER_URL: ${{ secrets.PARITY_STATIC_URL }}
-  PARITY_USERNAME: ${{ secrets.PARITY_STATIC_USERNAME }}
-  PARITY_PASSWORD: ${{ secrets.PARITY_STATIC_PASSWORD }}
+  # Every capture job runs its own static seeded parity server on loopback (.github/actions/parity-server), which sets
+  # PARITY_SERVER_URL, PARITY_USERNAME and PARITY_PASSWORD for the steps after it. No outside server and no secret is used.
   PARITY_STATIC_SERVER: "1" # the static server's deck is canonical: no live-fixture seeding or pins
   PARITY_STABLE: "0"
 
@@ -65,14 +61,14 @@ jobs:
     outputs:
       sha: ${{ steps.pin.outputs.sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}
       # One immutable commit for the package and every capture part (a branch can move while the matrix runs).
       - id: pin
         shell: bash
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: microsoft/setup-msbuild@v2
+      - uses: microsoft/setup-msbuild@6fb02220983dee41ce7ae257b6f4d8f9bf5ed4ce # v2
       - name: Build the unsigned x64 MSIX
         shell: pwsh
         run: |
@@ -90,21 +86,26 @@ jobs:
           $all | Where-Object { $_.FullName -match '\\Dependencies\\x64\\' } | ForEach-Object {
             Copy-Item $_.FullName "$env:RUNNER_TEMP\xbox\dependency-$($_.Name)"
           }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: xbox-wall-package
           path: ${{ runner.temp }}/xbox/*
           if-no-files-found: error
           retention-days: 1
 
+  server:
+    name: Parity server
+    uses: ./.github/workflows/parity-server.yml
+    with:
+      platform: windows
+
   run:
     name: ${{ matrix.part }}
-    needs: build
+    needs: [build, server]
     runs-on: windows-latest
     timeout-minutes: 210
     strategy:
       fail-fast: false
-      max-parallel: ${{ inputs.parts == 'screens' && 2 || 1 }}
       matrix:
         part: ${{ fromJSON(inputs.parts == 'screens' && '["screens-dark","screens-light"]' || inputs.parts != 'all' && format('["{0}"]', inputs.parts) || (inputs.playback && '["screens-dark","screens-light","dpad","playback"]' || '["screens-dark","screens-light","dpad"]')) }}
     defaults:
@@ -113,20 +114,20 @@ jobs:
     env:
       XBOX_IO: ${{ github.workspace }}\scripts\xbox-wall\xbox-io.cmd
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.build.outputs.sha }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: xbox-wall-package
           path: pkg
       - name: Sideload the app
         shell: pwsh
         run: scripts/xbox-wall/install.ps1 -Dir pkg
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 11.13.0
           run_install: false
@@ -139,6 +140,9 @@ jobs:
       - name: Install the suite tooling
         working-directory: scripts/parity
         run: npm ci --silent && npx playwright-core install chromium
+      - name: Start the static parity server
+        timeout-minutes: 15
+        uses: ./.github/actions/parity-server
       - name: Start the app with the parity trace on
         run: |
           "$XBOX_IO" res
@@ -166,7 +170,7 @@ jobs:
           PART: ${{ matrix.part }}
           CHECKS_INPUT: ${{ inputs.checks }}
           SCREENS_INPUT: ${{ inputs.screens || 'home,movies,series,music,search,settings,calendar-agenda,calendar-week,calendar-month,film-detail,series-detail,filters,profiles,actions,player-controls' }}
-          PLAYARR_DEVICE_TEST_DIRECT_PLAY_MEDIA_ID: ${{ secrets.PLAYARR_DEVICE_TEST_DIRECT_PLAY_MEDIA_ID }}
+          PLAYARR_DEVICE_TEST_DIRECT_PLAY_MEDIA_ID: ${{ env.PARITY_DIRECT_PLAY_FILE_ID }}
           XBOX_DEBUG_DIR: ${{ github.workspace }}/out/debug
           XBOX_DESIGN: ${{ inputs.design && '1' || '' }}
         working-directory: scripts/parity
@@ -226,7 +230,7 @@ jobs:
           printf '{"branch":"%s","sha":"%s","pr":null,"captured_at":"%s"}\n' "$BRANCH" "$SHA" "$(date -u +%FT%TZ)" > out/dev/build.json
       - name: Upload the results
         if: always() && steps.suite.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: xbox-wall-${{ matrix.part }}-${{ github.run_id }}
           path: out/dev
@@ -234,7 +238,7 @@ jobs:
           retention-days: 14
       - name: Upload the paired web Home reference
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: xbox-wall-web-home-${{ matrix.part }}-${{ github.run_id }}
           path: out/web-home
@@ -242,7 +246,7 @@ jobs:
           retention-days: 14
       - name: Upload the debug frames
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: xbox-wall-debug-${{ matrix.part }}
           path: |
@@ -250,6 +254,10 @@ jobs:
             out/debug
           if-no-files-found: ignore
           retention-days: 3
+      - name: Show the parity server log
+        if: failure()
+        shell: bash
+        run: '[[ -z "${PARITY_SERVER_LOG:-}" ]] || tail -n 200 "$PARITY_SERVER_LOG"'
       - name: Fail if the suite part failed
         if: always() && steps.suite.outputs.suite_rc != '' && steps.suite.outputs.suite_rc != '0'
         run: exit "${{ steps.suite.outputs.suite_rc }}"

@@ -17,7 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { dumpLayout } from "./layout-dump.mjs";
+import { dumpLayout, refusalOf } from "./layout-dump.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const spec = JSON.parse(readFileSync(join(here, "screens.json"), "utf8"));
@@ -303,6 +303,7 @@ async function captureOnce(layoutId, layout, theme, screen) {
     );
     await page.waitForTimeout(800);
     await page.screenshot({ path: join(out, layoutId, theme, `${screen.id}.png`), animations: "disabled", caret: "hide" });
+    let layoutRefused;
     if (dumpDom) {
       const dom = await page.evaluate(() => {
         const rows = [];
@@ -327,7 +328,14 @@ async function captureOnce(layoutId, layout, theme, screen) {
       writeFileSync(join(out, layoutId, theme, "dom", `${screen.id}.json`), JSON.stringify(dom));
       // The deterministic layout schema (docs/parity/LAYOUT.md) that scripts/parity/layout-score.mjs compares devices against.
       mkdirSync(join(out, layoutId, theme, "layout"), { recursive: true });
-      writeFileSync(join(out, layoutId, theme, "layout", `${screen.id}.json`), `${JSON.stringify(await dumpLayout(page, { screen: screen.id, theme }), null, 1)}\n`);
+      // The export refuses text it cannot measure (an input's value, a line cut by CSS). The screenshot is still a valid reference, so
+      // that screen goes without a layout file and the manifest says why; any other export error fails the capture.
+      try {
+        writeFileSync(join(out, layoutId, theme, "layout", `${screen.id}.json`), `${JSON.stringify(await dumpLayout(page, { screen: screen.id, theme }), null, 1)}\n`);
+      } catch (error) {
+        layoutRefused = refusalOf(error);
+        if (!layoutRefused) throw error;
+      }
     }
     // Regions whose text legitimately differs per fixture instance (for example a server address) are recorded as
     // rectangles in CSS px; diff.mjs ignores them in both images. The reference screenshot itself is unmasked.
@@ -338,7 +346,7 @@ async function captureOnce(layoutId, layout, theme, screen) {
         if (box) maskRects.push([box.x, box.y, box.width, box.height].map((v) => Math.round(v * 100) / 100));
       }
     }
-    return { pageErrors: errors.length, maskRects };
+    return { pageErrors: errors.length, maskRects, layoutRefused };
   } finally {
     await browser.close().catch(() => {});
   }
@@ -355,9 +363,9 @@ for (const layoutId of layoutIds) {
       let lastError;
       for (let attempt = 1; attempt <= 3; attempt += 1) {
         try {
-          const { pageErrors, maskRects } = await captureOnce(layoutId, layout, theme, screen);
-          manifest.screens.push({ layout: layoutId, theme, id: screen.id, route: screen.route, user: screen.user ?? spec.user, file: `${layoutId}/${theme}/${screen.id}.png`, pageErrors, ...(maskRects.length ? { maskRects } : {}) });
-          console.log(`ok   ${layoutId}/${theme}/${screen.id}${attempt > 1 ? `  (attempt ${attempt})` : ""}`);
+          const { pageErrors, maskRects, layoutRefused } = await captureOnce(layoutId, layout, theme, screen);
+          manifest.screens.push({ layout: layoutId, theme, id: screen.id, route: screen.route, user: screen.user ?? spec.user, file: `${layoutId}/${theme}/${screen.id}.png`, pageErrors, ...(maskRects.length ? { maskRects } : {}), ...(layoutRefused ? { layoutRefused } : {}) });
+          console.log(`ok   ${layoutId}/${theme}/${screen.id}${attempt > 1 ? `  (attempt ${attempt})` : ""}${layoutRefused ? `  (no layout file: ${layoutRefused})` : ""}`);
           lastError = undefined;
           break;
         } catch (e) {

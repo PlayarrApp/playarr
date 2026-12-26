@@ -401,6 +401,40 @@ deprecatedBelow = "1.3.0"
         assert!(table.tizen_native.is_some());
     }
 
+    /// Release packages are stamped with the server's own version, so a semver platform whose floor is above it
+    /// locks every shipped build out with 426.
+    #[test]
+    fn shipped_floors_admit_the_current_release() {
+        let raw = include_str!("../../../config/client-compatibility.toml");
+        let table = ClientCompatibilityTable::from_toml_str(raw).unwrap();
+        for platform in [
+            "ios",
+            "web",
+            "tv-webos",
+            "tv-tizen",
+            "tv-vidaa",
+            "cast",
+            "tv-fire",
+            "xbox",
+            "harmony-mobile",
+            "harmony-tv",
+            "roku",
+            "linux-phone",
+            "sailfish",
+            "tizen-native",
+        ] {
+            assert!(table.entry_for_platform(platform).is_some(), "{platform}");
+            assert_eq!(
+                evaluate(
+                    &table,
+                    &headers_with(Some(platform), Some(table.server.version.as_str()))
+                ),
+                VersionGateDecision::Pass,
+                "{platform}"
+            );
+        }
+    }
+
     fn headers_with(platform: Option<&str>, version: Option<&str>) -> HeaderMap {
         let mut headers = HeaderMap::new();
         if let Some(p) = platform {

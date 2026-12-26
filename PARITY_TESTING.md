@@ -116,6 +116,8 @@ calendar and the avatar drifted between runs. The static parity server serves on
 - **URL and account:** `scripts/parity/parity.env` (`PARITY_SERVER_URL`, built from this host's LAN address (detected, never committed) and a fixed port, so real TVs and
   phones reach it; `PARITY_ACCOUNT_NAME`). The password is `PLAYARR_PARITY_STATIC_PASSWORD` in `~/.secrets`, never in the
   repo. The web client is served at `<url>/tv`. The clock is `screens.json` `determinism.clock`, exported as `PARITY_CLOCK`.
+- **Hosted runs:** the `parity-*` workflows never reach this host. Each capture job starts its own copy of the same library on
+  loopback with `scripts/parity/static/serve-ci.mjs`, signed in with the public fixture password.
 - **Content:** built from scratch by `scripts/parity/static/build-db.mjs` from `static/catalogue.mjs`: 30 films, 20 series with
   seasons and episodes, 6 artists with albums, three profiles (`parity`, `parity-kids`, `parity-guest`, fixed avatars), fixed added
   dates, a fixed watchlist, calendar entries around the clock, and a deck of exactly the canonical On deck item. Artwork is
