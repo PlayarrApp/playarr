@@ -335,6 +335,9 @@ private data class PlayarrSessionClosure(
 /** Whether the active Playarr palette is the dark one (drives the key-art filter and glass border tokens). */
 internal val webIsDark: Boolean get() = PlayarrWebTheme.palette.dark
 
+/** Web `--ink-max`: the selected card's caption keeps 7:1 contrast over the lifted card's shadow in both themes. */
+internal val WebInkMax: Color get() = if (webIsDark) Color.White else Color.Black
+
 /**
  * The web client's own fonts (`--font` Nunito Sans, `--mono` JetBrains Mono, SIL OFL, licences in clients/android/licenses),
  * embedded as the same variable files the web bundles (`docs/parity/fonts`): every weight the web CSS asks for (200 to 1000
@@ -3949,10 +3952,10 @@ internal fun ExperienceLandscapeCard(
             // A tablet takes the viewport's own clamp: title clamp(8.8, 0.62 vw, 12.48) and the fixed 0.72 rem (11.52 px) gap, in stage units.
             val tabletCard = LocalStageScale.current != 1f
             val titleSize = if (tabletCard) webVw(8.8f, 0.62f, 12.48f).value.sp else 11.904.sp
-            Text(displayTitle, color = if (focused || selected) Color.White else WebInk, fontSize = titleSize, fontWeight = FontWeight(610), letterSpacing = if (tabletCard) (-0.015f * titleSize.value).sp else (-0.17856).sp, lineHeight = if (tabletCard) titleSize * 1.504f else 17.9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletCard) (11.52f / LocalStageScale.current).dp else 10.5.dp, start = 1.9.dp, bottom = if (tabletCard) 0.dp else 0.4.dp))
+            Text(displayTitle, color = if (focused || selected) WebInkMax else WebInk, fontSize = titleSize, fontWeight = FontWeight(610), letterSpacing = if (tabletCard) (-0.015f * titleSize.value).sp else (-0.17856).sp, lineHeight = if (tabletCard) titleSize * 1.504f else 17.9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletCard) (11.52f / LocalStageScale.current).dp else 10.5.dp, start = 1.9.dp, bottom = if (tabletCard) 0.dp else 0.4.dp))
         } else if (webTvStyle) {
             // Web `.tv-home-card` copy: strong 11.328 px / 630, small 8.64 px, 9.9 px under the art.
-            // Static web refs: strong 11.904 px / 610 with -0.18 px tracking, small 8.832 px / 400 (both white under the focused card).
+            // Static web refs: strong 11.904 px / 610 with -0.18 px tracking, small 8.832 px / 400 (both `--ink-max` under the focused card).
             // Web's card box ends 29.36 px under the art: the small line hangs out of it, so the link's box is that tall, not the copy's.
             // A tablet takes the viewport's own clamps (title 0.55 rem min 8.8 css px, meta 6.88 css px, 0.72 rem and 0.16 rem gaps), in stage units.
             val tabletHome = LocalStageScale.current != 1f
@@ -3960,22 +3963,21 @@ internal fun ExperienceLandscapeCard(
             val homeTitle = if (tabletHome) webVw(8.8f, 0.62f, 12.48f).value else 11.904f
             val homeMeta = if (tabletHome) webVw(6.88f, 0.46f, 8.96f).value else 8.832f
             Column(Modifier.height(if (tabletHome) ((11.52f + homeTitle * homeScale * 1.504f) / homeScale).dp else 29.36.dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
-            Text(displayTitle, color = if (focused) Color.White else WebInk, fontSize = homeTitle.sp, fontWeight = FontWeight(610), letterSpacing = (if (tabletHome) -0.015f * homeTitle else -0.17856f).sp, lineHeight = (if (tabletHome) homeTitle * 1.504f else 17.856f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (11.52f / homeScale).dp else 9.9.dp, start = 1.9.dp))
-            Text(resolvedSubtitle, color = if (focused) Color.White else WebInkMuted, fontSize = homeMeta.sp, lineHeight = (if (tabletHome) homeMeta * 1.3f else 13.248f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (2.56f / homeScale).dp else 2.6.dp, start = 1.9.dp))
+            Text(displayTitle, color = if (focused) WebInkMax else WebInk, fontSize = homeTitle.sp, fontWeight = FontWeight(610), letterSpacing = (if (tabletHome) -0.015f * homeTitle else -0.17856f).sp, lineHeight = (if (tabletHome) homeTitle * 1.504f else 17.856f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (11.52f / homeScale).dp else 9.9.dp, start = 1.9.dp))
+            Text(resolvedSubtitle, color = if (focused) WebInkMax else WebInkMuted, fontSize = homeMeta.sp, lineHeight = (if (tabletHome) homeMeta * 1.3f else 13.248f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (2.56f / homeScale).dp else 2.6.dp, start = 1.9.dp))
             }
         } else if (webPhone && webHome) {
             // Web `.tv-home-card`: the card box ends under the one title line (padding-top --card-copy-gap 0.72rem, 8.8 px / 610 at line-height 1.5, inline padding
             // --card-copy-inset 0.12rem); the `small` (6.88 px, 2.56 px below) hangs out of that box, so the box is that tall and the small line overflows it.
-            val strongInk = if (webIsDark) Color.White else Color.Black
             val copyInset = webLayoutUnit(0.12f * 16f).dp
             Column(Modifier.height(phoneLibraryCopyCss(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()).dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
                 Text(
-                    displayTitle, color = if (strongCaption) strongInk else WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
+                    displayTitle, color = if (strongCaption) WebInkMax else WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
                     letterSpacing = (-0.132).sp, style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = copyInset, top = webLayoutUnit(0.72f * 16f).dp),
                 )
                 Text(
-                    resolvedSubtitle, color = if (strongCaption) strongInk else PlayarrWebTheme.palette.phoneInkMuted, fontSize = 6.88.sp, lineHeight = 10.32.sp,
+                    resolvedSubtitle, color = if (strongCaption) WebInkMax else PlayarrWebTheme.palette.phoneInkMuted, fontSize = 6.88.sp, lineHeight = 10.32.sp,
                     style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = copyInset, top = 2.56.dp),
                 )
@@ -8399,11 +8401,11 @@ private fun WebEpisodeCard(
         }
         Row(Modifier.padding(top = copyTopInset).height(28.8.dp).offset(y = if (copyTopInset == 0.dp) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             if (lead != null) {
-                Text(lead, color = if (focused) Color.White else WebInkMuted, fontSize = 8.832.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.5.dp).offset(y = if (copyTopInset == 0.dp) 1.dp else 0.dp))
+                Text(lead, color = if (focused) WebInkMax else WebInkMuted, fontSize = 8.832.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.5.dp).offset(y = if (copyTopInset == 0.dp) 1.dp else 0.dp))
             } else {
                 Spacer(Modifier.width(33.dp))
             }
-            Text(title, color = if (focused) Color.White else WebInk, fontSize = 11.52.sp, fontWeight = FontWeight(610), letterSpacing = (-0.17).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (focused) WebInkMax else WebInk, fontSize = 11.52.sp, fontWeight = FontWeight(610), letterSpacing = (-0.17).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     }
