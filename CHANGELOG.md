@@ -13,6 +13,9 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Web: the player's audio menu no longer repeats the language, codec and channels of an untitled track ("English · AAC · Mono" instead of "English · eng · AAC 1.0 · AAC · Mono").
+- Web and TV: a held Left or Right key on a slow device no longer leaves the focused card off screen when the key repeats run past the end of a Home rail.
+- Web and TV: page transitions play to the end on a slow device instead of a jump to the finished page partway. Back also animates when you press it while the forward transition still plays.
 - HarmonyOS: a token refresh or progress save that is still in flight during sign-out or a profile switch no longer signs the old profile back in, replaces the new profile's tokens or records the save for the new profile.
 - iPhone and iPad: fixed live events never arriving, the close button that started Picture-in-Picture, Picture-in-Picture pausing in the background, and QR sign-in loops that could not be cancelled (mo-hvtvai, 17.10974).
 - Apple TV: fixed household blocks that stayed stale after a profile switch, the "Switch profile" button, the remaining-time badge, the resume target after playback, audio changes while a subtitle is on, and a settings button below the screen edge (mo-hvtvai, 17.10974).
@@ -3866,6 +3869,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Testing
 
+- Parity: `static-server.sh` runs in a container without a systemd user session (the container's memory limit applies), and the static account works without `~/.secrets`.
+- Parity: the web driver can score offline playback and finds the Downloads notifications switch; the scrolled capture uses the installed Chromium instead of a pinned revision.
+- Web: Storybook renders the Navigation rail, Calendar, Device link and Folders stories again, and its smoke test reports an error display that has no message.
+- Web: the behaviour scripts wait for the state they check instead of a fixed delay.
 - The gradient image check compares image content instead of compressed bytes, so it passes on Node versions with a different zlib.
 - Fixed the Harmony preview patchers, which no longer matched the detail and index pages, and added a test that applies all of them to the real sources (mo-hvtvai, 17.10974).
 - CI now runs the parity harness tests when the Harmony or Sailfish sources that they read change, and runs all Harmony source tests and Sailfish tests (mo-hvtvai, 17.10974).
