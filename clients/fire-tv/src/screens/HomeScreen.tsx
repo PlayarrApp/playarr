@@ -15,6 +15,7 @@ import {mediaThumbnailUrl, preferredArtworkKind, workArtworkUrl} from '../api/ar
 import {ArtworkImage} from '../components/ArtworkImage';
 import {useLanguage} from '../i18n/LanguageProvider';
 import {useTvBackNavigation} from '../navigation/backPolicy';
+import {onProgressSaved} from '../lib/progressWriter';
 import {useOnTop} from '../navigation/useOnTop';
 import {ROUTES} from '../navigation/routes';
 import {useTheme} from '../theme/ThemeProvider';
@@ -138,7 +139,7 @@ export function HomeScreen(): React.ReactElement {
   const {colour, scheme} = useTheme();
   useTvBackNavigation();
 
-  const railsState = useHomeRails(client, {lang: language});
+  const railsState = useHomeRails(client, {lang: language}, {subscribe: onProgressSaved});
   const needsFallback = railsState.status === 'empty' || railsState.status === 'error';
   const fallbackState = useCatalogBrowse(
     client,
@@ -155,26 +156,30 @@ export function HomeScreen(): React.ReactElement {
   const [progressRows, setProgressRows] = useState<WatchProgress[] | null>(null);
   const [stackedPlans, setStackedPlans] = useState<Map<string, ResumePlan>>(new Map());
   useEffect(() => {
-    let cancelled = false;
+    let latest = 0;
     // Home waits for On Deck, but never longer than the web does; later results still apply in place.
     const giveUp = setTimeout(() => setOnDeckSettled(true), ON_DECK_WAIT_MS);
-    loadOnDeck(client, {
-      isActive: () => !cancelled,
-      onProgress: setProgressRows,
-      onStackedPlans: setStackedPlans,
-      onEntries: (entries) => {
-        setOnDeck(entries);
-        setOnDeckSettled(true);
-      },
-    }).catch(() => {
-      if (!cancelled) {
-        setOnDeck([]);
-        setProgressRows(null);
-        setOnDeckSettled(true);
-      }
-    });
+    const load = (): void => {
+      const mine = ++latest;
+      loadOnDeck(client, {
+        isActive: () => mine === latest,
+        onProgress: setProgressRows,
+        onStackedPlans: setStackedPlans,
+        onEntries: (entries) => {
+          setOnDeck(entries);
+          setOnDeckSettled(true);
+        },
+      }).catch(() => {
+        // Nothing to show yet is an empty rail; a failed re-read keeps what is on screen.
+        if (mine === latest) setOnDeckSettled(true);
+      });
+    };
+    load();
+    // Home stays mounted under the player, so coming back from a title is not a new visit: read On Deck again.
+    const unsubscribe = onProgressSaved(load);
     return () => {
-      cancelled = true;
+      latest = -1;
+      unsubscribe();
       clearTimeout(giveUp);
     };
   }, [client]);

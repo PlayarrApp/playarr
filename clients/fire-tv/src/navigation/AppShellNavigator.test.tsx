@@ -126,6 +126,7 @@ import {LanguageProvider} from '../i18n/LanguageProvider';
 import {AppShellNavigator, APP_SHELL_ROUTE} from './AppShellNavigator';
 import {PlayerHandleContext} from './PlayerHandleContext';
 import type {PlayerScreenHandle} from '../screens/PlayerScreen';
+import {createProgressWriter} from '../lib/progressWriter';
 import {ROUTES} from './routes';
 
 function work(overrides: Partial<Work> & Pick<Work, 'id' | 'title'>): Work {
@@ -293,5 +294,31 @@ describe('AppShellNavigator player wiring', () => {
     await act(async () => {
       tree.unmount();
     });
+  });
+
+  it.each([
+    ['Home', ROUTES.home],
+    ['a library page', ROUTES.movies],
+  ])('reads watch progress again on %s once a closed player has saved, because the page never left the screen', async (_name, routeName) => {
+    const fetchMock = mockShellFetch({available_on: [], children: 'Movie', media_file_id: null, runtime_ms: null, work: work({id: 'w1', title: 'Test Movie A'})});
+    // Home animates its rails; real timers would still be running when the test ends.
+    jest.useFakeTimers();
+    const reads = (): number =>
+      fetchMock.mock.calls.filter(([input]) => (input instanceof Request ? input.url : String(input)).endsWith('/playback/progress')).length;
+    const tree = await renderShellOn(routeName, {}, fakePlayerHandle().ref);
+    const before = reads();
+    expect(before).toBeGreaterThan(0);
+
+    await act(async () => {
+      const writer = createProgressWriter({updateWatchProgress: async () => ({}) as never});
+      await writer.save('mf-1', {positionMs: 1000, durationMs: 2000, completed: false}, {final: true});
+      for (let i = 0; i < 20; i += 1) await Promise.resolve();
+    });
+    expect(reads()).toBeGreaterThan(before);
+
+    await act(async () => {
+      tree.unmount();
+    });
+    jest.useRealTimers();
   });
 });
