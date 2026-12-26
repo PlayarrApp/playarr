@@ -226,6 +226,13 @@ async function bandShot(page) {
     const pills = [...header.querySelectorAll("[data-action-kind]")].map((el) => el.getBoundingClientRect().bottom);
     // The shell action column is checked by the pill checks, not by the header band.
     document.querySelectorAll(".shell-action-column").forEach((el) => { el.style.display = "none"; });
+    // The stage behind the header (page wash, frosted right-hand panel, content) belongs to each page and is not header chrome: the
+    // harness page has no panel, so leaving it in compared the stage. Paint only the header and the shell clock, on the flat page surface.
+    const isolate = document.createElement("style");
+    isolate.textContent = `body *, body *::before, body *::after { visibility: hidden !important; }
+      :is(.page-header, .app-clock), :is(.page-header, .app-clock) *, :is(.page-header, .app-clock) *::before, :is(.page-header, .app-clock) *::after { visibility: visible !important; }
+      html, body { background: var(--surface) !important; }`;
+    document.head.append(isolate);
     return {
       bottom: Math.max(hr.bottom, ...pills) + 2,
       left: parseFloat(getComputedStyle(header).left) || 0,
