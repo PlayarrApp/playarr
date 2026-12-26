@@ -146,7 +146,7 @@ run_oasdiff() {
   fi
 
   echo "--- breaking-changes check ---"
-  if ! "${bin_cmd[@]}" breaking "${BASE_SPEC}" "${CURRENT_SPEC}"; then
+  if ! "${bin_cmd[@]}" breaking --fail-on ERR "${BASE_SPEC}" "${CURRENT_SPEC}"; then
     exit_code=1
   fi
   return "${exit_code}"
@@ -176,7 +176,7 @@ elif command -v docker >/dev/null 2>&1; then
     fi
     echo "--- breaking-changes check ---"
     cp "${CURRENT_SPEC}" "${WORKDIR}/current.yaml"
-    if ! docker run --rm -v "${WORKDIR}:/specs" "${OASDIFF_IMAGE}" breaking /specs/base.yaml /specs/current.yaml; then
+    if ! docker run --rm -v "${WORKDIR}:/specs" "${OASDIFF_IMAGE}" breaking --fail-on ERR /specs/base.yaml /specs/current.yaml; then
       exit_code=1
     fi
     return "${exit_code}"

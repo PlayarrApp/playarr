@@ -155,6 +155,9 @@ jobs:
       - name: Android main APK version tests
         run: scripts/ci/test-android-main-version.sh
 
+      - name: OpenAPI contract gate tests
+        run: scripts/ci/test-openapi-diff-check.sh
+
       - name: Release notes script tests
         run: node --test scripts/release-notes.test.mjs scripts/release/build-clients-json.test.mjs scripts/fold-fragments.test.mjs scripts/board-sync.test.mjs
 
@@ -946,6 +949,9 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The parent commit (a PR's base) is the diff baseline; the default depth of 1 leaves none.
+          fetch-depth: 2
 
       - uses: dtolnay/rust-toolchain@stable
 

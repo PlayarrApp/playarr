@@ -1,0 +1,1 @@
+- Fixed the OpenAPI contract check so a breaking API change fails CI. The check had no baseline to compare with in CI, and it passed even when it reported a breaking change (mo-hvtvai, 17.10974).
