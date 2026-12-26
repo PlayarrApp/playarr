@@ -513,9 +513,12 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
     await assertDeviceTestPage({ page, allowedUsernames, expectedServerUrl: trustedServerUrl });
   };
   // No page yet means no authenticated session to check (build identity runs before start()).
-  const guard = () => (page ? assertDeviceTestPage({ page, allowedUsernames, expectedServerUrl: trustedServerUrl }) : undefined);
+  const checkSession = () => (page ? assertDeviceTestPage({ page, allowedUsernames, expectedServerUrl: trustedServerUrl }) : undefined);
+  const guard = checkSession;
   // "Frames advance": the video has data, then its playhead moves by advanceSeconds.
-  const frames = async (expect) => {
+  // offline: the caller holds the context offline, where the guard's profile request cannot succeed (and nothing can reach an account).
+  const frames = async (expect, { offline = false } = {}) => {
+    const guard = offline ? async () => {} : checkSession;
     await guard();
     const t0 = Date.now();
     const pos = () => page.evaluate(() => { const v = document.querySelector("video"); return v && !v.error && v.readyState >= 2 ? v.currentTime : null; });
@@ -766,16 +769,17 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
           // Autoplay is blocked without a user gesture: the viewer presses Play.
           await page.waitForTimeout(1500);
           await page.evaluate(() => document.querySelector("video")?.play().catch(() => {}));
-          const f = await frames({ startWithinSeconds: 30, advanceSeconds: 3 });
-          if (f.state !== "playing" && env.PARITY_DEBUG) { await guard(); await page.screenshot({ path: `${env.PARITY_DEBUG}/${c.id}.png` }); }
+          const f = await frames({ startWithinSeconds: 30, advanceSeconds: 3 }, { offline: true });
+          if (f.state !== "playing" && env.PARITY_DEBUG) { await page.screenshot({ path: `${env.PARITY_DEBUG}/${c.id}.png` }); }
           return f.state === "playing" ? ok(`offline frames advanced ${f.advancedSeconds.toFixed(1)}s`) : bad(JSON.stringify(f));
         } finally { await ctx.setOffline(false); }
       }
       case "notification": {
         await r.list();
-        const on = page.getByRole("button", { name: /turn on notifications/i });
+        const on = page.getByRole("button", { name: /^notifications( blocked)?$/i });
         await on.waitFor({ timeout: 10000 }).catch(() => {});
         if (!(await on.count())) return bad("no notifications switch on the Downloads page");
+        if (await page.locator("[data-notifications-blocked]").count()) return bad("this browser blocks notifications: they need a secure origin (PLAYARR_WEB_DIST serves the bundle on loopback) and full Chromium (PARITY_CHROME), not the headless shell");
         await on.click(); await page.waitForTimeout(1000);
         await page.evaluate(() => localStorage.removeItem("__notes"));
         await r.throttle(true); await r.start();
