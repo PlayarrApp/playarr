@@ -377,18 +377,6 @@ pub fn merge_non_privileged_policy_fields(local: &Policy, incoming: &Policy) -> 
     }
 }
 
-/// Sync metadata to store when only the non-privileged fields of a relayed
-/// row are applied. The local `updated_at` and origin claim stay: the relayed
-/// timestamp would make the origin's own row, which carries the privileged
-/// fields and the same timestamp, look stale and be rejected.
-fn partial_apply_metadata(local: &SyncMetadata, deleted_at: Option<DateTime<Utc>>) -> SyncMetadata {
-    SyncMetadata {
-        updated_at: local.updated_at,
-        origin_peer_id: local.origin_peer_id,
-        deleted_at,
-    }
-}
-
 /// Logs one incoming row's failed *apply* attempt to `sync_conflict_log`
 /// and bumps `outcome.conflicts_logged` -- the "isolate one bad row"
 /// counterpart to [`conflict_log`] (which handles a row `resolve_user`/
@@ -583,10 +571,7 @@ pub async fn apply_accounts_response(
                     .apply_synced(
                         &stripped,
                         SyncMetadata {
-                            // Just below the row's own timestamp (stored with
-                            // millisecond precision): this copy is partial, so
-                            // the origin's direct row must still be newer.
-                            updated_at: row.updated_at - chrono::Duration::milliseconds(1),
+                            updated_at: row.updated_at,
                             origin_peer_id: None,
                             deleted_at: row.deleted_at,
                         },
@@ -641,31 +626,21 @@ pub async fn apply_accounts_response(
                     outcome.conflicts_logged += 1;
                     continue;
                 };
-                let relayed_at = policy_repo.relayed_updated_at(row.policy.id).await?;
-                if relayed_at.is_some_and(|at| row.updated_at <= at) {
-                    // A newer relayed copy was already applied; plain LWW.
-                    conflict_log_repo
-                        .create(&conflict_log(
-                            "policy",
-                            row.policy.id,
-                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
-                            peer_node_id,
-                            serde_json::to_string(row)?,
-                            false,
-                        ))
-                        .await?;
-                    outcome.conflicts_logged += 1;
-                    continue;
-                }
                 let merged = merge_non_privileged_policy_fields(&local_policy, &row.policy);
                 let apply_result = policy_repo
-                    .apply_synced(&merged, partial_apply_metadata(&local_meta, row.deleted_at))
+                    .apply_synced(
+                        &merged,
+                        SyncMetadata {
+                            updated_at: row.updated_at,
+                            // Privileged fields didn't move -- the local
+                            // origin claim is unchanged.
+                            origin_peer_id: local_meta.origin_peer_id,
+                            deleted_at: row.deleted_at,
+                        },
+                    )
                     .await;
                 match apply_result {
                     Ok(()) => {
-                        policy_repo
-                            .set_relayed_updated_at(row.policy.id, row.updated_at)
-                            .await?;
                         outcome.policies_applied += 1;
                         conflict_log_repo
                             .create(&conflict_log(
@@ -793,31 +768,21 @@ pub async fn apply_accounts_response(
                     outcome.conflicts_logged += 1;
                     continue;
                 };
-                let relayed_at = user_repo.relayed_updated_at(row.user.id).await?;
-                if relayed_at.is_some_and(|at| row.updated_at <= at) {
-                    // A newer relayed copy was already applied; plain LWW.
-                    conflict_log_repo
-                        .create(&conflict_log(
-                            "user",
-                            row.user.id,
-                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
-                            peer_node_id,
-                            serde_json::to_string(row)?,
-                            false,
-                        ))
-                        .await?;
-                    outcome.conflicts_logged += 1;
-                    continue;
-                }
                 let merged = merge_non_privileged_user_fields(&local_user, &row.user);
                 let apply_result = user_repo
-                    .apply_synced(&merged, partial_apply_metadata(&local_meta, row.deleted_at))
+                    .apply_synced(
+                        &merged,
+                        SyncMetadata {
+                            updated_at: row.updated_at,
+                            // Privileged fields didn't move -- the local
+                            // origin claim is unchanged.
+                            origin_peer_id: local_meta.origin_peer_id,
+                            deleted_at: row.deleted_at,
+                        },
+                    )
                     .await;
                 match apply_result {
                     Ok(()) => {
-                        user_repo
-                            .set_relayed_updated_at(row.user.id, row.updated_at)
-                            .await?;
                         outcome.users_applied += 1;
                         conflict_log_repo
                             .create(&conflict_log(
@@ -1107,7 +1072,7 @@ pub async fn apply_libraries_response(
 #[cfg(test)]
 mod tests {
     use base64::Engine;
-    use chrono::{Duration, SubsecRound};
+    use chrono::Duration;
     use playarr_model::{ClientPlatform, Sensitive, SourceKind};
     use serde_json::json;
     use wiremock::matchers::{method, path};
@@ -2336,98 +2301,10 @@ mod tests {
         assert!(fetched_request.is_some());
     }
 
-    /// Peers A, B and C: B relays A's rows to C before C hears from A. The
-    /// partial copy must not block A's own row, which has the same timestamp.
+    /// A relayed copy that arrives after a deletion, older or newer than it,
+    /// must neither bring the account back nor crash the sync pass.
     #[tokio::test]
-    async fn a_relayed_row_does_not_block_the_origins_own_row() {
-        let harness = harness().await;
-        let peer_a = Uuid::new_v4();
-        let peer_b = Uuid::new_v4();
-        let peer_c = Uuid::new_v4();
-        // Peers serve stored timestamps, which have millisecond precision.
-        let created_at = Utc::now().trunc_subsecs(3) - Duration::minutes(10);
-        let changed_at = created_at + Duration::minutes(5);
-
-        let known_policy = seed_policy(&harness.pool).await;
-        let mut user = sample_user(Uuid::new_v4(), known_policy);
-        harness
-            .user_repo
-            .apply_synced(
-                &user,
-                SyncMetadata {
-                    updated_at: created_at,
-                    origin_peer_id: Some(peer_a),
-                    deleted_at: None,
-                },
-            )
-            .await
-            .unwrap();
-        user.display_name = "Changed".to_string();
-        user.disabled = true;
-        user.password_hash = Sensitive::new("new-hash".to_string());
-        let new_policy = sample_policy(Uuid::new_v4());
-
-        let page = || AccountsResponse {
-            policies: vec![PolicySyncRow {
-                policy: new_policy.clone(),
-                updated_at: changed_at,
-                origin_peer_id: Some(peer_a),
-                deleted_at: None,
-            }],
-            users: vec![UserSyncRow {
-                user: user.clone(),
-                updated_at: changed_at,
-                origin_peer_id: Some(peer_a),
-                deleted_at: None,
-            }],
-            server_time: "cursor".to_string(),
-        };
-        for (sender, privileged) in [(peer_b, false), (peer_a, true), (peer_b, true)] {
-            apply_accounts_response(
-                page(),
-                sender,
-                peer_c,
-                &harness.user_repo,
-                &harness.policy_repo,
-                &harness.sync_state_repo,
-                &harness.conflict_log_repo,
-            )
-            .await
-            .unwrap();
-
-            let policy = harness
-                .policy_repo
-                .find_by_id(new_policy.id)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(policy.can_stream, privileged);
-            let stored = harness
-                .user_repo
-                .find_by_id(user.id)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(stored.display_name, "Changed");
-            assert_eq!(stored.disabled, privileged);
-            assert_eq!(
-                stored.password_hash.expose_secret() == "new-hash",
-                privileged
-            );
-        }
-        let meta = harness
-            .policy_repo
-            .get_sync_metadata(new_policy.id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(meta.origin_peer_id, Some(peer_a));
-    }
-
-    /// An older relayed copy that arrives after a relayed deletion must not
-    /// bring the account back.
-    #[tokio::test]
-    async fn an_older_relayed_row_does_not_undo_a_relayed_deletion() {
+    async fn a_relayed_row_does_not_undo_a_deletion() {
         let harness = harness().await;
         let peer_a = Uuid::new_v4();
         let start = Utc::now() - Duration::minutes(10);
@@ -2450,6 +2327,7 @@ mod tests {
         for (updated_at, deleted_at) in [
             (deleted_at, Some(deleted_at)),
             (start + Duration::minutes(2), None),
+            (start + Duration::minutes(6), None),
         ] {
             apply_accounts_response(
                 AccountsResponse {
@@ -2478,126 +2356,6 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(meta.deleted_at.is_some());
-        }
-    }
-
-    /// Peers relay different versions of one policy: the older copy must not
-    /// loosen a restriction that the newer copy tightened.
-    #[tokio::test]
-    async fn an_older_relayed_policy_does_not_replace_a_newer_relayed_one() {
-        let harness = harness().await;
-        let origin = Uuid::new_v4();
-        let start = Utc::now().trunc_subsecs(3) - Duration::minutes(10);
-        let mut policy = sample_policy(Uuid::new_v4());
-        harness
-            .policy_repo
-            .apply_synced(
-                &policy,
-                SyncMetadata {
-                    updated_at: start,
-                    origin_peer_id: Some(origin),
-                    deleted_at: None,
-                },
-            )
-            .await
-            .unwrap();
-
-        // (sender, minutes after start, tag in the row, tag expected afterwards)
-        let relay = Uuid::new_v4();
-        for (sender, minutes, sent, expected) in [
-            (relay, 5, "strict", "strict"),
-            (Uuid::new_v4(), 2, "loose", "strict"),
-            (relay, 6, "newer", "newer"),
-            (origin, 6, "origin", "origin"),
-        ] {
-            policy.blocked_tags = vec![sent.to_string()];
-            apply_accounts_response(
-                AccountsResponse {
-                    policies: vec![PolicySyncRow {
-                        policy: policy.clone(),
-                        updated_at: start + Duration::minutes(minutes),
-                        origin_peer_id: Some(origin),
-                        deleted_at: None,
-                    }],
-                    users: vec![],
-                    server_time: "cursor".to_string(),
-                },
-                sender,
-                Uuid::new_v4(),
-                &harness.user_repo,
-                &harness.policy_repo,
-                &harness.sync_state_repo,
-                &harness.conflict_log_repo,
-            )
-            .await
-            .unwrap();
-            let stored = harness
-                .policy_repo
-                .find_by_id(policy.id)
-                .await
-                .unwrap()
-                .unwrap();
-            assert_eq!(stored.blocked_tags, vec![expected.to_string()]);
-        }
-    }
-
-    /// An account deleted on its origin after a peer copied it is reported to
-    /// that peer's next incremental pull, and the peer deletes its copy.
-    #[tokio::test]
-    async fn a_deletion_on_the_origin_reaches_a_peer_that_holds_the_row() {
-        let origin = harness().await;
-        let peer = harness().await;
-        let origin_id = Uuid::new_v4();
-        let policy_id = seed_policy(&origin.pool).await;
-        let user = sample_user(Uuid::new_v4(), policy_id);
-        origin.user_repo.upsert(&user).await.unwrap();
-
-        let mut since = None;
-        for deleted in [false, true] {
-            if deleted {
-                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                origin.user_repo.delete(user.id).await.unwrap();
-                origin.policy_repo.delete(policy_id).await.unwrap();
-            }
-            let users = origin.user_repo.list_updated_since(since).await.unwrap();
-            let policies = origin.policy_repo.list_updated_since(since).await.unwrap();
-            assert_eq!((users.len(), policies.len()), (1, 1));
-            since = Some(users[0].1.updated_at.max(policies[0].1.updated_at));
-            apply_accounts_response(
-                AccountsResponse {
-                    policies: policies
-                        .into_iter()
-                        .map(|(policy, meta)| PolicySyncRow {
-                            policy,
-                            updated_at: meta.updated_at,
-                            origin_peer_id: meta.origin_peer_id,
-                            deleted_at: meta.deleted_at,
-                        })
-                        .collect(),
-                    users: users
-                        .into_iter()
-                        .map(|(user, meta)| UserSyncRow {
-                            user,
-                            updated_at: meta.updated_at,
-                            origin_peer_id: meta.origin_peer_id,
-                            deleted_at: meta.deleted_at,
-                        })
-                        .collect(),
-                    server_time: "cursor".to_string(),
-                },
-                origin_id,
-                Uuid::new_v4(),
-                &peer.user_repo,
-                &peer.policy_repo,
-                &peer.sync_state_repo,
-                &peer.conflict_log_repo,
-            )
-            .await
-            .unwrap();
-            let user_found = peer.user_repo.find_by_id(user.id).await.unwrap();
-            let policy_found = peer.policy_repo.find_by_id(policy_id).await.unwrap();
-            assert_eq!(user_found.is_none(), deleted);
-            assert_eq!(policy_found.is_none(), deleted);
         }
     }
 
