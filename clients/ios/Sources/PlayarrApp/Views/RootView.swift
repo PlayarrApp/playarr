@@ -22,6 +22,10 @@ struct ParityReadiness: Equatable {
 
     var contentReady: Bool { identityVerified && screen == .ready }
     var failed: Bool { identityVerified && screen == .failed }
+
+    /// A title route first shows a placeholder title, which cannot load, until the catalogue lookup swaps in the real one. The
+    /// placeholder's failure can arrive after that swap, so only the title page now shown (`title`, nil on other routes) can fail it.
+    func reportsFailure(title: ParityScreenLoad?) -> Bool { failed && (title == nil || title == .failed) }
 }
 
 struct ParityScreenReadinessKey: PreferenceKey {
@@ -386,6 +390,11 @@ private struct AuthenticatedPlayarrShell: View {
     @State private var parityScreen: ParityScreenLoad?
     private let parityIdentityVerified: Bool
     private var parityReadiness: ParityReadiness { ParityReadiness(identityVerified: parityIdentityVerified, screen: parityScreen) }
+    private var parityTitleLoad: ParityScreenLoad? {
+        guard ParityLaunch.screen?.hasPrefix("detail-") == true else { return nil }
+        guard demoDetailViewModel.workID != Self.parityPlaceholderWorkID, case .failed = demoDetailViewModel.loadState else { return .loading }
+        return .failed
+    }
     #endif
 
     init(environment: AppEnvironment, parityIdentityVerified: Bool = false) {
@@ -510,9 +519,7 @@ private struct AuthenticatedPlayarrShell: View {
         .onChange(of: parityReadiness, initial: true) { _, readiness in
             guard ParityLaunch.isActive, readiness.identityVerified else { return }
             ParityLaunch.record("screenContentReady", readiness.contentReady)
-            // A title route (`detail:artist:@first`) shows the placeholder title, which cannot load, until the catalogue lookup swaps in the real one.
-            let placeholderPending = ParityLaunch.title.map { !$0.hasPrefix("id=") && demoDetailViewModel.workID == Self.parityPlaceholderWorkID } ?? false
-            if readiness.failed, !placeholderPending { ParityLaunch.record("failure", "requested-screen-load-failed") }
+            if readiness.reportsFailure(title: parityTitleLoad) { ParityLaunch.record("failure", "requested-screen-load-failed") }
         }
         #endif
         .onPreferenceChange(PlayarrChromeHiddenKey.self) { chromeHidden = $0 }

@@ -26,4 +26,13 @@ final class ParityReadinessTests: XCTestCase {
         XCTAssertTrue(ParityReadiness(identityVerified: true, screen: .failed).failed)
         XCTAssertFalse(ParityReadiness(identityVerified: false, screen: .failed).failed)
     }
+
+    /// The placeholder title's failure can arrive after the real title replaced it; that page is still loading, not failed.
+    func testOnlyTheShownTitleCanFailATitleRoute() {
+        let failed = ParityReadiness(identityVerified: true, screen: .failed)
+        XCTAssertFalse(failed.reportsFailure(title: .loading))
+        XCTAssertTrue(failed.reportsFailure(title: .failed))
+        XCTAssertTrue(failed.reportsFailure(title: nil))
+        XCTAssertFalse(ParityReadiness(identityVerified: true, screen: .loading).reportsFailure(title: .failed))
+    }
 }
