@@ -33,6 +33,7 @@ patch() {
   python3 "$HERE/patch_pairing.py" entry/src/main/ets/pages/Pairing.ets
   python3 "$HERE/patch_route.py" entry/src/main/ets/pages/Index.ets "$CTL"
   python3 "$HERE/patch_state.py" entry/src/main/ets
+  python3 "$HERE/patch_live_events.py" entry/src/main/ets/net/LiveEventsService.ets # an open event stream stops the route poll
   python3 "$HERE/patch_caret.py" entry/src/main/ets/pages/Search.ets # no blinking caret in the pinned frame
   python3 "$HERE/patch_player_autohide.py" entry/src/main/ets/player/PlayerChrome.ets
   [ "${RAIL_PATCH:-yes}" = no ] || python3 "$HERE/patch_rail.py" entry/src/main/ets/design/components/MediaRail.ets

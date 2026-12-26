@@ -1,1 +1,2 @@
 - HarmonyOS parity captures: the preview build works again after the mini-player, household and Start/Resume changes; the preview patches match the current sources and the fixed stage holds the root overlays (mo-jzux2e, 17.10973).
+- HarmonyOS parity captures move between pages again: the preview build keeps the live event stream closed, because the Previewer sends no route request once it is open.
