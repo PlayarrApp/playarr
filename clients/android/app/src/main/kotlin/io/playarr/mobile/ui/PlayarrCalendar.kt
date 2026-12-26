@@ -783,7 +783,7 @@ internal fun TvCalendarAgenda(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.offset(x = listStart, y = listTop).width(listWidth).height((maxHeight - listTop).coerceAtLeast(0.dp))
-                    .calendarEdgeFades(listState.verticalEdges()),
+                    .calendarEdgeFades(listState.verticalEdges(), panel = if (tablet) WebBackground else null),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 48.dp),
             ) {
                 if (loading) {
@@ -1206,9 +1206,8 @@ private fun CalendarWeekBody(
         LocalCalendarMetrics provides if (isTelevision) TvCalendarMetrics else LocalCalendarMetrics.current,
         LocalCalendarToday provides today,
     ) {
-    // Phone web: the start scrim only dims the first letters of the heading, not the card stripe.
     // Web TV week: the track ends 26 dp short of the action column and 47 dp above the screen bottom, so the last column and the card list fade out there.
-    Box(modifier.then(if (isTelevision && webColumn == null) Modifier.padding(end = 26.dp, bottom = 47.dp) else Modifier).calendarEdgeFades(track.horizontalEdges(), startBand = if (!isTelevision && webColumn == null) 30.dp else null)) {
+    Box(modifier.then(if (isTelevision && webColumn == null) Modifier.padding(end = 26.dp, bottom = 47.dp) else Modifier).calendarEdgeFades(track.horizontalEdges())) {
         Row(
             // Phone: web's week columns end 726.8 css px down (118 dp above the screen bottom) and fade out there, above the nav bar.
             Modifier.fillMaxSize().horizontalScroll(track).padding(end = 24.dp, bottom = if (isTelevision || webColumn != null) 0.dp else PHONE_WEEK_BOTTOM_DP.dp),
