@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(new URL("./capture-ios.sh", import.meta.url));
 
-function capture(state) {
+function capture(state, extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), "capture-ios-"));
   mkdirSync(join(dir, "data/Documents"), { recursive: true });
   // A state left by an earlier launch must never count for this one.
@@ -18,14 +18,15 @@ function capture(state) {
 case "$2" in
   get_app_container) echo "$FAKE/data";;
   launch) echo "$SIMCTL_CHILD_PLAYARR_PARITY_EXPECTED_USERNAME" >> "$FAKE/launches"; [[ -z "$STATE" ]] || echo "$STATE" > "$FAKE/data/Documents/parity-state.json";;
-  io) echo png > "\${@: -1}";;
+  io) echo png > "\${@: -1}"; echo shot >> "$FAKE/shots"
+      if [[ -n "$PROBE_DURING_SHOT" && "$(wc -l < "$FAKE/shots")" == 1 ]]; then echo '{"identityVerified":true,"layoutProbing":true}' > "$FAKE/data/Documents/parity-state.json"; (sleep 0.4; echo "$STATE" > "$FAKE/data/Documents/parity-state.json") & fi;;
 esac
 `);
   chmodSync(join(dir, "xcrun"), 0o755);
   writeFileSync(join(dir, "screens.json"), JSON.stringify({ user: "viewer", screens: [{ id: "home", native: "home", settle: "0" }, { id: "blocked", native: "home", nativeUser: "child", settle: "0" }] }));
   const run = spawnSync("bash", [script, "udid", "bundle", join(dir, "screens.json"), "http://127.0.0.1:1", "secret", join(dir, "out")],
-    { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE: dir, STATE: state ? JSON.stringify(state) : "", PARITY_IDENTITY_SECONDS: "0.5" } });
-  const result = { status: run.status, output: run.stdout + run.stderr, captured: ["home", "blocked"].filter((id) => existsSync(join(dir, "out", `${id}.png`))), launches: readFileSync(join(dir, "launches"), "utf8").trim().split("\n") };
+    { encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE: dir, STATE: state ? JSON.stringify(state) : "", PARITY_IDENTITY_SECONDS: "0.5", PARITY_PROBE_SECONDS: "2", ...extra } });
+  const result = { status: run.status, output: run.stdout + run.stderr, captured: ["home", "blocked"].filter((id) => existsSync(join(dir, "out", `${id}.png`))), launches: readFileSync(join(dir, "launches"), "utf8").trim().split("\n"), shots: existsSync(join(dir, "shots")) ? readFileSync(join(dir, "shots"), "utf8").trim().split("\n").length : 0 };
   rmSync(dir, { recursive: true, force: true });
   return result;
 }
@@ -49,4 +50,18 @@ test("a sign-in that is never confirmed fails, whatever an earlier launch report
   assert.notEqual(r.status, 0);
   assert.match(r.output, /did not verify/);
   assert.deepEqual(r.captured, []);
+});
+
+test("a layout probe that never ends fails instead of a picture with hidden views", () => {
+  const r = capture({ identityVerified: true, layoutProbing: true }, { PARITY_PROBE_SECONDS: "0.5" });
+  assert.notEqual(r.status, 0);
+  assert.match(r.output, /still probing/);
+  assert.deepEqual(r.captured, []);
+});
+
+test("a capture that met a layout probe is taken again", () => {
+  const r = capture({ identityVerified: true }, { PROBE_DURING_SHOT: "1" });
+  assert.equal(r.status, 0, r.output);
+  assert.equal(r.shots, 3); // home twice, blocked once
+  assert.deepEqual(r.captured, ["home", "blocked"]);
 });

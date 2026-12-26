@@ -27,7 +27,13 @@ node -e '
     --playarr-parity-now "$fixture_clock" ${PARITY_THEME:+--playarr-parity-theme "$PARITY_THEME"} >/dev/null
   "$here/await-identity.sh" "$udid" "$bundle" || { echo "::error::$id ($route as $user) was not captured"; exit 1; }
   sleep "${settle:-${PARITY_SETTLE_SECONDS:-8}}"
-  xcrun simctl io "$udid" screenshot --type=png "$out/$id.png"
+  # The layout probe hides views while it measures them: capture between probes, and again if one started during the shot.
+  for attempt in 1 2 3 4 5; do
+    "$here/await-identity.sh" --drawn "$udid" "$bundle" || { echo "::error::$id ($route as $user) was not captured"; exit 1; }
+    xcrun simctl io "$udid" screenshot --type=png "$out/$id.png"
+    if PARITY_PROBE_SECONDS=0 "$here/await-identity.sh" --drawn "$udid" "$bundle" 2>/dev/null; then break; fi
+    [[ "$attempt" != 5 ]] || { rm -f -- "$out/$id.png"; echo "::error::$id ($route as $user): every capture met a layout probe"; exit 1; }
+  done
   echo "captured $id ($route as $user)"
 done
 xcrun simctl status_bar "$udid" clear || true
