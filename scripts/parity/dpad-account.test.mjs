@@ -142,3 +142,17 @@ test("storeSecrets reclaims an empty lock older than 30 seconds", () => {
   assert.equal(fs.readFileSync(file, "utf8"), "VALUE=new\n");
   assert.equal(fs.existsSync(lock), false);
 });
+
+test("without ~/.secrets the static server account comes from the environment, and nothing else is masked", () => {
+  const home = fixtureFile().directory;
+  const read = (env) => spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { readSecrets, parityCredentials } from ${JSON.stringify(new URL("./dpad-account.mjs", import.meta.url).href)};
+    try { const s = readSecrets(); console.log(JSON.stringify([s.PLAYARR_DEVICE_TEST_USERNAME, s.PLAYARR_DEVICE_TEST_PASSWORD, s.PLAYARR_DEVICE_TEST_SERVER_URL, parityCredentials()])); }
+    catch (error) { console.log(error.code); }`], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, ...env } });
+  try {
+    const configured = read({ PLAYARR_PARITY_STATIC_PASSWORD: "fixture-pass", PARITY_SERVER_HOST: "192.0.2.10" });
+    assert.deepEqual(JSON.parse(configured.stdout), ["parity", "fixture-pass", "http://192.0.2.10:18500", { username: "parity", password: "fixture-pass" }], configured.stderr);
+    assert.equal(read({}).stdout.trim(), "ENOENT");
+    assert.equal(read({ PLAYARR_PARITY_STATIC_PASSWORD: "fixture-pass", PARITY_LIVE: "1" }).stdout.trim(), "ENOENT");
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
