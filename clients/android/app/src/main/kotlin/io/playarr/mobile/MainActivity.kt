@@ -256,7 +256,7 @@ class MainActivity : ComponentActivity() {
             val display = rememberPlayarrDisplayPreferences(this)
             setPlayarrWebPalette(display.darkTheme)
             io.playarr.mobile.ui.setPlayarrWebFont(true)
-            PlayarrTheme(darkTheme = display.darkTheme) {
+            PlayarrTheme(display.darkTheme, io.playarr.mobile.ui.webFontFamily ?: androidx.compose.ui.text.font.FontFamily.Default) {
                 CompositionLocalProvider(
                     LocalPlayarrDisplayPreferences provides display.value,
                     io.playarr.shared.designsystem.component.LocalPlayarrDarkTheme provides display.darkTheme,

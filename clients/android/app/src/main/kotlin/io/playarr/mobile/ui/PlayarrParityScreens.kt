@@ -4527,7 +4527,7 @@ private fun TvField(
         onValueChange = onValueChange,
         enabled = enabled,
         singleLine = singleLine,
-        textStyle = androidx.compose.ui.text.TextStyle(color = WebInk, fontSize = textSize.sp),
+        textStyle = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(color = WebInk, fontSize = textSize.sp)),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(WebInk),
         visualTransformation = if (password || secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = if (password) KeyboardOptions(keyboardType = KeyboardType.NumberPassword) else if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,

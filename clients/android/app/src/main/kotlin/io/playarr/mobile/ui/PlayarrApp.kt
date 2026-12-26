@@ -1344,9 +1344,8 @@ private fun AuthStageChrome(onBack: (() -> Unit)?) {
                                 value = languageQuery,
                                 onValueChange = { languageQuery = it },
                                 singleLine = true,
-                                textStyle = TextStyle(
-                                    color = tokens.ink,
-                                    fontSize = 12.sp,
+                                textStyle = androidx.compose.material3.LocalTextStyle.current.merge(
+                                    TextStyle(color = tokens.ink, fontSize = 12.sp),
                                 ),
                                 cursorBrush = SolidColor(tokens.accent),
                                 modifier = Modifier.fillMaxWidth(),
