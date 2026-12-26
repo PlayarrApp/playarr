@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- HarmonyOS: a token refresh or progress save that is still in flight during sign-out or a profile switch no longer signs the old profile back in, replaces the new profile's tokens or records the save for the new profile.
 - iPhone and iPad: fixed live events never arriving, the close button that started Picture-in-Picture, Picture-in-Picture pausing in the background, and QR sign-in loops that could not be cancelled (mo-hvtvai, 17.10974).
 - Apple TV: fixed household blocks that stayed stale after a profile switch, the "Switch profile" button, the remaining-time badge, the resume target after playback, audio changes while a subtitle is on, and a settings button below the screen edge (mo-hvtvai, 17.10974).
 - Apple TV: a server address without a port now falls back from 443 to 8484 (mo-hvtvai, 17.10974).
