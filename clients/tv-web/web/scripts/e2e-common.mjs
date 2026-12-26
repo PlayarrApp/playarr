@@ -19,6 +19,30 @@ export const animationsEnd = (page) =>
     await frame();
   });
 
+/**
+ * Waits until the focused element is the same one, at the same place, with every horizontal rail at rest, for ten painted
+ * frames. A fixed sleep after a key press samples before a slow renderer has moved focus, or while the rail still scrolls.
+ */
+export const focusSettled = (page) =>
+  page.evaluate(() => new Promise((resolve, reject) => {
+    const until = performance.now() + 15_000;
+    let lastEl = null;
+    let last = "";
+    let still = 0;
+    const step = () => {
+      const el = document.querySelector("[data-remote-active]") ?? document.activeElement;
+      const r = el?.getBoundingClientRect();
+      const now = [r?.left, r?.top, ...[...document.querySelectorAll("[data-tv-scroll-axis=horizontal]")].map((x) => x.scrollLeft)].map((v) => Math.round(v ?? 0)).join();
+      still = el === lastEl && now === last ? still + 1 : 0;
+      lastEl = el;
+      last = now;
+      if (still >= 10) resolve();
+      else if (performance.now() > until) reject(new Error("focus and the rails never came to rest"));
+      else requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }));
+
 export const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = process.argv.slice(2);
 export const opt = (n, d) => {
