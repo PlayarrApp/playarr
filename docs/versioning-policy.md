@@ -65,9 +65,9 @@ deprecatedBelowVersionCode = 90
 sunset = "2026-12-31"
 
 [web]
-latestVersion = "1.0.0"
-minSupported = "0.9.0"
-deprecatedBelow = "0.9.0"
+latestVersion = "0.1.0"
+minSupported = "0.1.0"
+deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 ```
 
@@ -106,23 +106,13 @@ X-Playarr-Client-Platform: android-mobile
 X-Playarr-Client-Version: 2.4.1
 ```
 
-Its `evaluate()` function is a deliberate, documented stub:
+`evaluate()` compares the version with the platform's floor: Android by integer `versionCode`, every other platform by
+SemVer. A build below the floor gets `426 Upgrade Required` (JSON body `{"error": "client_upgrade_required",
+"minimum_version": ...}` plus an RFC 7231 `Upgrade: playarr-client/<version>` header) on every route except the version
+and health endpoints. Missing headers, unknown platforms and unparseable versions pass.
 
-> The floor *comparison* in `evaluate` is deliberately a stub that always
-> passes: Android's version-code comparison and the other platforms' SemVer
-> comparison are different, non-trivial parsing problems, and shipping the
-> middleware's plumbing correctly... matters more right now than the
-> comparison logic itself.
-
-Concretely: `evaluate()` reads both headers, ignores their values, and always
-returns `Pass`. **No request has ever been rejected by this middleware in a
-real deployment.** The `426 Upgrade Required` response path
-(`upgrade_required_response`, real JSON body `{"error": "client_upgrade_required",
-"minimum_version": ...}` plus an RFC 7231 `Upgrade: playarr-client/<version>`
-header) is fully implemented and unit-tested, but its only caller
-(`VersionGateDecision::Reject`) is currently unreachable dead code
-(`#[allow(dead_code)]`) — it is ready for the day the per-platform comparison
-lands, not a path any client can hit today.
+Release packages are stamped with the server's own version, so a floor above it locks out every shipped build. The
+`shipped_floors_admit_the_current_release` test fails if the checked-in table does that.
 
 There is no `apiv` JWT claim, no N-2 backward-compatibility promise, and no
 per-`apiVersion` floor anywhere in the server. (`docs/architecture/auth-modes.md`
@@ -181,12 +171,6 @@ behavioural effect yet — it's noted here for accuracy, not as a bug report.
   Apple's public iTunes Lookup API, explicitly documented as *not* the
   compatibility source of truth, and expected to be throttled to roughly
   once a day by its caller.
-- Worth noting: the scaffold's fallback installed-version constant (`"0.1.0"`,
-  in `InstalledAppVersion.swift`) would currently evaluate as `.blocked`
-  against the checked-in `[ios] minSupported = "0.8.0"` in
-  `client-compatibility.toml` — but since the live `compatibility` array is
-  empty, that never actually surfaces outside unit tests against a
-  hand-built fixture.
 
 ### Web — `clients/tv-web/web/`
 

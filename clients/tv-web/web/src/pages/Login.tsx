@@ -292,7 +292,7 @@ function loginDestinationPath(from: Location | string | undefined): string | und
  * required" 401 text, which reads wrong on the page whose entire purpose
  * is signing in.
  */
-function loginErrorMessage(
+export function loginErrorMessage(
   err: unknown,
   needsInsecureContentPermission: boolean,
   mixedContent: boolean,
@@ -305,6 +305,10 @@ function loginErrorMessage(
     }
     if (err.status === 400) {
       return t("pages.login.errorMissingCredentials");
+    }
+    // The server's version gate refused this build: the credentials were never checked.
+    if (err.status === 426) {
+      return t("components.updateToast.packageUpdateRequired");
     }
     return t("pages.login.errorGeneric");
   }
