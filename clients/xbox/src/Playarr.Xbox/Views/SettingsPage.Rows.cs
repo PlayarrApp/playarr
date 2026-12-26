@@ -24,7 +24,7 @@ namespace Playarr.Xbox.Views
         private readonly List<DispatcherTimer> _timers = new List<DispatcherTimer>();
         private int _sectionTicket;
 
-        private static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text.Substring(1);
+        internal static string Capitalise(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text.Substring(1);
 
         private DispatcherTimer Every(TimeSpan interval, Action tick)
         {

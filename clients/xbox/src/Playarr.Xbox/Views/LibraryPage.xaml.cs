@@ -487,7 +487,7 @@ namespace Playarr.Xbox.Views
             var body = new StackPanel();
             // shortcut: the web also has Cover flow (artists only); Xbox has List, Screen and Cover.
             var views = new[] { "list", "screen", "cover" };
-            body.Children.Add(Drawer.Segmented(Lang.T("pages.library.view"), new[] { Lang.T("pages.library.viewList"), Lang.T("pages.library.viewScreen"), Lang.T("pages.library.viewCover") }, Math.Max(0, Array.IndexOf(views, Appearance.LibraryView)), i =>
+            body.Children.Add(Drawer.Segmented(Lang.T("pages.library.view"), new[] { SettingsPage.Capitalise(Lang.T("pages.library.viewList")), SettingsPage.Capitalise(Lang.T("pages.library.viewScreen")), SettingsPage.Capitalise(Lang.T("pages.library.viewCover")) }, Math.Max(0, Array.IndexOf(views, Appearance.LibraryView)), i =>
             {
                 Appearance.LibraryView = views[i];
                 Drawer.TryCloseCurrent();
