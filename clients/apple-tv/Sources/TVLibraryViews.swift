@@ -1575,6 +1575,8 @@ struct TVSearchView: View {
             .padding(.leading, 825.6 - 729.6)
             .padding(.top, 172.8)
             otherSources
+                // A ScrollView centres content that is narrower than itself: fill the width to stay under the results.
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, 825.6 - 729.6)
                 .padding(.top, 36)
                 .padding(.bottom, 120)
