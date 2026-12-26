@@ -49,6 +49,7 @@ import io.playarr.shared.designsystem.page.Text
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -157,6 +158,22 @@ private fun PhonePlayerCorner(icon: ImageVector, description: String, onClick: (
     }
 }
 
+/** Player screens on show. A count, not a flag: when one player replaces another, the new one enters before the old one leaves. */
+internal var phonePlayerScreens by mutableIntStateOf(0)
+    private set
+
+/** The system bar icons are white in the dark theme, and in both themes over the player's black stage. */
+internal fun whiteSystemBarIcons(darkTheme: Boolean, playerScreens: Int): Boolean = darkTheme || playerScreens > 0
+
+/** Marks the whole player screen (loading, failed, playing and end card) as black behind the system bars. */
+@Composable
+internal fun PhonePlayerSystemBars() {
+    DisposableEffect(Unit) {
+        phonePlayerScreens++
+        onDispose { phonePlayerScreens-- }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BoxScope.PhonePlayerOverlay(
@@ -189,19 +206,6 @@ internal fun BoxScope.PhonePlayerOverlay(
     playlistOpen: Boolean = false,
 ) {
     val context = LocalContext.current
-    // The light theme has dark system bar icons; over the black player they stay white.
-    DisposableEffect(context) {
-        val window = (context as? Activity)?.window
-        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
-        val darkStatusIcons = bars?.isAppearanceLightStatusBars ?: false
-        val darkNavigationIcons = bars?.isAppearanceLightNavigationBars ?: false
-        bars?.isAppearanceLightStatusBars = false
-        bars?.isAppearanceLightNavigationBars = false
-        onDispose {
-            bars?.isAppearanceLightStatusBars = darkStatusIcons
-            bars?.isAppearanceLightNavigationBars = darkNavigationIcons
-        }
-    }
     val topInset = webPhoneInsets().asPaddingValues().calculateTopPadding()
     val bottomInset = playerBottomInset()
     var fullscreen by remember { mutableStateOf(false) }

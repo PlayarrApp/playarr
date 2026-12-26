@@ -10249,6 +10249,7 @@ private fun ExperiencePlayerScreen(
         }
     }
     var timeline by remember(activeMediaFileId) { mutableStateOf(PlayarrPlayerTimeline()) }
+    if (!isTelevision) PhonePlayerSystemBars()
     DisposableEffect(Unit) {
         viewModel.startCastSession()
         onDispose { viewModel.stopCastSession() }

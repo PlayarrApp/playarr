@@ -256,9 +256,10 @@ class MainActivity : ComponentActivity() {
             val display = rememberPlayarrDisplayPreferences(this)
             setPlayarrWebPalette(display.darkTheme)
             if (!isTelevision) {
-                // The bars are transparent over the page, so their icons follow the app's theme, not the system's.
-                androidx.compose.runtime.LaunchedEffect(display.darkTheme) {
-                    val bars = if (display.darkTheme) {
+                // The bars are transparent over the page, so their icons follow the app's theme and the player's black stage, not the system's theme.
+                val whiteIcons = io.playarr.mobile.ui.whiteSystemBarIcons(display.darkTheme, io.playarr.mobile.ui.phonePlayerScreens)
+                androidx.compose.runtime.LaunchedEffect(whiteIcons) {
+                    val bars = if (whiteIcons) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
                     } else {
                         SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
