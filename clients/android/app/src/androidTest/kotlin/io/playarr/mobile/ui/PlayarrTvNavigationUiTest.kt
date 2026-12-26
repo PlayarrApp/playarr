@@ -79,6 +79,13 @@ class PlayarrTvNavigationUiTest {
         focused
     }
 
+    /** The artwork size comes from the display preferences, which MainActivity provides in the app. */
+    @androidx.compose.runtime.Composable
+    private fun WithDisplayPreferences(content: @androidx.compose.runtime.Composable () -> Unit) {
+        val preferences = rememberPlayarrDisplayPreferences(androidx.compose.ui.platform.LocalContext.current).value
+        androidx.compose.runtime.CompositionLocalProvider(LocalPlayarrDisplayPreferences provides preferences, content = content)
+    }
+
     /** Home: a column of rails of the sizes given, a navigation-rail stand-in on the left, focus starting on the first card. */
     private fun setHome(sizes: List<Int>) {
         val homeRails = sizes.mapIndexed { r, n ->
@@ -99,12 +106,14 @@ class PlayarrTvNavigationUiTest {
                     contentPadding = PaddingValues(top = 120.dp), verticalArrangement = Arrangement.spacedBy(78.dp),
                 ) {
                     itemsIndexed(homeRails, key = { _, rail -> rail.key }) { railIndex, rail ->
-                        ExperienceMediaRail(
-                            rail = rail, serverUrl = "http://localhost", accessToken = null, isTelevision = true,
-                            homeView = PlayarrHomeViewPreference.Thumbnail, selectedId = focused, progressByWork = emptyMap(),
-                            onSelected = { focused = it.id }, onClick = { _, _ -> }, onContext = {},
-                            rails = rails, railIndex = railIndex,
-                        )
+                        WithDisplayPreferences {
+                            ExperienceMediaRail(
+                                rail = rail, serverUrl = "http://localhost", accessToken = null, isTelevision = true,
+                                homeView = PlayarrHomeViewPreference.Thumbnail, selectedId = focused, progressByWork = emptyMap(),
+                                onSelected = { focused = it.id }, onClick = { _, _ -> }, onContext = {},
+                                rails = rails, railIndex = railIndex,
+                            )
+                        }
                     }
                 }
             }

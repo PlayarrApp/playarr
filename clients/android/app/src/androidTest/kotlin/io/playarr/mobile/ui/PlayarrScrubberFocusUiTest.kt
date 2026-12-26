@@ -9,7 +9,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -57,7 +56,7 @@ class PlayarrScrubberFocusUiTest {
             )
         }
         compose.runOnUiThread { seek.requestFocus() }
-        val scrubber = compose.onNodeWithContentDescription("scrubber")
+        val scrubber = compose.onNode(androidx.compose.ui.test.hasStateDescription("scrubber"))
         scrubber.assertIsFocused()
         repeat(8) {
             scrubber.performKeyInput { pressKey(Key.DirectionRight) }

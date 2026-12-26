@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.playarr.shared.download.db.PLAYARR_DOWNLOAD_MIGRATION_1_2
 import io.playarr.shared.download.db.PLAYARR_DOWNLOAD_MIGRATION_2_3
+import io.playarr.shared.download.db.PLAYARR_DOWNLOAD_MIGRATION_3_4
+import io.playarr.shared.download.db.PLAYARR_DOWNLOAD_MIGRATION_4_5
 import io.playarr.shared.download.db.PlayarrDownloadDatabase
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -71,6 +73,9 @@ class PlayarrDownloadMigrationTest {
                     7L,
                 ),
             )
+            database.execSQL(
+                "INSERT INTO pending_progress (mediaFileId, positionMs, durationMs, completed, occurredAtEpochMillis) VALUES ('media-1', 1000, 60000, 0, 7)",
+            )
             database.version = 1
         }
     }
@@ -81,20 +86,31 @@ class PlayarrDownloadMigrationTest {
     }
 
     @Test
-    fun migrationsPreserveRowsAndAddServerAndRetentionColumns() = runBlocking {
+    fun migrationsPreserveRowsAndAddEveryLaterColumn() = runBlocking {
         val database = Room.databaseBuilder(context, PlayarrDownloadDatabase::class.java, databaseName)
-            .addMigrations(PLAYARR_DOWNLOAD_MIGRATION_1_2, PLAYARR_DOWNLOAD_MIGRATION_2_3)
+            .addMigrations(
+                PLAYARR_DOWNLOAD_MIGRATION_1_2,
+                PLAYARR_DOWNLOAD_MIGRATION_2_3,
+                PLAYARR_DOWNLOAD_MIGRATION_3_4,
+                PLAYARR_DOWNLOAD_MIGRATION_4_5,
+            )
             .build()
         try {
             val row = database.downloadMetadataDao().get("media-1")
 
-            assertEquals(3, database.openHelper.readableDatabase.version)
+            assertEquals(5, database.openHelper.readableDatabase.version)
             assertEquals("media-1", row?.mediaFileId)
             assertEquals("ticket-1", row?.ticketId)
             assertEquals("", row?.serverUrl)
+            assertEquals("", row?.qualityLabel)
             assertEquals(null, row?.keepUntilAmount)
             assertEquals(null, row?.keepUntilUnit)
             assertEquals(null, row?.watchedAtEpochMillis)
+            database.openHelper.readableDatabase.query("SELECT ownerKey FROM pending_progress WHERE mediaFileId = 'media-1'").use { progress ->
+                assertEquals(1, progress.count)
+                progress.moveToFirst()
+                assertEquals("", progress.getString(0))
+            }
         } finally {
             database.close()
         }
