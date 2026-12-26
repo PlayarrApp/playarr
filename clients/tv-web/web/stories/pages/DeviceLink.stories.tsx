@@ -27,6 +27,7 @@ function Page({ code, outcome }: { code: string; outcome: "ok" | "rejected" | "p
 const meta = {
   title: "Pages/DeviceLink",
   component: Page,
+  parameters: { ownRouter: true },
   args: { code: "", outcome: "ok" },
   argTypes: {
     code: { control: "text", description: "Prefilled user code, for example ABCD-EFGH" },

@@ -119,7 +119,8 @@ for (const layout of layoutNames) {
       const shown = await page.evaluate(() => {
         const err = document.querySelector(".sb-show-errordisplay");
         const visible = err && getComputedStyle(err).display !== "none";
-        return { error: visible ? (document.querySelector("#error-message")?.textContent ?? "error display") : "", theme: document.documentElement.dataset.theme };
+        // An error can have no message (a production invariant), so the display itself is the failure.
+        return { error: visible ? (document.querySelector("#error-message")?.textContent?.trim() || "error display without a message") : "", theme: document.documentElement.dataset.theme };
       });
       if (shown.error.includes("dynamically imported module")) {
         // A chunk fetch can fail while the machine is busy; load once more before calling it a failure.
@@ -127,7 +128,7 @@ for (const layout of layoutNames) {
         await page.waitForTimeout(1000);
         shown.error = await page.evaluate(() => {
           const err = document.querySelector(".sb-show-errordisplay");
-          return err && getComputedStyle(err).display !== "none" ? (document.querySelector("#error-message")?.textContent ?? "error display") : "";
+          return err && getComputedStyle(err).display !== "none" ? (document.querySelector("#error-message")?.textContent?.trim() || "error display without a message") : "";
         });
       }
       if (shown.error) {
