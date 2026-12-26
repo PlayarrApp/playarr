@@ -180,6 +180,13 @@ internal fun LazyListState.verticalEdges() = CalendarEdges(top = canScrollBackwa
 // ---- Focus plumbing --------------------------------------------------------------------------------------
 
 /**
+ * Calendar viewports scroll only as far as it takes to show the focused entry, as the web does. A television's default spec
+ * parks each request at a fixed point of the viewport instead. [calendarFocusReveal] asks for the entry plus a margin and
+ * `focusable()` asks for the bare entry, so under that spec the two never settle and the view animates without end.
+ */
+internal val CalendarBringIntoViewSpec = MinimalBringIntoViewSpec(0f)
+
+/**
  * Reveals the focused entry with a margin so it never sits under an edge fade, and reports focus to [onFocused].
  * `focusable()` already asks parents to bring a focused child into view; this adds the margin explicitly so the
  * guarantee does not depend on the container.

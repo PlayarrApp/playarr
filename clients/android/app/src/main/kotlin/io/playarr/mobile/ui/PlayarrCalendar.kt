@@ -703,6 +703,7 @@ private fun PhoneCalendarEntry(item: CalendarItem, selected: Boolean, zone: Zone
 }
 
 /** Web TV agenda: the period label, the selected release's details at the left and the day list at the right. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun TvCalendarAgenda(
     state: CalendarUiState,
@@ -725,7 +726,7 @@ internal fun TvCalendarAgenda(
     val tablet = stage != 1f
     val stagedConfig = androidx.compose.ui.platform.LocalConfiguration.current
     UnstagedForWebCssPx {
-    androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMetrics provides (if (tablet) PhoneCalendarMetrics else TvCalendarMetrics), LocalCalendarToday provides today, LocalCalendarTabletAgenda provides tablet) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMetrics provides (if (tablet) PhoneCalendarMetrics else TvCalendarMetrics), androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides CalendarBringIntoViewSpec, LocalCalendarToday provides today, LocalCalendarTabletAgenda provides tablet) {
         val agendaOrigin = remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { agendaOrigin.value = it.positionInWindow() }) {
             // Web: the date range lives in the header group; the details panel takes the library stage (eyebrow at y 259)
@@ -1164,6 +1165,7 @@ internal const val PHONE_WEEK_HEADING_MARGIN_DP = 6.4f
 internal const val PHONE_WEEK_ENTRY_GAP_DP = 13.6f
 internal const val PHONE_WEEK_BOTTOM_DP = 118.2
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CalendarWeekBody(
     groups: List<CalendarDayGroup>,
@@ -1205,6 +1207,7 @@ private fun CalendarWeekBody(
     androidx.compose.runtime.CompositionLocalProvider(
         LocalCalendarMetrics provides if (isTelevision) TvCalendarMetrics else LocalCalendarMetrics.current,
         LocalCalendarToday provides today,
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides CalendarBringIntoViewSpec,
     ) {
     // Web TV week: the track ends 26 dp short of the action column and 47 dp above the screen bottom, so the last column and the card list fade out there.
     Box(modifier.then(if (isTelevision && webColumn == null) Modifier.padding(end = 26.dp, bottom = 47.dp) else Modifier).calendarEdgeFades(track.horizontalEdges())) {
