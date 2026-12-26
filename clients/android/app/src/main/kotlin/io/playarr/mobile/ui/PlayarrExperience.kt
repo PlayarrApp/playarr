@@ -5422,7 +5422,8 @@ private fun PhoneSearchContent(
                                         query = query_.trim(),
                                         gamesOnly = false,
                                         navController = navController,
-                                        modifier = Modifier.padding(top = 0.dp).graphicsLayer { translationY = -15.dp.toPx() },
+                                        // Under results the section closes up to the last row; alone it starts where the Games section does.
+                                        modifier = Modifier.graphicsLayer { translationY = phoneSearchExtrasShift(hasResults = current.value.works.isNotEmpty() || current.value.playlists.isNotEmpty()).toPx() },
                                         webPhone = true,
                                     )
                                 }
@@ -8576,6 +8577,7 @@ private fun SimilarWorksRail(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ExperienceMusicDetailContent(
     detail: WorkDetail,
@@ -8648,12 +8650,29 @@ private fun ExperienceMusicDetailContent(
             Modifier.fillMaxSize().heroScrim(isTelevision),
         )
         }
+        // The page scrolls under the fixed header: rows stay hidden there, and focus never settles behind it.
+        val headerClear = if (isTelevision) 138.dp else webPhoneInsets().asPaddingValues().calculateTopPadding() + 46.dp
+        val contentTop = if (isTelevision) headerClear + 16.dp else 92.dp
+        val density = LocalDensity.current
+        val pageSpec = remember(density, contentTop) { MinimalBringIntoViewSpec(with(density) { contentTop.toPx() }, with(density) { 118.dp.toPx() }) }
+        val albumSpec = remember { MinimalBringIntoViewSpec(0f) }
+        val pageState = androidx.compose.foundation.lazy.rememberLazyListState()
+        var albumsFocused by remember { mutableStateOf(false) }
+        // Back on the albums, the page returns to its top so the album details above them show again.
+        LaunchedEffect(albumsFocused) {
+            if (isTelevision && albumsFocused) {
+                withFrameNanos { }
+                pageState.animateScrollToItem(0)
+            }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pageSpec) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = pageState,
+            modifier = Modifier.fillMaxSize().maskedUnderHeader(pageState, headerClear),
             contentPadding = PaddingValues(
                 start = playarrPageMetrics(isTelevision).start,
                 end = if (isTelevision) 64.dp else 16.dp,
-                top = if (isTelevision) 130.dp else 92.dp,
+                top = contentTop,
                 bottom = if (isTelevision) 118.dp else 110.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(if (isTelevision) 24.dp else 16.dp),
@@ -8731,9 +8750,10 @@ private fun ExperienceMusicDetailContent(
             } else {
                 item {
                     Text(playarrString(PlayarrString.MusicAlbums), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides albumSpec) {
                     LazyRow(
                         state = albumRowState,
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).onFocusChanged { albumsFocused = it.hasFocus },
                         horizontalArrangement = Arrangement.spacedBy(if (isTelevision) 22.dp else 12.dp),
                     ) {
                         items(albums, key = { it.album.id }) { album ->
@@ -8757,6 +8777,7 @@ private fun ExperienceMusicDetailContent(
                                 },
                             )
                         }
+                    }
                     }
                 }
                 selectedAlbum?.let { album ->
@@ -8818,8 +8839,12 @@ private fun ExperienceMusicDetailContent(
                 }
             }
         }
+        }
     }
 }
+
+/** Phone search: how far "Other sources" moves from its grid row, under the results or as the only section. */
+internal fun phoneSearchExtrasShift(hasResults: Boolean): Dp = if (hasResults) (-15).dp else 6.dp
 
 @Composable
 private fun MusicAlbumCard(

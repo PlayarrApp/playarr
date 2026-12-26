@@ -28,6 +28,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -90,6 +98,26 @@ internal class MinimalBringIntoViewSpec(private val startInset: Float, private v
         }
     }
 }
+
+/**
+ * Hides a list that scrolls under a fixed page header down to [clear], then fades it in; the fade grows over the first 48 dp of scroll
+ * (web `[data-fade-clear]`). It masks the list itself, so a backdrop behind the page stays visible.
+ */
+internal fun Modifier.maskedUnderHeader(state: LazyListState, clear: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
+        drawContent()
+        val scrolled = if (state.firstVisibleItemIndex > 0) Float.MAX_VALUE else state.firstVisibleItemScrollOffset.toFloat()
+        val fade = headerFade(scrolled, 3.dp.toPx(), 48.dp.toPx()) ?: return@drawWithContent
+        val top = clear.toPx()
+        drawRect(Color.Transparent, size = Size(size.width, top), blendMode = BlendMode.Clear)
+        drawRect(
+            Brush.verticalGradient(listOf(Color.Transparent, Color.Black), startY = top, endY = top + fade),
+            topLeft = Offset(0f, top), size = Size(size.width, fade), blendMode = BlendMode.DstIn,
+        )
+    }
+
+/** The fade height for a scroll offset, or null at rest, where nothing is hidden. */
+internal fun headerFade(scrolled: Float, slop: Float, full: Float): Float? = if (scrolled <= slop) null else scrolled.coerceAtMost(full)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
