@@ -14,8 +14,7 @@
 #   latestVersionCode            newest published build
 #   minSupportedVersionCode      floor — requests from below this are
 #                                 rejected with HTTP 426 by the version-gate
-#                                 middleware once its comparison logic is
-#                                 implemented (it currently always passes)
+#                                 middleware
 #   deprecatedBelowVersionCode   floor below which clients should nag the
 #                                 user to update but are still served
 #   sunset                       ISO-8601 date after which
@@ -24,6 +23,12 @@
 #
 # Every other platform gates on a semver-shaped version string instead:
 #   latestVersion / minSupported / deprecatedBelow / sunset  (same meanings)
+#
+# A floor must never be above a version that a shipped client sends: the
+# gate rejects every API call from that client. The release workflows stamp
+# the release version into the iOS, Apple TV, webOS and Tizen builds. Without
+# that stamp, webOS and Tizen builds send their package.json version (0.1.0)
+# and Apple builds send the project default (1.0.0).
 
 [server]
 version = "0.3.0"
@@ -42,30 +47,30 @@ deprecatedBelowVersionCode = 90
 sunset = "2026-12-31"
 
 [ios]
-latestVersion = "1.0.0"
-minSupported = "0.8.0"
-deprecatedBelow = "0.9.0"
+latestVersion = "0.3.0"
+minSupported = "0.1.0"
+deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 
 [web]
 # The web client is deployed alongside the server and rolls out
-# continuously, so its floor tracks the server version closely rather than
-# lagging behind app-store review time the way the native clients do.
-latestVersion = "1.0.0"
-minSupported = "0.9.0"
-deprecatedBelow = "0.9.0"
+# continuously. No workflow stamps a release version into the bundle, so it
+# sends the version in clients/tv-web/web/package.json.
+latestVersion = "0.1.0"
+minSupported = "0.1.0"
+deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 
 [tv-webos]
-latestVersion = "1.0.0"
-minSupported = "0.8.0"
-deprecatedBelow = "0.9.0"
+latestVersion = "0.3.0"
+minSupported = "0.1.0"
+deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 
 [tv-tizen]
-latestVersion = "1.0.0"
-minSupported = "0.8.0"
-deprecatedBelow = "0.9.0"
+latestVersion = "0.3.0"
+minSupported = "0.1.0"
+deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 
 [tv-vidaa]

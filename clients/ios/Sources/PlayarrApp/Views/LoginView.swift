@@ -91,12 +91,7 @@ struct LoginView: View {
                       current.deviceCode == code.deviceCode else { return }
                 qrSecondsRemaining -= 1
             }
-            if !Task.isCancelled,
-               qrLogin.mode == .qr,
-               case .awaitingApproval(let current) = qrLogin.state,
-               current.deviceCode == code.deviceCode {
-                qrLogin.renew()
-            }
+            // The pairing loop renews by itself after the claim grace: a renewal here would drop a last-second approval.
         }
         .fullScreenCover(isPresented: $showingSignup) {
             SignupView(
@@ -315,6 +310,9 @@ struct LoginView: View {
             qrProgressRow("Signing you in…")
         case .signedIn:
             qrProgressRow("Signed in. Loading your library…")
+        case .awaitingApproval where qrSecondsRemaining <= 0:
+            // Expired, but still polled for the claim grace: nobody should scan it any more.
+            qrProgressRow("Refreshing pairing code…")
         case .awaitingApproval(let code):
             let displayURI = QRLoginViewModel.displayedVerificationURI(for: code.verificationUri)
             let linkTarget = URL(string: code.verificationUriComplete) ?? URL(string: displayURI)

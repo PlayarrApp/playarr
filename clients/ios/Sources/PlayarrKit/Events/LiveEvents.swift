@@ -408,6 +408,26 @@ public protocol LiveEventsTransport: Sendable {
     func open(lastEventID: Int64?) async throws -> LiveEventsStreamResponse
 }
 
+/// Turns raw stream bytes into text chunks that end at a line break, blank lines included: a blank line is what
+/// dispatches an SSE frame, and `AsyncLineSequence` (`bytes.lines`) drops it.
+struct LiveEventsChunkSplitter: Sendable {
+    private var buffer: [UInt8] = []
+
+    /// Returns the buffered text once `byte` ends a line, else `nil`.
+    mutating func append(_ byte: UInt8) -> String? {
+        buffer.append(byte)
+        guard byte == 0x0A || byte == 0x0D else { return nil }
+        return flush()
+    }
+
+    /// Returns whatever is still buffered (the stream closed in the middle of a line).
+    mutating func flush() -> String? {
+        guard !buffer.isEmpty else { return nil }
+        defer { buffer.removeAll(keepingCapacity: true) }
+        return String(decoding: buffer, as: UTF8.self)
+    }
+}
+
 /// Production `URLSession` transport backed by `AccessTokenProviding`.
 public struct URLSessionLiveEventsTransport: LiveEventsTransport {
     private let baseURL: URL
@@ -454,10 +474,13 @@ public struct URLSessionLiveEventsTransport: LiveEventsTransport {
         let stream = AsyncThrowingStream<String, Error> { continuation in
             let readerTask = Task {
                 do {
-                    for try await line in bytes.lines {
+                    var splitter = LiveEventsChunkSplitter()
+                    for try await byte in bytes {
+                        guard let chunk = splitter.append(byte) else { continue }
                         try Task.checkCancellation()
-                        continuation.yield(line + "\n")
+                        continuation.yield(chunk)
                     }
+                    if let rest = splitter.flush() { continuation.yield(rest) }
                     continuation.finish()
                 } catch is CancellationError {
                     continuation.finish()

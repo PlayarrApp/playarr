@@ -326,7 +326,7 @@ struct PlayerView: View {
                         .overlay(Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 1))
                     }
                     .parityButtonStyle(.plain).accessibilityLabel("Minimise player")
-                    Button { minimiseOrDismiss() } label: {
+                    Button { dismiss() } label: {
                         PlayerGlyphView(glyph: .close, size: 15 * s)
                             .frame(width: 48 * s, height: 48 * s)
                             .background(Color(red: 12 / 255, green: 10 / 255, blue: 11 / 255).opacity(0.58), in: Circle())

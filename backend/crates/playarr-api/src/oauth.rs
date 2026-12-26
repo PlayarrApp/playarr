@@ -201,15 +201,17 @@ pub async fn device_code_handler(
     headers: HeaderMap,
     Json(body): Json<DeviceCodeRequest>,
 ) -> Result<Json<DeviceCodeResponse>, ApiError> {
-    let client_ip = remote
+    let remote_ip = remote
         .map(|axum::extract::Extension(ConnectInfo(addr))| addr.ip())
         .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+    let client_ip = crate::login::rate_limit_client_ip(remote_ip, &headers, &state.trusted_proxies);
     if let Err(retry_after) = state.device_code_limiter.check_and_record(client_ip) {
         return Err(ApiError::new(
             StatusCode::TOO_MANY_REQUESTS,
             "too_many_requests",
             format!("too many device-code requests; retry after {retry_after} seconds"),
-        ));
+        )
+        .with_details(serde_json::json!({ "retry_after_seconds": retry_after })));
     }
     if state.device_flow.is_at_capacity().await {
         return Err(ApiError::new(
@@ -796,6 +798,52 @@ apiVersion = "1"
             req.extensions_mut().insert(ConnectInfo(ip));
             let response = router.clone().oneshot(req).await.unwrap();
             assert_eq!(response.status(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn device_code_rate_limit_separates_clients_behind_a_trusted_proxy() {
+        let (_router, state) = test_state().await;
+        let proxy = SocketAddr::from(([192, 0, 2, 1], 40000));
+        // (trusted proxies, expected status for the second client's request)
+        for (trusted, second_client) in [
+            (vec!["192.0.2.1/32".parse().unwrap()], StatusCode::OK),
+            // Without a trusted proxy, the header must not create new buckets.
+            (vec![], StatusCode::TOO_MANY_REQUESTS),
+        ] {
+            let mut app = state.app.clone();
+            app.trusted_proxies = std::sync::Arc::new(trusted);
+            app.device_code_limiter =
+                std::sync::Arc::new(DeviceCodeRateLimiter::new(1, Duration::from_secs(60), 64));
+            let router = axum::Router::new()
+                .route(
+                    "/api/v1/oauth/device/code",
+                    axum::routing::post(device_code_handler),
+                )
+                .with_state(app);
+
+            for (client, expected) in [
+                ("203.0.113.5", StatusCode::OK),
+                ("203.0.113.5", StatusCode::TOO_MANY_REQUESTS),
+                ("203.0.113.6", second_client),
+            ] {
+                let mut req = Request::builder()
+                    .method("POST")
+                    .uri("/api/v1/oauth/device/code")
+                    .header("content-type", "application/json")
+                    .header("x-forwarded-for", client)
+                    .body(Body::from(r#"{"client_platform":"tv-webos"}"#))
+                    .unwrap();
+                req.extensions_mut().insert(ConnectInfo(proxy));
+                let response = router.clone().oneshot(req).await.unwrap();
+                assert_eq!(response.status(), expected, "{client}");
+                assert_eq!(
+                    response
+                        .headers()
+                        .contains_key(axum::http::header::RETRY_AFTER),
+                    expected == StatusCode::TOO_MANY_REQUESTS
+                );
+            }
         }
     }
 }

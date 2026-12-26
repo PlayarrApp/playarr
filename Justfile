@@ -145,9 +145,9 @@ xbox-core-test:
 harmony-validate:
     cd {{harmony_dir}} && node scripts/validate.mjs
 
-# Unit-test the HarmonyOS client's pure-logic core (no SDK, no device).
+# Unit-test the HarmonyOS client's pure-logic core and source tests (no SDK, no device). Needs Node 24 or newer.
 harmony-test:
-    cd {{harmony_dir}} && npm ci --prefix tools && node tools/run-core-tests.mjs
+    cd {{harmony_dir}} && npm ci --prefix tools && node tools/run-core-tests.mjs && node --test tests/*.test.mjs
 
 # Download and unpack the OpenHarmony SDK + Command Line Tools (Linux).
 harmony-sdk:

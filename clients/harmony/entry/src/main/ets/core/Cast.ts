@@ -146,6 +146,20 @@ export function advertiseHarmonyCapabilities(flags: HarmonyRemoteCapabilityFlags
   return out;
 }
 
+/**
+ * What this client registers with. `handoff` is required on the SOURCE of a handoff. Nothing here reads the remote inbox, so
+ * no control capability is offered.
+ */
+export function harmonySourceCapabilities(): string[] {
+  return advertiseHarmonyCapabilities({
+    canNavigate: false,
+    canText: false,
+    canControlPlayback: false,
+    canInput: false,
+    canHandOff: true,
+  });
+}
+
 /** True when the given remote role is present in the advertised capability list. */
 export function isSupportedRemoteRole(capabilities: string[], role: string): boolean {
   return capabilities.indexOf(role) !== -1;
@@ -356,6 +370,8 @@ export interface CastHandoffApi {
   getHandoff(id: string, waitSeconds: number): Promise<CastCallResult<RemoteHandoff>>;
   createPairing(request: CreateRemotePairingRequest): Promise<CastCallResult<RemotePairing>>;
   getPairing(id: string): Promise<CastCallResult<RemotePairing>>;
+  /** Withdraws a pending offer. Best effort: a failure leaves the offer to expire. */
+  cancelHandoff(id: string): Promise<void>;
 }
 
 export type CastHandoffProgress =
@@ -497,6 +513,13 @@ export async function runCastHandoffFlow(
   }
 
   let handoff: RemoteHandoff = offer.value;
+  if (params.isCancelled !== undefined && params.isCancelled()) {
+    // Cancelled while the offer was in flight: the caller never learnt its id, so only this flow can withdraw it.
+    if (handoff.status === 'pending') {
+      await params.api.cancelHandoff(handoff.id);
+    }
+    return cancelledOutcome();
+  }
   if (params.onProgress !== undefined) {
     params.onProgress({ stage: 'waiting', handoffId: handoff.id });
   }

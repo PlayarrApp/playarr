@@ -142,7 +142,7 @@ namespace Playarr.Xbox.Views
             }
             catch (System.Exception)
             {
-                ExtraPanel.Children.Add(Ui.Text(Lang.T("settings.profileAvatar.saveFailed"), 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0)));
+                ExtraPanel.Children.Add(Ui.Text(Lang.T("settings.profileAvatar.loadFailed"), 12, Windows.UI.Text.FontWeights.Normal, "PlayarrInkSoft", new Thickness(0)));
                 return;
             }
 

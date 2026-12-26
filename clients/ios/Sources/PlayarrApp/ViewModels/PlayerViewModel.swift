@@ -379,11 +379,12 @@ public final class PlayerViewModel {
     /// Stops and returns only once the progress write has been delivered.
     public func stopAndFlush() async { await stop().value }
 
-    /// App left the foreground: pause and flush the position under a
-    /// background task so the write survives suspension.
+    /// App left the foreground: pause (unless Picture-in-Picture keeps the video
+    /// on screen) and flush the position under a background task so the write
+    /// survives suspension.
     public func didEnterBackground() {
         guard !isCasting else { return }
-        if engineState == .playing { engine.pause() }
+        if engineState == .playing, !engine.isPictureInPictureActive { engine.pause() }
         persistProgress()
     }
 

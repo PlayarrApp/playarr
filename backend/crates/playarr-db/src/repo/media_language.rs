@@ -101,6 +101,12 @@ fn work_language_file_counts_sql(kind_placeholder: &str) -> String {
 
 static LANGUAGE_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+#[cfg(test)]
+thread_local! {
+    /// The ticks caused by the current test: the process-wide counter also moves with tests on other threads.
+    static THREAD_LANGUAGE_WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Counts the writes in this process that changed which languages a file has;
 /// caches of the language index compare it with the value they were read at.
 pub fn language_write_tick() -> u64 {
@@ -326,6 +332,8 @@ impl SqlxMediaLanguageRepo {
         .await;
         if changes_languages && written.is_ok() {
             LANGUAGE_WRITES.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            #[cfg(test)]
+            THREAD_LANGUAGE_WRITES.with(|writes| writes.set(writes.get() + 1));
         }
         written
     }
@@ -677,13 +685,13 @@ mod tests {
         repo.replace(file, SOURCE_ARR, Some(&langs(&["en"])), Some(&[]), 1)
             .await
             .unwrap();
-        let after_change = language_write_tick();
-        assert!(after_change > before);
+        assert!(language_write_tick() > before);
+        assert_eq!(THREAD_LANGUAGE_WRITES.get(), 1);
         // Same languages again: only the state row is written, so the tick stays.
         repo.replace(file, SOURCE_ARR, Some(&langs(&["en"])), Some(&[]), 2)
             .await
             .unwrap();
-        assert_eq!(language_write_tick(), after_change);
+        assert_eq!(THREAD_LANGUAGE_WRITES.get(), 1);
     }
 
     #[tokio::test]

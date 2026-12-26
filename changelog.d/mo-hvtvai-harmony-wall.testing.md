@@ -1,0 +1,2 @@
+- Fixed the Harmony preview patchers, which no longer matched the detail and index pages, and added a test that applies all of them to the real sources (mo-hvtvai, 17.10974).
+- CI now runs the parity harness tests when the Harmony or Sailfish sources that they read change, and runs all Harmony source tests and Sailfish tests (mo-hvtvai, 17.10974).

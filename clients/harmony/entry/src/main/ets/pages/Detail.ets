@@ -2938,6 +2938,10 @@ struct Detail {
         })
       }
 
+      if (this.resumeChooserOpen && this.detail !== null && this.resumePlan !== null) {
+        this.resumeChooserOverlay(this.detail.work.title, this.resumePlan)
+      }
+
     }
     .width('100%')
     .height('100%')

@@ -224,6 +224,7 @@ final class TVAppEnvironment {
         // rejects (the store is then cleared) signs the device out.
         if launchToken == nil, hasConfiguredServer {
             if let saved = store.initialSession {
+                currentUserID = Self.subject(ofJWT: saved.accessToken.exposeSecret()) ?? ""
                 pairingState = .signedIn
                 if saved.expiresAt <= Date().addingTimeInterval(30) {
                     Task { await self.verifyRestoredSession() }
@@ -291,19 +292,24 @@ final class TVAppEnvironment {
             profileName = resolved
         }
         let kinds = (try? await apiClient.listCatalogKinds()) ?? []
+        // A profile switch cancels this read: its empty answer must not hide the new profile's tabs.
+        guard !Task.isCancelled else { return }
         catalogKinds = Set(kinds)
         await refreshHouseholdStatus()
     }
 
     func refreshHouseholdStatus() async {
         let client = HouseholdClient(transport: apiClient)
+        // An answer that arrives after a profile switch belongs to the previous profile.
+        let userID = currentUserID
         if let snapshot = try? await client.status() {
+            guard userID == currentUserID else { return }
             householdStatus = snapshot
             householdBlocked = HouseholdBlockState(status: snapshot) != nil
             if householdBlock == nil {
                 householdRequestState = .idle
             }
-        } else if let status = (try? await apiClient.fetchHouseholdStatus()) ?? nil {
+        } else if let status = (try? await apiClient.fetchHouseholdStatus()) ?? nil, userID == currentUserID {
             householdStatus = HouseholdStatusSnapshot(
                 restricted: status.isBlocked,
                 state: status.state,
@@ -349,9 +355,15 @@ final class TVAppEnvironment {
         return true
     }
 
+    /// Stores the typed address. A public IPv4 address without a port is tried on 443 and then on 8484.
+    /// Returns `false` for an invalid address, or when the task was cancelled while the port was tried.
     @discardableResult
-    func saveServerAddress() -> Bool {
-        guard let url = TVServerAddress.normalisedURL(from: serverAddress) else { return false }
+    func saveServerAddress(
+        portMemory: RelayPortMemory = UserDefaultsRelayPortMemory(),
+        probe: (@Sendable (String) async -> Bool)? = nil
+    ) async -> Bool {
+        guard let url = await TVServerAddress.resolveURL(from: serverAddress, portMemory: portMemory, probe: probe),
+              !Task.isCancelled else { return false }
         serverURL = url
         serverAddress = url.absoluteString
         hasConfiguredServer = true
@@ -363,7 +375,7 @@ final class TVAppEnvironment {
         // address -- carrying it forward would make `startPairing()`'s
         // retry-across-known-addresses loop silently try to reconnect to
         // it instead of the address just entered.
-        Task { await self.serverGroupStore.forget() }
+        await serverGroupStore.forget()
         return true
     }
 
@@ -490,8 +502,15 @@ final class TVAppEnvironment {
             expiresAt: Date().addingTimeInterval(TimeInterval(max(token.expiresIn, 60)))
         )
         try await tokenStore.storeSession(session)
+        let previousUserID = currentUserID
         if let subjectID = JWTClaims.subject(ofAccessToken: token.accessToken) {
             currentUserID = subjectID.uuidString
+            if previousUserID.caseInsensitiveCompare(currentUserID) != .orderedSame {
+                // The previous profile's household block says nothing about this one.
+                householdStatus = nil
+                householdBlocked = false
+                householdRequestState = .idle
+            }
             try? await profileTokenStore(for: subjectID).storeSession(session)
         }
         apiClient = APIClient(

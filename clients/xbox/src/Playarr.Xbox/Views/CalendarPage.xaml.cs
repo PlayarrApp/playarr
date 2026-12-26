@@ -217,7 +217,7 @@ namespace Playarr.Xbox.Views
                 Render();
                 Drawer.TryCloseCurrent();
             }));
-            Drawer.Open(_root, Lang.T("pages.calendar.title"), Lang.T("pages.library.filters"), body);
+            Drawer.Open(_root, Lang.T("pages.calendar.title"), Lang.T("pages.library.filters"), body, focusClose: true);
         }
 
         private StackPanel FilterGroup(string title, (string Key, string Label)[] options, HashSet<string> selected)

@@ -35,6 +35,27 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertEqual(frames[0].id, "10")
     }
 
+    func testRawStreamBytesKeepTheBlankLineThatEndsAFrame() {
+        for lineEnd in ["\n", "\r\n"] {
+            let stream = ["id: 5", "event: change", "data: {\"title\":\"é\"}", "", ""].joined(separator: lineEnd)
+            var splitter = LiveEventsChunkSplitter()
+            var parser = SseParser()
+            var frames: [SseFrame] = []
+            for byte in Array(stream.utf8) {
+                if let chunk = splitter.append(byte) { frames += parser.feed(chunk) }
+            }
+            XCTAssertEqual(frames, [SseFrame(id: "5", event: "change", data: "{\"title\":\"é\"}")])
+            XCTAssertNil(splitter.flush())
+        }
+    }
+
+    func testSplitterFlushesAnUnfinishedLine() {
+        var splitter = LiveEventsChunkSplitter()
+        for byte in Array("data".utf8) { XCTAssertNil(splitter.append(byte)) }
+        XCTAssertEqual(splitter.flush(), "data")
+        XCTAssertNil(splitter.flush())
+    }
+
     func testDecodeReadyChangeResyncAndUnknown() {
         let ready = LiveEventDecoder.decode(SseFrame(
             id: "12",
@@ -167,6 +188,32 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertEqual(coordinator.state, .unsupported)
         XCTAssertEqual(transport.openedLastEventIDs, [nil, 6])
         XCTAssertTrue(states.contains(.connected))
+        coordinator.stop()
+    }
+
+    @MainActor
+    func testResetReopensAnActiveStreamWithoutTheOldCursor() async {
+        let transport = MockLiveEventsTransport(responses: [
+            LiveEventsStreamResponse(
+                statusCode: 200,
+                contentType: "text/event-stream",
+                chunks: AsyncThrowingStream { continuation in
+                    // Left open, like the stream of the profile that is about to be replaced.
+                    continuation.yield("id: 5\nevent: ready\ndata: {\"seq\":5,\"retention_ms\":600000}\n\n")
+                }
+            )
+        ])
+        let coordinator = LiveEventsCoordinator(transport: transport, pollIntervalMs: 60_000)
+        coordinator.setActive(true)
+        for _ in 0..<200 where coordinator.lastEventID != 5 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(coordinator.lastEventID, 5)
+
+        coordinator.setActive(true) // already active: keeps the old connection
+        coordinator.reset()
+        for _ in 0..<200 where coordinator.state != .unsupported { try? await Task.sleep(nanoseconds: 10_000_000) }
+
+        XCTAssertEqual(transport.openedLastEventIDs, [nil, nil])
+        XCTAssertNil(coordinator.lastEventID)
         coordinator.stop()
     }
 }

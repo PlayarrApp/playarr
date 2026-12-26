@@ -226,8 +226,12 @@ public final class AppEnvironment {
         currentUserName = nil
         currentUsername = nil
         currentUserID = JWTClaims.subject(ofAccessToken: token.accessToken)
-        await refreshCurrentProfileName()
-        await refreshCurrentAvatar()
+        // The caller's pairing task is cancelled as soon as the signed-in shell replaces the login page,
+        // so these reads run in a task of their own.
+        Task {
+            await self.refreshCurrentProfileName()
+            await self.refreshCurrentAvatar()
+        }
     }
 
     private static func distinctNormalisedServerURLs(primary: String, others: [String]) -> [String] {
@@ -355,6 +359,8 @@ public final class AppEnvironment {
         }
         isSignedIn = true
         sessionState = .signedIn
+        // The server fixes the user when a stream opens: drop the previous profile's connection and cursor.
+        liveEvents.reset()
         syncLiveEvents()
     }
 

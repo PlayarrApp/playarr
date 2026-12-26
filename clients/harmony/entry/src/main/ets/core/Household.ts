@@ -114,6 +114,28 @@ export function householdBlockDescription(block: HouseholdBlockState, formattedU
   return "Today's watch time is used up.";
 }
 
+/** The local date and time a block ends, or `null` when the server sent none or an invalid one. */
+export function formatHouseholdUntil(iso: string | null, language: string): string | null {
+  if (iso === null || iso.length === 0) {
+    return null;
+  }
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) {
+    return null;
+  }
+  return new Intl.DateTimeFormat(language === "en" ? "en-GB" : language, {
+    weekday: "short", day: "numeric", month: "long", hour: "2-digit", minute: "2-digit",
+  }).format(date);
+}
+
+/** Routes where the viewer picks or signs in to another profile (`navigation/Routes.ets` names). */
+const PROFILE_CHOICE_ROUTES: string[] = ["Profiles", "Pairing", "ServerSetup"];
+
+/** Whether the household screens may cover `topRoute`: never the way out of a block, and nothing before the first page. */
+export function householdAppliesToRoute(topRoute: string): boolean {
+  return topRoute.length > 0 && PROFILE_CHOICE_ROUTES.indexOf(topRoute) === -1;
+}
+
 export function householdRemainingLabel(minutes: number): string {
   return String(minutes) + " min left";
 }

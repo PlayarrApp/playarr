@@ -116,10 +116,12 @@ import { negotiatePlayback, getWatchProgress } from '../data/PlaybackRepository'
 import { loadPlayerDefaults } from '../AppContainer';
 import { downloadEngine } from '../download/DownloadEngine';
 import { ORIGINAL_QUALITY, normaliseQuality, normaliseSubtitleMode, normaliseSubtitleLanguage, selectDefaultSubtitleTrackId } from '../core/PlayerDefaults.ts';
-import type { PlaybackNegotiationOptions } from '../data/PlaybackRepository';
+import { renegotiationOptions } from '../core/PlaybackOptions.ts';
+import type { PlaybackNegotiationOptions } from '../core/PlaybackOptions.ts';
 import { getWorkDetail, getSimilarWorks } from '../data/CatalogRepository';
 import {
   registerRemoteTarget,
+  unregisterRemoteTarget,
   listRemoteTargets,
   createRemotePairing,
   getRemotePairing,
@@ -162,6 +164,7 @@ import {
   disconnectCast,
   buildCastRequestKey,
   runCastHandoffFlow,
+  harmonySourceCapabilities,
 } from '../core/Cast.ts';
 import type {
   CastState,
@@ -175,7 +178,7 @@ import type {
   CreateRemoteHandoffRequest,
   CreateRemotePairingRequest,
 } from '../core/Cast.ts';
-import { chromeMounted, resolveBack } from '../core/PlayerStage.ts';
+import { chromeMounted, resolveBack, resolveMinimise } from '../core/PlayerStage.ts';
 import { resolveDurationMs, reportedPositionMs, clampSeekTargetMs, resumeStartMs } from '../core/PlaybackMath.ts';
 import { audioTrackLabel } from '../core/TrackLabels.ts';
 import type { PlaybackInfoResponse, QualityOption, SubtitleTrack } from '../core/Types/Playback.ts';
@@ -351,6 +354,9 @@ struct Player {
   @State private castState: CastState = emptyCastState();
   private castRequestCounter: number = 0;
   private castFlowGeneration: number = 0;
+  /** This device is registered as a remote target; the last register or unregister call, so the two never overtake each other. */
+  private castRegistered: boolean = false;
+  private castRegistration: Promise<void> = Promise.resolve();
   /** The player's output is muted (the control bar's volume button); it stays muted across items of the session. */
   @State private muted: boolean = false;
   /** What the previous and next buttons can do: something earlier in this session, something queued after the current item. */
@@ -454,7 +460,8 @@ struct Player {
 
   private applyRestoredSession(session: LivePlayerSession): void {
     this.controller = session.controller;
-    this.controller.setSurfaceTeardownSuppressed(false);
+    // The mini surface goes and the fullscreen one comes in an order ArkUI does not promise.
+    this.controller.suppressSurfaceTeardownUntilNextSurface();
     this.controller.setCallbacks(this.buildControllerCallbacks());
     this.reporter = session.reporter;
     this.currentInfo = session.currentInfo;
@@ -484,6 +491,7 @@ struct Player {
 
   aboutToDisappear(): void {
     this.castFlowGeneration = this.castFlowGeneration + 1;
+    this.releaseCastTarget();
     this.clearUiTicker();
     this.clearEndTimer();
     void this.exitImmersiveMode();
@@ -560,7 +568,14 @@ struct Player {
     const profile = AppStorage.get<DeviceProfile>(DEVICE_PROFILE_STORAGE_KEY);
     const platform: string = profile !== undefined ? profile.platformWireName : resolveClientPlatform('phone');
     const deviceLabel: string = isTvMetrics() ? 'Harmony TV' : 'Harmony';
-    const regResult = await registerRemoteTarget(deviceLabel, platform, ['playback', 'handoff']);
+    await this.castRegistration;
+    if (gen !== this.castFlowGeneration) {
+      return;
+    }
+    this.castRegistered = true;
+    const registering = registerRemoteTarget(deviceLabel, platform, harmonySourceCapabilities());
+    this.castRegistration = registering.then((): void => {});
+    const regResult = await registering;
     if (gen !== this.castFlowGeneration) {
       return;
     }
@@ -648,6 +663,9 @@ struct Player {
         }
         return { ok: false, message: res.kind === 'network_failure' ? res.message : 'Could not check pairing status.' };
       },
+      cancelHandoff: async (id: string): Promise<void> => {
+        await cancelRemoteHandoff(id);
+      },
     };
     const outcome = await runCastHandoffFlow({
       api: api,
@@ -680,6 +698,18 @@ struct Player {
     }
   }
 
+  /** This client answers no pairing or handoff, so it is a target only while it needs to be a source: with the cast drawer open,
+   * or with a handoff that is still waiting or connected. */
+  private releaseCastTarget(): void {
+    if (!this.castRegistered || this.castState.activeHandoffId !== null) {
+      return;
+    }
+    this.castRegistered = false;
+    this.castRegistration = this.castRegistration.then(async (): Promise<void> => {
+      await unregisterRemoteTarget();
+    });
+  }
+
   private stopCasting(): void {
     this.castFlowGeneration = this.castFlowGeneration + 1;
     const handoffId: string | null = this.castState.activeHandoffId;
@@ -688,6 +718,7 @@ struct Player {
     }
     this.castState = disconnectCast(this.castState);
     this.castOpen = false;
+    this.releaseCastTarget();
   }
 
   private closeCastPicker(): void {
@@ -698,8 +729,12 @@ struct Player {
         void cancelRemoteHandoff(handoffId);
       }
       this.castState = disconnectCast(this.castState);
+    } else if (this.castState.kind === 'loading') {
+      // A discovery still in flight must not register this device again after it was released.
+      this.castFlowGeneration = this.castFlowGeneration + 1;
     }
     this.castOpen = false;
+    this.releaseCastTarget();
   }
 
   private async exitImmersiveMode(): Promise<void> {
@@ -979,11 +1014,7 @@ struct Player {
         this.tracksOpen = false;
         const nowMs = reportedPositionMs(this.controller.getCurrentPositionMs(), info.source_offset_ms);
         this.userAudioStreamIndex = track.stream_index;
-        const options: PlaybackNegotiationOptions = { startPositionMs: nowMs, audioStreamIndex: track.stream_index };
-        if (info.selected_quality_id !== ORIGINAL_QUALITY) {
-          options.profile = info.selected_quality_id;
-        }
-        await this.renegotiate(options);
+        await this.renegotiate(renegotiationOptions(nowMs, info.selected_quality_id, track.stream_index));
         return;
       }
     }
@@ -997,14 +1028,7 @@ struct Player {
     }
     this.qualityOpen = false;
     const nowMs = reportedPositionMs(this.controller.getCurrentPositionMs(), info.source_offset_ms);
-    const options: PlaybackNegotiationOptions = { startPositionMs: nowMs };
-    if (id !== ORIGINAL_QUALITY) {
-      options.profile = id;
-    }
-    if (this.userAudioStreamIndex !== null) {
-      options.audioStreamIndex = this.userAudioStreamIndex;
-    }
-    await this.renegotiate(options);
+    await this.renegotiate(renegotiationOptions(nowMs, id, this.userAudioStreamIndex));
   }
 
   /** The info drawer's meta line: the kind and release year of what is playing. */
@@ -1063,8 +1087,7 @@ struct Player {
         ? clampSeekTargetMs(reportedNowMs + deltaMs, this.absoluteDurationMs)
         : Math.max(0, reportedNowMs + deltaMs);
 
-    const options: PlaybackNegotiationOptions = { startPositionMs: targetMs };
-    await this.renegotiate(options);
+    await this.renegotiate(renegotiationOptions(targetMs, info.selected_quality_id, this.userAudioStreamIndex));
   }
 
   // -- Transport ---------------------------------------------------------------
@@ -1087,8 +1110,14 @@ struct Player {
 
   /** Shrinks the player to the corner mini-player while keeping playback alive. */
   private handleMinimise(): void {
-    if (this.hasExited || this.phase === 'error' || this.endPhase !== 'playing') {
+    // A downloaded file has no server session to report to.
+    const sessionOpen: boolean = this.reporter !== null || this.localPath.length > 0;
+    const decision = resolveMinimise(this.phase, this.renegotiating, this.endPhase !== 'playing', sessionOpen);
+    if (this.hasExited || decision === 'exit') {
       this.handleBack();
+      return;
+    }
+    if (decision === 'ignore') {
       return;
     }
     this.clearUiTicker();

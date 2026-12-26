@@ -155,6 +155,9 @@ jobs:
       - name: Android main APK version tests
         run: scripts/ci/test-android-main-version.sh
 
+      - name: OpenAPI contract gate tests
+        run: scripts/ci/test-openapi-diff-check.sh
+
       - name: Release notes script tests
         run: node --test scripts/release-notes.test.mjs scripts/release/build-clients-json.test.mjs scripts/fold-fragments.test.mjs scripts/board-sync.test.mjs
 
@@ -255,6 +258,9 @@ jobs:
               - 'scripts/apple-wall/**'
               - 'scripts/sim-vnc/**'
               - 'scripts/vidaa/**'
+              # The Harmony preview patcher and the Sailfish layout tests read these client sources.
+              - 'clients/harmony/entry/src/main/ets/**'
+              - 'clients/sailfish/qml/**'
               - '.github/workflows/parity-*.yml'
               - '.github/workflows/ci.yml'
 
@@ -542,7 +548,7 @@ jobs:
           node-version: '22'
 
       - name: Run Sailfish JS unit tests
-        run: node --test clients/sailfish/tests/start-route.test.mjs
+        run: node --test clients/sailfish/tests/*.test.mjs
 
       - name: Check Sailfish Python helper syntax
         run: python3 -m py_compile clients/sailfish/tests/fake_server.py
@@ -728,8 +734,8 @@ jobs:
   # ---------------------------------------------------------------------
   # HarmonyOS (clients/harmony -- native ArkTS/ArkUI HarmonyOS NEXT client).
   # Two jobs. `harmony-check` runs the two offline tiers in seconds: structural/contract validation (Tier 0,
-  # scripts/validate.mjs) and the pure-logic core's unit tests (Tier 0b, tools/run-core-tests.mjs), matching the
-  # Justfile's harmony-validate / harmony-test recipes. `harmony-hap` (below) is Tier 1: it fetches the public
+  # scripts/validate.mjs) and the pure-logic core's unit tests (Tier 0b, tools/run-core-tests.mjs) with
+  # the client source tests, matching the Justfile's harmony-validate / harmony-test recipes. `harmony-hap` (below) is Tier 1: it fetches the public
   # OpenHarmony SDK and Command Line Tools (no Huawei login) and compiles a real, unsigned HAP, so an ArkTS type
   # error fails the PR. Signing and on-device behaviour still need real material and hardware.
   # ---------------------------------------------------------------------
@@ -749,7 +755,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # The tests load .ets files through module.registerHooks, which Node 20 does not have.
+          node-version: '24'
           cache: npm
           cache-dependency-path: clients/harmony/tools/package-lock.json
 
@@ -761,6 +768,9 @@ jobs:
 
       - name: Run core logic tests
         run: node tools/run-core-tests.mjs
+
+      - name: Run the source and player session tests
+        run: node --test tests/*.test.mjs
 
   # ArkTS compile. Same steps as the release workflow (harmony-ci.yml), which proved them on a dispatch; the SDK
   # (about 4.5 GB) is cached, so a warm run is a few minutes and a cold one about six.
@@ -930,38 +940,32 @@ jobs:
         run: pnpm --filter @playarr-tv/web run test
 
   # ---------------------------------------------------------------------
-  # OpenAPI contract: regenerate the utoipa-derived spec and diff it
-  # against the committed copy. Delegates to scripts/openapi-diff-check.sh
-  # (owned by the dev-scripts scaffolding) so the regeneration/diff logic
-  # has exactly one implementation, used identically by CI and by
-  # contributors running it locally.
+  # OpenAPI contract: compare the committed spec with its baseline and fail on
+  # a breaking change. Delegates to scripts/openapi-diff-check.sh so CI and
+  # contributors run the same check. It does not regenerate the spec: the
+  # backend tests compare the handlers with the committed file.
   # ---------------------------------------------------------------------
   openapi-contract-check:
     name: OpenAPI contract diff
     needs: changes
     if: needs.changes.outputs.openapi == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: backend -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
+          # A PR checkout is a merge commit whose first parent is the base tip; the default depth of 1 leaves no baseline.
+          fetch-depth: 2
 
-      - name: Regenerate backend/openapi/playarr.yaml and diff
+      - name: Diff backend/openapi/playarr.yaml against its baseline
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          if [ ! -x scripts/openapi-diff-check.sh ] && [ ! -f scripts/openapi-diff-check.sh ]; then
-            echo "::error::scripts/openapi-diff-check.sh not found. This script is expected to regenerate the utoipa-derived OpenAPI spec and diff it against the committed backend/openapi/playarr.yaml, exiting non-zero on drift."
-            exit 1
-          fi
-          bash scripts/openapi-diff-check.sh
+          base="$(bash scripts/ci/openapi-baseline.sh)"
+          bash scripts/openapi-diff-check.sh --base "$base"
 
   # ---------------------------------------------------------------------
   # Fire TV (npm project under clients/fire-tv, React Native for Vega OS). Typecheck and jest only: the

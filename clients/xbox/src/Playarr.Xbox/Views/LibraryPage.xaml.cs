@@ -521,7 +521,7 @@ namespace Playarr.Xbox.Views
                     Drawer.TryCloseCurrent();
                 }));
             }
-            Drawer.Open((Panel)Content, Lang.T("pages.library.libraryControls"), Lang.T("pages.library.filters"), body);
+            Drawer.Open((Panel)Content, Lang.T("pages.library.libraryControls"), Lang.T("pages.library.filters"), body, focusClose: true);
         }
 
 
