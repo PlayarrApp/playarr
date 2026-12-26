@@ -38,7 +38,8 @@ const start = (command, args, env) => { const child = spawn(command, args, { det
 const art = start(process.execPath, [join(here, "art-server.mjs"), join(data, "art"), cfg.PARITY_ART_PORT], host);
 const server = start(bin, [], {
   ...host,
-  DATABASE_URL: `sqlite://${db.replaceAll("\\", "/")}?mode=rwc`,
+  // No "//": the server parses this as a URL, which would read a Windows drive ("D:") as a host and drop its colon.
+  DATABASE_URL: `sqlite:${db.replaceAll("\\", "/")}?mode=rwc`,
   PLAYARR_HTTP_BIND_ADDR: `127.0.0.1:${cfg.PARITY_SERVER_PORT}`,
   PLAYARR_METRICS_BIND_ADDR: `127.0.0.1:${Number(cfg.PARITY_BUILD_PORT) + 1}`,
   PLAYARR_JWT_SECRET: randomBytes(32).toString("hex"),
