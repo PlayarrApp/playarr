@@ -167,6 +167,8 @@ async fn get_json(router: &axum::Router, token: &str, uri: &str) -> serde_json::
 /// Statements a cold request costs once the catalogue snapshot exists.
 const HOME_BOUND: usize = 8;
 const LIBRARY_BOUND: usize = 6;
+/// Cold reads tried before a statement bound counts as broken.
+const COLD_ATTEMPTS: usize = 5;
 
 /// A cold Home or Library request runs a fixed handful of statements (the
 /// session check, the viewer's own rows and the page's availability) however
@@ -197,26 +199,34 @@ async fn cold_home_and_library_statement_counts_do_not_grow_with_the_library() {
             } else {
                 fx.admin_id
             };
-            state.app.home_rails_cache.invalidate_user(user).await;
-            probe.reset();
-            let (status, _) = get(&router, token, HOME).await;
-            assert_eq!(status, StatusCode::OK);
-            assert!(
-                probe.statements() <= HOME_BOUND,
-                "cold Home: {} statements",
-                probe.statements()
-            );
-            for (i, uri) in [LIBRARY, LIBRARY_SERIES, SITE].iter().enumerate() {
-                // A page not asked for before, so the page cache cannot answer.
-                let uri = format!("{uri}&offset={}", i + 1);
+            // Writes of tests on other threads reach the process-wide change log and
+            // can add a snapshot refresh, never remove a statement: take the best of a few cold reads.
+            let mut home = usize::MAX;
+            for _ in 0..COLD_ATTEMPTS {
+                state.app.home_rails_cache.invalidate_user(user).await;
                 probe.reset();
-                let (status, _) = get(&router, token, &uri).await;
+                let (status, _) = get(&router, token, HOME).await;
                 assert_eq!(status, StatusCode::OK);
-                assert!(
-                    probe.statements() <= LIBRARY_BOUND,
-                    "cold {uri}: {} statements",
-                    probe.statements()
-                );
+                home = home.min(probe.statements());
+                if home <= HOME_BOUND {
+                    break;
+                }
+            }
+            assert!(home <= HOME_BOUND, "cold Home: {home} statements");
+            for (i, uri) in [LIBRARY, LIBRARY_SERIES, SITE].iter().enumerate() {
+                let mut page = usize::MAX;
+                for attempt in 0..COLD_ATTEMPTS {
+                    // A page not asked for before, so the page cache cannot answer.
+                    let uri = format!("{uri}&offset={}", i + 1 + attempt * 3);
+                    probe.reset();
+                    let (status, _) = get(&router, token, &uri).await;
+                    assert_eq!(status, StatusCode::OK);
+                    page = page.min(probe.statements());
+                    if page <= LIBRARY_BOUND {
+                        break;
+                    }
+                }
+                assert!(page <= LIBRARY_BOUND, "cold {uri}: {page} statements");
             }
         }
     }

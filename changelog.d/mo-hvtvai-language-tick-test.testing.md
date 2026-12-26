@@ -1,1 +1,1 @@
-- Fixed a language write counter test that failed when other database tests ran at the same time (mo-hvtvai, 17.10974).
+- Fixed a language write counter test and a Home statement count test that failed when other tests ran at the same time (mo-hvtvai, 17.10974).
