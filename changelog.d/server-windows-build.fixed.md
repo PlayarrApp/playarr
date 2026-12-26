@@ -1,0 +1,1 @@
+- The server builds on Windows again: pausing a download for live playback uses process signals only where they exist.
