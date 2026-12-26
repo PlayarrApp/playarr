@@ -15,6 +15,7 @@ import {mediaThumbnailUrl, preferredArtworkKind, workArtworkUrl} from '../api/ar
 import {ArtworkImage} from '../components/ArtworkImage';
 import {useLanguage} from '../i18n/LanguageProvider';
 import {useBackLayer, useTvBackNavigation} from '../navigation/backPolicy';
+import {onProgressSaved} from '../lib/progressWriter';
 import {useOnTop} from '../navigation/useOnTop';
 import {ROUTES} from '../navigation/routes';
 import {useTheme} from '../theme/ThemeProvider';
@@ -129,6 +130,19 @@ export function buildFallbackRails(
 
 const EMPTY: Work[] = [];
 
+/** Where the focused title is after the rails changed; the nearest card to its old place when it is gone. */
+export function followFocus(before: HomeRail[], after: HomeRail[], focus: {rail: number; item: number}): {rail: number; item: number} {
+  const from = before[focus.rail];
+  const work = from?.items[focus.item];
+  if (after.length === 0) return focus;
+  const sameRail = from ? after.findIndex((candidate) => candidate.id === from.id) : -1;
+  const rail = sameRail >= 0 ? sameRail : Math.min(focus.rail, after.length - 1);
+  const {items} = after[rail];
+  const sameItem = work && sameRail >= 0 ? items.findIndex((candidate) => candidate.id === work.id) : -1;
+  const item = sameItem >= 0 ? sameItem : Math.max(0, Math.min(focus.item, items.length - 1));
+  return rail === focus.rail && item === focus.item ? focus : {rail, item};
+}
+
 /** Longest Home holds its first render for the On Deck detail calls (the web's `ON_DECK_WAIT_MS`). */
 const ON_DECK_WAIT_MS = 2500;
 
@@ -146,7 +160,7 @@ export function HomeScreen({onPlay}: HomeScreenProps): React.ReactElement {
   const {colour, scheme} = useTheme();
   useTvBackNavigation();
 
-  const railsState = useHomeRails(client, {lang: language});
+  const railsState = useHomeRails(client, {lang: language}, {subscribe: onProgressSaved});
   const needsFallback = railsState.status === 'empty' || railsState.status === 'error';
   const fallbackState = useCatalogBrowse(
     client,
@@ -163,26 +177,30 @@ export function HomeScreen({onPlay}: HomeScreenProps): React.ReactElement {
   const [progressRows, setProgressRows] = useState<WatchProgress[] | null>(null);
   const [stackedPlans, setStackedPlans] = useState<Map<string, ResumePlan>>(new Map());
   useEffect(() => {
-    let cancelled = false;
+    let latest = 0;
     // Home waits for On Deck, but never longer than the web does; later results still apply in place.
     const giveUp = setTimeout(() => setOnDeckSettled(true), ON_DECK_WAIT_MS);
-    loadOnDeck(client, {
-      isActive: () => !cancelled,
-      onProgress: setProgressRows,
-      onStackedPlans: setStackedPlans,
-      onEntries: (entries) => {
-        setOnDeck(entries);
-        setOnDeckSettled(true);
-      },
-    }).catch(() => {
-      if (!cancelled) {
-        setOnDeck([]);
-        setProgressRows(null);
-        setOnDeckSettled(true);
-      }
-    });
+    const load = (): void => {
+      const mine = ++latest;
+      loadOnDeck(client, {
+        isActive: () => mine === latest,
+        onProgress: setProgressRows,
+        onStackedPlans: setStackedPlans,
+        onEntries: (entries) => {
+          setOnDeck(entries);
+          setOnDeckSettled(true);
+        },
+      }).catch(() => {
+        // Nothing to show yet is an empty rail; a failed re-read keeps what is on screen.
+        if (mine === latest) setOnDeckSettled(true);
+      });
+    };
+    load();
+    // Home stays mounted under the player, so coming back from a title is not a new visit: read On Deck again.
+    const unsubscribe = onProgressSaved(load);
     return () => {
-      cancelled = true;
+      latest = -1;
+      unsubscribe();
       clearTimeout(giveUp);
     };
   }, [client]);
@@ -230,6 +248,13 @@ export function HomeScreen({onPlay}: HomeScreenProps): React.ReactElement {
   }, [railsState, fallbackState, siteState, onDeck, t]);
 
   const [focus, setFocus] = useState<{rail: number; item: number}>({rail: 0, item: 0});
+  // On Deck is read again after playback and can come back in another order. The cards keep the native focus, which
+  // raises no event, so the selection follows its title here.
+  const [focusedRails, setFocusedRails] = useState(rails);
+  if (focusedRails !== rails) {
+    setFocusedRails(rails);
+    setFocus(followFocus(focusedRails, rails, focus));
+  }
   // Settings > Appearance > Home screen artwork; re-read whenever Home is shown again.
   const [homeView, setHomeView] = useState(readHomeView);
   const [artworkSize, setArtworkSize] = useState<ArtworkSize>(() => readArtworkSize() ?? 'medium');
@@ -254,9 +279,6 @@ export function HomeScreen({onPlay}: HomeScreenProps): React.ReactElement {
   // dead. Put focus back on the selected card whenever the rails change and focus was lost (web keeps it in place).
   const selectedCardRef = useRef<View>(null);
   useDefaultFocus(selectedCardRef);
-  useEffect(() => {
-    if (!getFocusedTag()) focusNode(selectedCardRef);
-  }, [rails]);
 
   const railY = useRef(new Animated.Value(0)).current;
   // The rails scroll through their LEFT offset (JS-driven), not a transform: Vega's focus engine measures layout frames and
@@ -290,6 +312,14 @@ export function HomeScreen({onPlay}: HomeScreenProps): React.ReactElement {
     while (scrollXs.length <= rail) scrollXs.push(new Animated.Value(railLeft));
     Animated.timing(scrollXs[rail], {toValue: railLeft - u(target), duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false}).start();
   }, [scrollXs, railLeft, layout.cardPitch, layout.cardW]);
+  const latest = useRef({focus, onTop, focusItem});
+  latest.current = {focus, onTop, focusItem};
+  useEffect(() => {
+    // A page above Home has the remote: Home, still mounted under it, must not take the focus.
+    if (latest.current.onTop && !getFocusedTag()) focusNode(selectedCardRef);
+    // The rail scrolls to where the selected card now is.
+    latest.current.focusItem(latest.current.focus.rail, latest.current.focus.item);
+  }, [rails]);
   const openWork = useCallback((work: Work) => navigation.navigate(ROUTES.workDetail, {workId: work.id, backTo: ROUTES.home}), [navigation]);
   const openStack = useCallback((work: Work, plan: ResumePlan) => setStackChooser({work, plan}), []);
   const playResumeOption = useCallback(

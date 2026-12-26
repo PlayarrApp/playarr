@@ -13,6 +13,7 @@ import {ApiClientProvider} from '../api/ApiClientProvider';
 import {LanguageProvider} from '../i18n/LanguageProvider';
 import {WorkDetailScreen, type WorkDetailScreenNavigation} from './WorkDetailScreen';
 import {ROUTES} from '../navigation/routes';
+import {createProgressWriter} from '../lib/progressWriter';
 
 // The screen registers no BACK policy of its own (the shell's route wrapper does), so there is nothing to mock for it.
 
@@ -299,5 +300,53 @@ describe('WorkDetailScreen', () => {
         })
       );
     });
+  });
+
+  /** What the shell's player does when a title closes: its last position reaches the server. */
+  async function finishPlayback(): Promise<void> {
+    await act(async () => {
+      const writer = createProgressWriter({send: async () => ({}) as never, clockOffsetMs: () => null});
+      await writer.save('mf-1', {positionMs: 125_000, durationMs: 5_400_000, completed: false}, {final: true});
+      for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it('shows the new resume point when the player closes over a movie', async () => {
+    let rows: unknown[] = [];
+    const detail = {available_on: [], children: 'Movie', media_file_id: 'mf-1', runtime_ms: 5_400_000, work: work({id: 'w1', title: 'Test Movie A'})} as WorkDetail;
+    const base = mockDetailFetch({work: detail}).getMockImplementation()!;
+    jest.spyOn(global, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input instanceof Request ? input.url : input).endsWith('/playback/progress') ? jsonResponse(rows) : (base(input, init) as Promise<Response>),
+    );
+    const renderer = await renderDetail(fakeNavigation());
+    expect(allText(renderer)).not.toContain('2:05');
+
+    rows = [{media_file_id: 'mf-1', work_id: 'w1', position_ms: 125_000, duration_ms: 5_400_000, state: 'part_watched', updated_at: '2026-10-07T12:00:00Z'}];
+    await finishPlayback();
+
+    expect(allText(renderer)).toContain('2:05');
+  });
+
+  it('asks the server for a new resume plan when the player closes over a series', async () => {
+    let plans = 0;
+    const detail = {available_on: [], children: {Series: []}, media_file_id: null, runtime_ms: null, work: work({id: 'w1', title: 'Sample Series 1', kind: 'series'})} as unknown as WorkDetail;
+    const base = mockDetailFetch({work: detail}).getMockImplementation()!;
+    jest.spyOn(global, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input instanceof Request ? input.url : input).endsWith('/resume-plan')) return base(input, init) as Promise<Response>;
+      plans += 1;
+      const target = {kind: 'unfinished', episode_id: 'ep-1', media_file_id: 'mf-1', season_number: 1, episode_number: 1, label: 'S01E01', title: 'Sample Episode 1', position_ms: 0, duration_ms: 1, progress_percent: 0};
+      return jsonResponse({series_work_id: 'w1', action: plans === 1 ? 'start' : 'resume', reason: 'x', needs_choice: false, ask_reasons: [], target, options: [target]});
+    });
+    const renderer = await renderDetail(fakeNavigation());
+    await act(async () => {
+      for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(plans).toBe(1);
+    const labels = (): unknown[] => renderer.root.findAll((node) => typeof node.props.accessibilityLabel === 'string').map((node) => node.props.accessibilityLabel);
+    const before = labels();
+    await finishPlayback();
+    expect(plans).toBe(2);
+    expect(before).toContain('Start Sample Series 1');
+    expect(labels()).toContain('Resume Sample Series 1');
   });
 });
