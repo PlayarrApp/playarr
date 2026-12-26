@@ -101,6 +101,18 @@ test("Android readiness rejects a stable focus on the wrong route", async () => 
   await assert.rejects(driver.waitReady({ screen: "home", phase: "route" }), /timed out without stable focused content/);
 });
 
+test("Android readiness names the exception when the app crashed", async () => {
+  const prefix = "12-26 18:26:44.013  6578  6578 E AndroidRuntime: ";
+  const log = (pkg) => [`FATAL EXCEPTION: main`, `Process: ${pkg}, PID: 6578`, "java.lang.IllegalArgumentException: Padding must be non-negative", "\tat a.b.C(D.kt:1)"].map((l) => prefix + l).join("\n");
+  const failure = async (pkg) => {
+    const { driver } = driverWith(initialState(), { PLAYARR_PARITY_FAKE_CRASH_LOG: log(pkg) }, { readinessTimeoutMs: 100 });
+    await driver.route("/movies");
+    return driver.waitReady({ screen: "home", phase: "route" }).then(() => "", (e) => e.message);
+  };
+  assert.match(await failure("io.playarr.mobile"), /app crashed .*Padding must be non-negative/);
+  assert.match(await failure("com.example.other"), /timed out without stable focused content/);
+});
+
 test("Android start launches the guarded app before DPAD touch-mode recovery", async () => {
   let guardCalls = 0;
   const { driver, readState } = driverWith({ ...initialState(), touchMode: 1, appForeground: false }, {

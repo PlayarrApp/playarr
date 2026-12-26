@@ -127,6 +127,13 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
   // pause: the debug build pauses the player at 2 s (0:02, as the web ref; PARITY_PAUSE_AT_MS overrides), a still frame for the player-controls screen; off for playback cases.
   // The software-GL emulator leaks about 190 MiB of host memory per app launch and wedges adb near its cgroup limit: every
   // PARITY_EMU_RECYCLE_EVERY launches (default 8) PARITY_EMU_RECYCLE_CMD restarts it (app data and the sign-in survive).
+  // The exception that ended the app since the last launch (logcat -c clears the crash buffer too), or null.
+  const appCrash = async () => {
+    const text = await adb("logcat", "-d", "-b", "crash").catch(() => "");
+    const lines = text.split("\n").map((l) => l.replace(/^.*AndroidRuntime: /, "").trim());
+    const at = lines.findIndex((l) => l.startsWith(`Process: ${pkg},`));
+    return at < 0 ? null : lines[at + 1] || "unknown exception";
+  };
   let launches = 0;
   const recycleEvery = Number(env.PARITY_EMU_RECYCLE_EVERY ?? 8);
   const launch = async (route, pause = true) => {
@@ -392,6 +399,8 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
         previous = focus ?? "";
         await sleep(Math.min(readinessPollMs, Math.max(0, deadline - now())));
       }
+      const crash = await appCrash();
+      if (crash) throw new Error(`the app crashed before Android ${phase} readiness: ${crash}`);
       throw new Error(`Android ${phase} readiness timed out without stable focused content${lastReason ? ` (${lastReason})` : ""}`);
     },
     async setCaptureTarget(screen) {

@@ -62,7 +62,11 @@ INI
     -cores "${PARITY_EMU_CORES:-4}" -memory "${PARITY_EMU_RAM_MB:-3072}" >"$home/$name.log" 2>&1 </dev/null &
   echo $! >"$pidfile"
   for _ in $(seq 120); do
-    if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then echo "android-emu: $serial booted"; return 0; fi
+    if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
+      # The emulator rounds an odd panel width up (719 becomes 720): pin the size the references use.
+      adb shell wm size "${w}x$h" >/dev/null; adb shell wm density "$dpi" >/dev/null
+      echo "android-emu: $serial booted"; return 0
+    fi
     running || break
     sleep 3
   done

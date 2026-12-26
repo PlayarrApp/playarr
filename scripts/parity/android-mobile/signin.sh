@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sign an Android parity emulator in to the static parity server: signin.sh <serial>
-# Clears the app's data first. The password comes from ~/.secrets (PLAYARR_PARITY_STATIC_PASSWORD) and is never printed.
+# Clears the app's data first. The password comes from the environment or ~/.secrets (PLAYARR_PARITY_STATIC_PASSWORD) and is never printed.
 set -euo pipefail
 . "$(dirname "$0")/../android-env.sh"
 export ANDROID_SERIAL=${1:?adb serial}
@@ -30,6 +30,11 @@ for m in re.finditer(r'text=\"Sign in\"[^>]*?clickable=\"true\"[^>]*?bounds=\"\[
     g=[int(x) for x in m.groups() if x]; print((g[0]+g[2])//2,(g[1]+g[3])//2); break
 ")
 [ -n "$xy" ] || xy="$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1 | awk -Fx '{print int($1/2), int($2*0.857)}')"
-adb shell input tap $xy; sleep 20
-adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml" | grep -q 'Sign in to Playarr' && { echo "sign-in not completed" >&2; exit 1; }
-echo "signed in"
+adb shell input tap $xy
+# A loaded host needs longer than a fixed delay: wait until a readable dump no longer shows the sign-in form.
+for _ in $(seq 30); do
+  sleep 4
+  ui=$(adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; cat /sdcard/ui.xml 2>/dev/null" || true)
+  case $ui in *"Sign in to Playarr"*) ;; *"package=\"$pkg\""*) echo "signed in"; exit 0 ;; esac
+done
+echo "sign-in not completed" >&2; exit 1

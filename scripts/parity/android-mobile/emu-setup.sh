@@ -14,4 +14,11 @@ if [ -n "${2:-}" ]; then adb shell wm size "$2"; adb shell wm density "${3:?dens
 # The static server's artwork listener is loopback-only: calendar posters carry loopback URLs, so forward the port.
 eval "$(node "$(dirname "$0")/../parity-config.mjs" --shell)"
 adb reverse "tcp:$PARITY_ART_PORT" "tcp:$PARITY_ART_PORT" >/dev/null
+# An emulator can boot with Wi-Fi associated but no route; the app then shows "can't reach the server". Reconnect until the server answers.
+reach() { [ "$(adb shell "nc -w 4 -z $PARITY_SERVER_HOST $PARITY_SERVER_PORT && echo ok" 2>/dev/null | tr -d '\r')" = ok ]; }
+if [ -n "${PARITY_SERVER_HOST:-}" ] && ! reach; then
+  adb shell svc wifi disable; sleep 3; adb shell svc wifi enable
+  for _ in $(seq 10); do sleep 3; reach && break; done
+  reach || echo "emu-setup: $ANDROID_SERIAL cannot reach $PARITY_SERVER_HOST:$PARITY_SERVER_PORT" >&2
+fi
 echo "emu-setup $ANDROID_SERIAL ok"
