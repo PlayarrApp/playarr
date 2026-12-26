@@ -45,6 +45,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(500);
   check(`${tag}: list closed after choosing`, (await page.locator(".ui-select-list").count()) === 0);
+  for (let i = 0; i < 50 && audio !== "es"; i += 1) await page.waitForTimeout(100); // the save request follows the choice
   check(`${tag}: audio saved as Spanish`, audio === "es", audio);
   await page.reload();
   await page.waitForTimeout(1000);

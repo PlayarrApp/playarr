@@ -71,6 +71,7 @@ await ctx.page.goto(`${base}/profiles`);
 await ctx.page.waitForSelector("#profile-sign-out");
 await ctx.page.locator("#profile-sign-out").click();
 await ctx.page.waitForTimeout(800);
+await ctx.page.locator(".profile-choice:not(.profile-skeleton):not(.profile-add)").first().waitFor({ timeout: 10_000 }).catch(() => {});
 let shown = await tiles(ctx.page);
 // Web sign-out is a full load of "/" (the marketing site in production); this fixture serves the app there, so the picker shows.
 check("sign-out with 3: ends at / with a full load", new URL(ctx.page.url()).pathname === "/", ctx.page.url());

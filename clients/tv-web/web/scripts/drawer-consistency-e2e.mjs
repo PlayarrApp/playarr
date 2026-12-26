@@ -15,7 +15,7 @@
 //   node scripts/drawer-consistency-e2e.mjs [--no-build] [--dist dir] [--shots dir]
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { boot, opt } from "./e2e-common.mjs";
+import { animationsEnd, boot, opt } from "./e2e-common.mjs";
 
 const { base, check, open, finish } = await boot({ movies: 24, series: 12, canDownload: true, playlists: 3, playlistItems: 4 }, { realisticAuth: true });
 const SHOTS = opt("shots", "");
@@ -188,6 +188,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
         // The app applies the profile's stored theme once its preferences load, which can land after the first set.
         await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
         await page.waitForTimeout(250);
+        await animationsEnd(page); // the close button's colours transition when it takes focus and when the theme changes
         const m = await page.evaluate(MEASURE);
         check(`${label}: opens`, m !== null);
         if (!m) continue;

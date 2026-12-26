@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { focusSettled } from "./e2e-common.mjs";
 import { startServer } from "./nav-perf/server.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -359,6 +360,7 @@ try {
       const shadow = art ? getComputedStyle(art).boxShadow : "";
       return { href: el.getAttribute("href"), connected: el.isConnected, lifted: shadow.includes("52px"), focused: document.activeElement === el, active: el.hasAttribute("data-remote-active") };
     });
+    await focusSettled(page);
     const before = await marked();
     await page.waitForTimeout(3500); // detail calls (1.8 s) land and the hero text arrives
     const after = await marked();
@@ -396,6 +398,7 @@ try {
       if (!el || el === document.body) return null;
       return { key: el.getAttribute("data-library-index") ?? el.getAttribute("data-search-key"), connected: el.isConnected, focused: document.activeElement === el, active: el.hasAttribute("data-remote-active") };
     });
+    await focusSettled(page);
     const before = await marked();
     await page.waitForTimeout(3000);
     const after = await marked();
