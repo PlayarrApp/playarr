@@ -43,6 +43,11 @@ export function registerRemoteTarget(
   );
 }
 
+/** Removes this device from the account's remote targets, so other devices stop offering it. */
+export function unregisterRemoteTarget(): Promise<ApiResult<Object>> {
+  return getPlayarrClient().deleteJson<Object>(remoteTargetUrl());
+}
+
 /** Lists all remote targets registered on the signed-in account. */
 export function listRemoteTargets(): Promise<ApiResult<RemoteTarget[]>> {
   return getPlayarrClient().getJson<RemoteTarget[]>(remoteTargetsUrl());

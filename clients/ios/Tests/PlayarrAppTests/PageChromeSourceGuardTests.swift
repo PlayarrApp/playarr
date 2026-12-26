@@ -3,6 +3,34 @@ import XCTest
 /// Source-scan guard for the page anatomy (docs/design/page-layout.md, section 8, row 13.804): Back is always
 /// `PlayarrBackButton`, and a filters tile is always `PlayarrHeaderPill`, never a hand-built button.
 final class PageChromeSourceGuardTests: XCTestCase {
+    private func appSource(_ path: String) throws -> String {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/PlayarrApp").appendingPathComponent(path)
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else {
+            throw XCTSkip("source tree is not readable from the test host")
+        }
+        return text
+    }
+
+    /// Close leaves the player; only Minimise may keep the page and start Picture-in-Picture.
+    func testClosePlayerButtonsDismiss() throws {
+        let player = try appSource("Views/PlayerView.swift")
+        XCTAssertNotNil(player.range(
+            of: #"Button \{ dismiss\(\) \} label: \{\s+PlayerGlyphView\(glyph: \.close"#,
+            options: .regularExpression
+        ))
+        XCTAssertNotNil(player.range(of: #"label: "Close player"\) \{ dismiss\(\) \}"#, options: .regularExpression))
+    }
+
+    /// A stream stays bound to the user it was opened for, so a new session must reopen it.
+    func testNewSessionReopensTheLiveStream() throws {
+        XCTAssertNotNil(try appSource("AppEnvironment.swift").range(
+            of: #"liveEvents\.reset\(\)\s+syncLiveEvents\(\)"#,
+            options: .regularExpression
+        ))
+    }
+
     private func viewSources() throws -> [(name: String, text: String)] {
         let views = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

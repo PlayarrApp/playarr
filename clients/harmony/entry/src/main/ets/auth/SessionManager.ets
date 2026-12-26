@@ -123,6 +123,8 @@ export class SessionManager implements AccessTokenProvider {
   private needsRePairingFlag: boolean = false;
   private pinRequiredFlag: boolean = false;
   private proactiveRefreshTimerHandle: number | null = null;
+  private beforeSessionChange: (() => Promise<void>) | null = null;
+  private sessionChangeListener: (() => void) | null = null;
 
   constructor(serverDirectory: ServerDirectory, clientPlatform: string) {
     this.serverDirectory = serverDirectory;
@@ -141,6 +143,35 @@ export class SessionManager implements AccessTokenProvider {
     this.accessTokenValue = await loadStoredAccessToken();
     this.accessTokenIssuedAtMs = null;
     this.expiresInSeconds = 0;
+  }
+
+  /** Runs before sign-out clears the tokens and before a new session replaces them, so work that belongs to the old session (the
+   * minimised player's last progress and stop event) is still sent with the old token. */
+  public setBeforeSessionChange(hook: () => Promise<void>): void {
+    this.beforeSessionChange = hook;
+  }
+
+  /** Runs after a session was established, signed out or definitively rejected. Token rotation is not a session change. */
+  public setSessionChangeListener(listener: () => void): void {
+    this.sessionChangeListener = listener;
+  }
+
+  private async runBeforeSessionChange(): Promise<void> {
+    if (this.beforeSessionChange === null) {
+      return;
+    }
+    try {
+      await this.beforeSessionChange();
+    } catch (err) {
+      const asError = err as Error;
+      logError(LOG_TAG, 'before-session-change hook failed: ' + asError.message);
+    }
+  }
+
+  private notifySessionChanged(): void {
+    if (this.sessionChangeListener !== null) {
+      this.sessionChangeListener();
+    }
   }
 
   /** `AccessTokenProvider`: the current bearer, or `null` before pairing / after sign-out. */
@@ -258,6 +289,7 @@ export class SessionManager implements AccessTokenProvider {
    * `SettingsStore`, at refresh time.
    */
   public async establishSession(accessToken: string, refreshToken: string, expiresInSeconds: number): Promise<void> {
+    await this.runBeforeSessionChange();
     await persistAccessToken(accessToken);
     await persistRefreshToken(refreshToken);
     this.accessTokenValue = accessToken;
@@ -265,6 +297,7 @@ export class SessionManager implements AccessTokenProvider {
     this.expiresInSeconds = expiresInSeconds;
     this.needsRePairingFlag = false;
     this.pinRequiredFlag = false;
+    this.notifySessionChanged();
   }
 
   /**
@@ -276,12 +309,14 @@ export class SessionManager implements AccessTokenProvider {
    * broken-session signal, so it does NOT set `needsRePairing()`.
    */
   public async signOut(): Promise<void> {
+    await this.runBeforeSessionChange();
     await clearAllSecrets();
     await clearSelectedProfile();
     this.accessTokenValue = null;
     this.accessTokenIssuedAtMs = null;
     this.expiresInSeconds = 0;
     this.pinRequiredFlag = false;
+    this.notifySessionChanged();
   }
 
   /**
@@ -477,5 +512,6 @@ export class SessionManager implements AccessTokenProvider {
     this.expiresInSeconds = 0;
     this.needsRePairingFlag = true;
     this.pinRequiredFlag = false;
+    this.notifySessionChanged();
   }
 }

@@ -1,0 +1,4 @@
+- Fire TV: the episode picked in the Home resume chooser now plays, and Back closes the chooser (mo-hvtvai, 17.10974).
+- Roku: the background Home refresh no longer moves focus or leaves the current page, a failed resume choice no longer covers playback, and Resume uses the current target after playback (mo-hvtvai, 17.10974).
+- Android: a wrong profile PIN now counts as one attempt, and TV pairing saves the server address that works (mo-hvtvai, 17.10974).
+- Sailfish: a settings write error no longer signs the user out (mo-hvtvai, 17.10974).

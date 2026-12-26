@@ -33,6 +33,16 @@ final class HomeRailsTests: XCTestCase {
         guard case .failure = result else { return XCTFail("expected failure") }
     }
 
+    func testStackedSeriesKeepTheServerOrder() {
+        let options = [SeriesResumeTarget(episodeID: UUID()), SeriesResumeTarget(episodeID: UUID())]
+        let ids = (0..<20).map { _ in UUID() }
+        var plans = ids.map { SeriesResumePlan(seriesWorkID: $0, needsChoice: true, options: options) }
+        plans.insert(SeriesResumePlan(seriesWorkID: UUID(), needsChoice: false, options: options), at: 3)
+        plans.insert(SeriesResumePlan(needsChoice: true, options: options), at: 7)
+
+        XCTAssertEqual(SeriesResumePlan.stackedSeriesIDs(in: plans), ids)
+    }
+
     func testLanguageMapping() {
         XCTAssertEqual(HomeRailsClient.railLanguage(forLocaleIdentifier: "ja_JP"), "ja")
         XCTAssertEqual(HomeRailsClient.railLanguage(forLocaleIdentifier: "th-TH"), "th")

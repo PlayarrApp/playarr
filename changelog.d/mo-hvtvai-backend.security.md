@@ -1,0 +1,2 @@
+- Peer request nonces are now remembered until the signed timestamp expires, so a request from a server with a fast clock cannot be replayed (mo-hvtvai, 17.10974).
+- The device-pairing rate limit counts an IPv6 client by its /64 network, so rotating addresses no longer resets it.

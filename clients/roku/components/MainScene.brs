@@ -686,8 +686,21 @@ sub acceptHostedLinkClaim(data as Object)
         normalisedServers.Push(PublicIpv4RelayUrl(candidate, relayPorts))
     end for
     primary = PublicIpv4RelayUrl(data.server_url, relayPorts)
+    ' The claim's address list has its own order: rememberWorkingRelayPort rewrites the entry at serverIndex, so it must be the primary.
+    primaryIndex = -1
+    for i = 0 to normalisedServers.Count() - 1
+        if primaryIndex < 0 and normalisedServers[i] = primary then primaryIndex = i
+    end for
+    if primaryIndex < 0
+        primaryIndex = 0
+        withPrimary = [primary]
+        for each address in normalisedServers
+            withPrimary.Push(address)
+        end for
+        normalisedServers = withPrimary
+    end if
     m.serverAddresses = normalisedServers
-    m.serverIndex = 0
+    m.serverIndex = primaryIndex
     m.serverUrl = primary
     m.relayFallbackUrl = ""
     m.relayProbeHost = ""
@@ -881,6 +894,8 @@ sub onApiResult(event as Object)
         sendApi("railPrefs", "GET", "/api/v1/home/rails/preferences?lang=en", invalid, true)
     else if action = "resumePlan"
         acceptResumePlan(result.data)
+    else if action = "resumePlanRefresh"
+        acceptResumePlanRefresh(result.data)
     else if action = "resumeChoice"
         if result.data <> invalid then m.detailResumePlan = result.data
     else if action = "resumeChoicesClear"
@@ -921,6 +936,8 @@ sub onApiResult(event as Object)
         loadHomeRails()
     else if action = "homeRails"
         acceptHomeRails(result.data)
+    else if action = "homeRailsRefresh"
+        acceptHomeRailsRefresh(result.data)
     else if action = "homeMovies"
         m.homeMovies = filterHomePrimaryKinds(itemsFromCatalog(result.data))
         loadHomeSeries()
@@ -983,6 +1000,11 @@ sub handleApiFailure(action as String, result as Object)
     end if
     if action = "resumePlan"
         acceptResumePlan(invalid)
+        return
+    end if
+    if action = "resumeChoice" or action = "resumeChoicesClear" or action = "resumePlanRefresh" or action = "homeRailsRefresh"
+        ' The Play request the viewer made can be queued behind these: start it now.
+        flushPendingPlaybackRequest()
         return
     end if
     if action = "browseLanguages"
@@ -4640,6 +4662,16 @@ sub acceptHomeRails(data as Dynamic)
     m.homeMoreMovies = []
     m.homeMoreSeries = []
     m.homeRailLabels = []
+    storeHomeServerRails(data)
+    if m.homeServerRails.Count() = 0
+        loadHomeMovies()
+        return
+    end if
+    finishHomeLoad()
+end sub
+
+' Keeps the server's non-empty rails, and "Start watching" taken from them while nothing is on deck.
+sub storeHomeServerRails(data as Dynamic)
     m.homeServerRails = []
     recent = []
     if data <> invalid and data.rails <> invalid
@@ -4655,11 +4687,7 @@ sub acceptHomeRails(data as Dynamic)
             end if
         end for
     end if
-    if m.homeServerRails.Count() = 0
-        loadHomeMovies()
-        return
-    end if
-    if m.homeContinueEntries.Count() = 0
+    if m.homeServerRails.Count() > 0 and m.homeContinueEntries.Count() = 0
         ' Web mergeRecent: newest first across every rail, each title once.
         recent.SortBy("sortKeyAdded", "r")
         seen = {}
@@ -4672,7 +4700,71 @@ sub acceptHomeRails(data as Dynamic)
             end if
         end for
     end if
-    finishHomeLoad()
+end sub
+
+' The live-events poll's answer: updates Home in place and never touches focus, scroll, the hero or the open screen.
+sub acceptHomeRailsRefresh(data as Dynamic)
+    if m.top.screenState <> "home" or m.designPinned = true then return
+    ' No server rails yet: the first Home load is still running, or an older server draws the legacy rails.
+    if m.homeServerRails.Count() = 0 or m.visibleRails.Count() = 0 then return
+    if data = invalid or data.rails = invalid then return
+    previousRails = m.homeServerRails
+    storeHomeServerRails(data)
+    if m.homeServerRails.Count() = 0
+        m.homeServerRails = previousRails
+        return
+    end if
+    candidates = homeRailCandidates()
+    focused = m.homeFocusIndex
+    ' The focused rail moved or went away: leave Home as it is until the viewer is on a rail that stays in place.
+    if focused < 0 or focused >= candidates.Count() then return
+    if candidates[focused].label <> m.homeRailPool[focused].label then return
+    for i = 0 to candidates.Count() - 1
+        works = candidates[i].works
+        if i = focused
+            ' The card under the viewer must not change: this rail takes its content when focus leaves it (moveHomeFocus).
+            m.visibleRails[i].pendingWorks = invalid
+            if not sameHomeWorks(works, m.visibleRails[i].works) then m.visibleRails[i].pendingWorks = works
+        else if i >= m.visibleRails.Count() or candidates[i].label <> m.homeRailPool[i].label
+            ' Another rail takes this pooled row: it starts at its first card, without the last rail's scroll shift.
+            m.homeRailPool[i].row.translation = [-104, 26.1]
+            m.homeRailPool[i].row.jumpToRowItem = [0, 0]
+            m.visibleRails[i] = placeHomeRail(i, candidates[i], false)
+        else if not sameHomeWorks(works, m.visibleRails[i].works)
+            setHomeRailWorks(i, works)
+            buildRailContent(m.visibleRails[i].row, works, false, WebCardWidth() / 220.0)
+        end if
+    end for
+    while m.visibleRails.Count() > candidates.Count()
+        m.homeRailPool[m.visibleRails.Count() - 1].group.visible = false
+        m.visibleRails.Pop()
+    end while
+end sub
+
+' Whether two rails draw the same cards.
+function sameHomeWorks(a as Object, b as Object) as Boolean
+    if a.Count() <> b.Count() then return false
+    for i = 0 to a.Count() - 1
+        if a[i].id <> b[i].id or a[i].title <> b[i].title or cardArtworkUrl(a[i]) <> cardArtworkUrl(b[i]) then return false
+    end for
+    return true
+end function
+
+' Swaps the works behind a rail that keeps its place. The remembered card stays, unless the rail is now too short for it.
+sub setHomeRailWorks(index as Integer, works as Object)
+    rail = m.visibleRails[index]
+    rail.works = works
+    rail.pendingWorks = invalid
+    m.homeRailPool[index].works = works
+    if rail.last >= works.Count()
+        rail.first = 0
+        rail.col = 0
+        rail.last = 0
+        rail.jumping = -1
+        rail.rightAligned = false
+        rail.row.translation = [-104, 26.1]
+        rail.row.jumpToRowItem = [0, 0]
+    end if
 end sub
 
 sub loadHomeMovies()
@@ -4757,17 +4849,8 @@ function sortWorksByAddedAtDesc(items as Object) as Object
     return result
 end function
 
-' All rail data sources have arrived (or come back empty) -- assemble
-' whichever rails ended up with items, stack them top-to-bottom, hide the
-' rest, and show the screen. The TvStage entrance animation only plays the
-' first time the viewer lands on home (m.homeShown); returning here later
-' (e.g. Back from detail) just refreshes the hero/rail content in place.
-' Rail membership matches tv-web Home.tsx takeUnused (on-deck/start first,
-' then new/more movies and series without repeating ids).
-sub finishHomeLoad()
-    if m.designPinned = true then return ' design route open: later rail loads must not return to Home
-    ' Re-check the household state once Home has painted, so a blocked profile lands on the blocked screen.
-    householdPoll()
+' The rails Home draws, top to bottom: On deck or Start watching, then the server's rails, up to the size of the rail pool.
+function homeRailCandidates() as Object
     primaryWorks = []
     primaryLabel = "Start watching"
     if m.homeContinueEntries.Count() > 0
@@ -4794,6 +4877,45 @@ sub finishHomeLoad()
             candidates.Push({ label: rail.title, works: rail.items })
         end if
     end for
+    return candidates
+end function
+
+' Draws one rail in the pool slot at `index` and returns its focus-tracking entry for m.visibleRails.
+function placeHomeRail(index as Integer, candidate as Object, isActive as Boolean) as Object
+    rail = m.homeRailPool[index]
+    rail.works = candidate.works
+    rail.group.visible = true
+    ' Rails sit WebHomeRailPitch() apart (365.86, the .tv-home-rail rhythm from CSS); 470 px with covers.
+    y = index * homeRailPitch()
+    if m.homeCover = true then y = y - 51
+    rail.group.translation = [0, y]
+    rail.label = candidate.label
+    setRailTitle(rail)
+    if m.homeCover = true
+        rail.row.rowItemSize = [[207, 423]]
+        rail.row.itemSize = [1232, 423]
+        rail.row.rowHeights = [423]
+    else
+        rail.row.rowItemSize = [[WebRailCellWidth(), 320]]
+        rail.row.itemSize = [1232, 320]
+        rail.row.rowHeights = [320]
+    end if
+    buildRailContent(rail.row, rail.works, isActive, WebCardWidth() / 220.0, m.artActiveGeneration, "home", index)
+    return { row: rail.row, works: rail.works, pendingWorks: invalid, first: 0, col: 0, last: 0, jumping: -1, rightAligned: false }
+end function
+
+' All rail data sources have arrived (or come back empty) -- assemble
+' whichever rails ended up with items, stack them top-to-bottom, hide the
+' rest, and show the screen. The TvStage entrance animation only plays the
+' first time the viewer lands on home (m.homeShown); returning here later
+' (e.g. Back from detail) just refreshes the hero/rail content in place.
+' Rail membership matches tv-web Home.tsx takeUnused (on-deck/start first,
+' then new/more movies and series without repeating ids).
+sub finishHomeLoad()
+    if m.designPinned = true then return ' design route open: later rail loads must not return to Home
+    ' Re-check the household state once Home has painted, so a blocked profile lands on the blocked screen.
+    householdPoll()
+    candidates = homeRailCandidates()
 
     if candidates.Count() = 0
         ' Every rail source came back empty -- fall back to the legacy flat
@@ -4830,35 +4952,11 @@ sub finishHomeLoad()
     ' Reset scroll before deriving current screen-space art slots.
     m.homeContent.translation = [783.36, homeContentTop()]
     m.visibleRails = []
-    y = 0
-    if m.homeCover = true then y = -51
-    railIndex = 0
-    for each candidate in candidates
-        rail = m.homeRailPool[railIndex]
-        rail.works = candidate.works
-        rail.group.visible = true
-        rail.group.translation = [0, y]
-        rail.label = candidate.label
-        setRailTitle(rail)
-        isActiveRail = false
-        if railIndex = 0 then isActiveRail = true
-        if m.homeCover = true
-            rail.row.rowItemSize = [[207, 423]]
-            rail.row.itemSize = [1232, 423]
-            rail.row.rowHeights = [423]
-        else
-            rail.row.rowItemSize = [[WebRailCellWidth(), 320]]
-            rail.row.itemSize = [1232, 320]
-            rail.row.rowHeights = [320]
-        end if
-        buildRailContent(rail.row, rail.works, isActiveRail, WebCardWidth() / 220.0, m.artActiveGeneration, "home", railIndex)
-        m.visibleRails.Push({ row: rail.row, works: rail.works, first: 0, col: 0, last: 0, jumping: -1, rightAligned: false })
-        ' Rails sit WebHomeRailPitch() apart (365.86, the .tv-home-rail rhythm from CSS); 470 px with covers.
-        y += homeRailPitch()
-        railIndex = railIndex + 1
+    m.homeFocusIndex = 0
+    for i = 0 to candidates.Count() - 1
+        m.visibleRails.Push(placeHomeRail(i, candidates[i], i = 0))
     end for
 
-    m.homeFocusIndex = 0
     ' Reset any vertical scroll left over from a previous visit (see
     ' scrollHomeToFocusedRail) -- the entrance animation only plays once
     ' ever (m.homeShown below), so a return trip to Home would otherwise
@@ -5020,11 +5118,11 @@ sub onHomeItemFocused(event as Object)
     itemIndex = position[1]
     works = worksForRow(event.GetRoSGNode())
     if works = invalid or itemIndex < 0 or itemIndex >= works.Count() then return
+    ' Pool slot i draws visible rail i. The pool also knows a rail that is just being added to m.visibleRails or was removed.
+    railIndex = homeRailIndex(event.GetRoSGNode())
+    ' A refreshed rail that is not the focused one can report an item too: it must not take the hero or the focus.
+    if railIndex <> m.homeFocusIndex then return
     m.homeColIndex = itemIndex
-    railIndex = m.homeFocusIndex
-    for r = 0 to m.visibleRails.Count() - 1
-        if m.visibleRails[r].row.isSameNode(event.GetRoSGNode()) then railIndex = r
-    end for
     parityEmit("focus", parityWorkLabel(works[itemIndex]) + "|@" + railIndex.ToStr() + ":" + itemIndex.ToStr())
     homeRailTrack(event.GetRoSGNode(), itemIndex)
     homeFadesUpdate(itemIndex, works.Count())
@@ -5127,17 +5225,18 @@ function moveHomeFocus(delta as Integer) as Boolean
     ' SetFocus is still needed alongside it for genuine remote-control input
     ' routing (which RowList receives Up/Down/Left/Right/OK).
     oldIndex = m.homeFocusIndex
+    column = 0
     if oldIndex >= 0 and oldIndex < m.visibleRails.Count()
         oldRail = m.visibleRails[oldIndex]
+        column = oldRail.col ' read before setHomeRailWorks can reset it
         oldRail.row.SetFocus(false)
+        if oldRail.pendingWorks <> invalid then setHomeRailWorks(oldIndex, oldRail.pendingWorks)
         buildRailContent(oldRail.row, oldRail.works, false, WebCardWidth() / 220.0)
     end if
     m.homeFocusIndex = newIndex
     newRail = m.visibleRails[newIndex]
     ' Geometric move: the card on screen above or below the focused one, never the target rail's remembered index and never
     ' a scroll of the target rail (web: the rail scrolls only enough to unclip the chosen card).
-    column = 0
-    if oldIndex >= 0 and oldIndex < m.visibleRails.Count() then column = m.visibleRails[oldIndex].col
     desired = newRail.first + column
     if desired > newRail.works.Count() - 1 then desired = newRail.works.Count() - 1
     if desired < 0 then desired = 0
@@ -5795,6 +5894,28 @@ sub acceptResumePlan(plan as Dynamic)
         setDetailFocusIndex(0)
     end if
     updateSeriesEpisodeHeader()
+end sub
+
+' Playback moves the series' next episode, so the plan the page holds is stale once the viewer is back on it. The GET waits for
+' the last progress write (see onProgressWritten): the server derives the plan from it.
+sub refreshResumePlanAfterPlayback()
+    if m.detailGroupKind <> "series" or m.detailNextUpWorkId = invalid or m.detailNextUpWorkId = "" then return
+    m.resumePlanRefreshDue = true
+    if m.progressWriteTask = invalid then sendResumePlanRefresh()
+end sub
+
+sub sendResumePlanRefresh()
+    if m.resumePlanRefreshDue <> true or m.top.screenState <> "detail" then return
+    m.resumePlanRefreshDue = false
+    if m.detailGroupKind <> "series" then return
+    sendApi("resumePlanRefresh", "GET", "/api/v1/catalog/" + UrlEncode(m.detailNextUpWorkId) + "/resume-plan", invalid, true)
+end sub
+
+' Unlike acceptResumePlan this never moves focus or the episode rail: the viewer is already using the page.
+sub acceptResumePlanRefresh(plan as Dynamic)
+    if plan = invalid or m.detailGroupKind <> "series" or plan.series_work_id <> m.detailNextUpWorkId then return
+    m.detailResumePlan = plan
+    m.detailActions.playLabel = resumePlanButtonLabel(plan)
 end sub
 
 sub openResumeChooserDialog(plan as Object)
@@ -7184,6 +7305,7 @@ sub finishPlayback(reason as String)
     m.top.screenState = "detail"
     showOnly("detail")
     m.detailActions.SetFocus(true)
+    refreshResumePlanAfterPlayback()
 end sub
 
 ' ---------------------------------------------------------------------------
@@ -7363,6 +7485,7 @@ sub exitEndScreen()
     m.top.screenState = "detail"
     showOnly("detail")
     m.detailActions.SetFocus(true)
+    refreshResumePlanAfterPlayback()
 end sub
 
 sub activateEndAction()
@@ -8384,6 +8507,6 @@ end sub
 sub onLiveEventsPollTick()
     if m.accessToken = invalid or m.accessToken = "" then return
     if m.top.screenState = "home"
-        loadHomeRails()
+        sendApi("homeRailsRefresh", "GET", "/api/v1/home/rails", invalid, true)
     end if
 end sub

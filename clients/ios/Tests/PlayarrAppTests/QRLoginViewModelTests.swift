@@ -372,4 +372,72 @@ final class QRLoginViewModelTests: XCTestCase {
         XCTAssertEqual(viewModel.state, .idle)
         XCTAssertFalse(viewModel.isPolling)
     }
+
+    @MainActor
+    func testRenewedPairingCanStillBeCancelled() async {
+        let requestCount = Counter()
+        let cancelledPolls = Recorder<String>()
+        let viewModel = QRLoginViewModel(
+            requestCode: {
+                let n = await requestCount.next()
+                return Self.makeCode(deviceCode: "code-\(n)")
+            },
+            pollClaim: { code, _ in
+                do {
+                    try await Task.sleep(for: .seconds(60))
+                } catch {
+                    await cancelledPolls.append(code.deviceCode)
+                    throw error
+                }
+                return Self.makeClaim()
+            },
+            exchangeClaimForToken: { _, _, _ in Self.makeToken() },
+            storeSession: { _, _, _ in XCTFail("Session must not be stored after cancellation") },
+            sleep: { _ in }
+        )
+
+        viewModel.showQRLogin()
+        let firstShown = await waitUntil { viewModel.state == .awaitingApproval(Self.makeCode(deviceCode: "code-1")) }
+        XCTAssertTrue(firstShown)
+
+        viewModel.renew()
+        let secondShown = await waitUntil { viewModel.state == .awaitingApproval(Self.makeCode(deviceCode: "code-2")) }
+        XCTAssertTrue(secondShown)
+        // Let the replaced task unwind: it must not drop the handle of its successor.
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(viewModel.isPolling)
+
+        viewModel.showPasswordLogin()
+        try? await Task.sleep(for: .milliseconds(100))
+        let cancelled = await cancelledPolls.snapshot()
+        XCTAssertEqual(cancelled, ["code-1", "code-2"])
+        XCTAssertEqual(viewModel.state, .idle)
+    }
+
+    @MainActor
+    func testClaimAddressIsResolvedBeforeTheTokenExchange() async {
+        let exchangedURLs = Recorder<URL>()
+        let viewModel = QRLoginViewModel(
+            requestCode: { Self.makeCode() },
+            pollClaim: { _, _ in Self.makeClaim(serverURL: "https://media.example.test") },
+            exchangeClaimForToken: { serverURL, _, _ in
+                await exchangedURLs.append(serverURL)
+                return Self.makeToken()
+            },
+            storeSession: { _, _, _ in },
+            sleep: { _ in },
+            resolveServerURL: { raw in
+                await Task.yield() // the production resolver probes the port
+                return URL(string: "\(raw):8484")!
+            }
+        )
+
+        viewModel.showQRLogin()
+        let signedIn = await waitUntil {
+            viewModel.state == .signedIn(serverURL: URL(string: "https://media.example.test:8484")!)
+        }
+        XCTAssertTrue(signedIn)
+        let urls = await exchangedURLs.snapshot()
+        XCTAssertEqual(urls, [URL(string: "https://media.example.test:8484")!])
+    }
 }

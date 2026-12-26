@@ -193,7 +193,8 @@ def detail(s):
     s = s.replace(other_focus_method, other_focus_method.replace(
         "    this.seriesFocusedRowIsTarget = false;\n",
         "    this.seriesFocusedRowIsTarget = false;\n    reportDetailLayoutStageForScope('Detail', this.workId, this.previewScopeGeneration, 'series-focused-row-is-target', 0, -1, -1);\n"), 1)
-    resume_plan_assignment = "    this.resumePlan = result.value;\n"
+    # The leading newline pins the indentation, so a deeper assignment (the resume chooser's) does not match.
+    resume_plan_assignment = "\n    this.resumePlan = result.value;\n"
     assert s.count(resume_plan_assignment) == 1
     s = s.replace(resume_plan_assignment, resume_plan_assignment + """    this.reportPreviewStoredTargetSeasonArea();
     const previewDetail = this.detail;

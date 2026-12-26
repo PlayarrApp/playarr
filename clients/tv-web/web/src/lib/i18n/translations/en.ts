@@ -790,6 +790,7 @@ export const en = {
     "JPEG, PNG or WebP up to 10 MB. Photos are cropped square and synced to your profile.",
   "settings.profileAvatar.documentTitle": "Profile avatar - Settings",
   "settings.profileAvatar.horizontalPosition": "Horizontal position",
+  "settings.profileAvatar.loadFailed": "The profile avatar could not be loaded.",
   "settings.profileAvatar.preset.alien": "Friendly alien avatar",
   "settings.profileAvatar.preset.astronaut": "Astronaut avatar",
   "settings.profileAvatar.preset.cat": "Cat avatar",

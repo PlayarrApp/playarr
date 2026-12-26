@@ -611,10 +611,21 @@ pub async fn apply_accounts_response(
             PolicyResolution::ApplyNonPrivilegedOnly => {
                 let local_meta =
                     local_meta.expect("this arm only returned when a local row exists");
-                let local_policy = policy_repo
-                    .find_by_id(row.policy.id)
-                    .await?
-                    .expect("get_sync_metadata found a row, so find_by_id must too");
+                let Some(local_policy) = policy_repo.find_by_id(row.policy.id).await? else {
+                    // Soft-deleted here: only the origin may bring it back.
+                    conflict_log_repo
+                        .create(&conflict_log(
+                            "policy",
+                            row.policy.id,
+                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                            peer_node_id,
+                            serde_json::to_string(row)?,
+                            true,
+                        ))
+                        .await?;
+                    outcome.conflicts_logged += 1;
+                    continue;
+                };
                 let merged = merge_non_privileged_policy_fields(&local_policy, &row.policy);
                 let apply_result = policy_repo
                     .apply_synced(
@@ -742,16 +753,29 @@ pub async fn apply_accounts_response(
             UserResolution::ApplyNonPrivilegedOnly => {
                 let local_meta =
                     local_meta.expect("this arm only returned when a local row exists");
-                let local_user = user_repo
-                    .find_by_id(row.user.id)
-                    .await?
-                    .expect("get_sync_metadata found a row, so find_by_id must too");
+                let Some(local_user) = user_repo.find_by_id(row.user.id).await? else {
+                    // Soft-deleted here: only the origin may bring it back.
+                    conflict_log_repo
+                        .create(&conflict_log(
+                            "user",
+                            row.user.id,
+                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                            peer_node_id,
+                            serde_json::to_string(row)?,
+                            true,
+                        ))
+                        .await?;
+                    outcome.conflicts_logged += 1;
+                    continue;
+                };
                 let merged = merge_non_privileged_user_fields(&local_user, &row.user);
                 let apply_result = user_repo
                     .apply_synced(
                         &merged,
                         SyncMetadata {
                             updated_at: row.updated_at,
+                            // Privileged fields didn't move -- the local
+                            // origin claim is unchanged.
                             origin_peer_id: local_meta.origin_peer_id,
                             deleted_at: row.deleted_at,
                         },
@@ -2275,6 +2299,64 @@ mod tests {
             .await
             .unwrap();
         assert!(fetched_request.is_some());
+    }
+
+    /// A relayed copy that arrives after a deletion, older or newer than it,
+    /// must neither bring the account back nor crash the sync pass.
+    #[tokio::test]
+    async fn a_relayed_row_does_not_undo_a_deletion() {
+        let harness = harness().await;
+        let peer_a = Uuid::new_v4();
+        let start = Utc::now() - Duration::minutes(10);
+        let policy_id = seed_policy(&harness.pool).await;
+        let user = sample_user(Uuid::new_v4(), policy_id);
+        harness
+            .user_repo
+            .apply_synced(
+                &user,
+                SyncMetadata {
+                    updated_at: start,
+                    origin_peer_id: Some(peer_a),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let deleted_at = start + Duration::minutes(4);
+        for (updated_at, deleted_at) in [
+            (deleted_at, Some(deleted_at)),
+            (start + Duration::minutes(2), None),
+            (start + Duration::minutes(6), None),
+        ] {
+            apply_accounts_response(
+                AccountsResponse {
+                    policies: vec![],
+                    users: vec![UserSyncRow {
+                        user: user.clone(),
+                        updated_at,
+                        origin_peer_id: Some(peer_a),
+                        deleted_at,
+                    }],
+                    server_time: "cursor".to_string(),
+                },
+                Uuid::new_v4(),
+                Uuid::new_v4(),
+                &harness.user_repo,
+                &harness.policy_repo,
+                &harness.sync_state_repo,
+                &harness.conflict_log_repo,
+            )
+            .await
+            .unwrap();
+            let meta = harness
+                .user_repo
+                .get_sync_metadata(user.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(meta.deleted_at.is_some());
+        }
     }
 
     #[tokio::test]

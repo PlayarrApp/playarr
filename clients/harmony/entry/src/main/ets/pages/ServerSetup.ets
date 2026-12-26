@@ -43,6 +43,7 @@ import { FOCUS_LIFT, effectiveFocusPercent, DEFAULT_ACTIVE_RAIL_FACTOR } from '.
 import { AsyncState, AsyncStateKind } from '../design/components/AsyncState';
 import { ROUTES } from '../navigation/Routes';
 import { getNavStack, pushRoute } from '../navigation/NavStack';
+import { playerSessionStore } from '../player/PlayerSessionStore';
 import { logWarn } from '../util/Log';
 
 /** Shown while the field is empty or unparseable. Kept as one named
@@ -82,6 +83,8 @@ struct ServerSetup {
     this.errorMessage = '';
     this.isSubmitting = true;
     try {
+      // A minimised player belongs to the server it was started on.
+      await playerSessionStore.stopFromMiniPlayer();
       const directory = getServerDirectory();
       const added = await directory.addServer(normalised);
       if (added === null) {

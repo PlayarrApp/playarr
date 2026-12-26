@@ -1,11 +1,23 @@
 import PlayarrKit
 import SwiftUI
 
+/// Opens Who's watching; the production shell provides it.
+struct TVOpenProfilesKey: EnvironmentKey {
+    static let defaultValue: () -> Void = {}
+}
+
+extension EnvironmentValues {
+    var openProfiles: () -> Void {
+        get { self[TVOpenProfilesKey.self] }
+        set { self[TVOpenProfilesKey.self] = newValue }
+    }
+}
+
 /// Full-stage state shown instead of the app while the household blocks the profile
 /// (web `HouseholdBlockedScreen`): the profile cannot watch outside its schedule or past its budget.
 struct TVHouseholdBlockedView: View {
     @Environment(TVAppEnvironment.self) private var environment
-    var onSwitchProfile: (() -> Void)? = nil
+    @Environment(\.openProfiles) private var openProfiles
 
     private var block: HouseholdBlockState {
         environment.householdBlock ?? .outsideSchedule(until: nil)
@@ -51,7 +63,7 @@ struct TVHouseholdBlockedView: View {
             .disabled(environment.householdRequestState == .sending || environment.householdRequestState == .sent)
             .placed(x: 721.1, y: 313.6, w: 300.7, h: 50)
             Button {
-                onSwitchProfile?()
+                openProfiles()
             } label: {
                 actionPill(HouseholdCopy.switchProfile, width: 165.2)
             }

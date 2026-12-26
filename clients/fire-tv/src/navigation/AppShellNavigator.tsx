@@ -159,6 +159,11 @@ function LibraryKindScreen({kind}: {kind: LibraryKind}): React.ReactElement {
   return <LibraryScreen kind={kind} navigation={navigateAdapter(navigation)} />;
 }
 
+function HomeScreenScreen(): React.ReactElement {
+  const playerHandle = useContext(PlayerHandleContext);
+  return <HomeScreen onPlay={(mediaFileId, options) => playerHandle?.current?.show(mediaFileId, options)} />;
+}
+
 function SeriesScreen(): React.ReactElement {
   return <LibraryKindScreen kind="series" />;
 }
@@ -403,7 +408,7 @@ export function AppShellNavigator(): React.ReactElement {
       <DetailRailContext.Provider value={setDetailTarget}>
       <CatalogKindsContext.Provider value={availableWorkKinds}>
       <ContentStack.Navigator screenOptions={{headerShown: false, animationEnabled: false, cardStyle: {backgroundColor: 'transparent'}}}>
-        <ContentStack.Screen name={ROUTES.home} component={HomeScreen} />
+        <ContentStack.Screen name={ROUTES.home} component={HomeScreenScreen} />
         <ContentStack.Screen name={ROUTES.search} component={SearchScreenScreen} />
         <ContentStack.Screen name={ROUTES.series} component={SeriesScreen} />
         <ContentStack.Screen name={ROUTES.movies} component={MoviesScreen} />

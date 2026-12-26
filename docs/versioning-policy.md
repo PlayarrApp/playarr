@@ -66,8 +66,8 @@ sunset = "2026-12-31"
 
 [web]
 latestVersion = "1.0.0"
-minSupported = "0.9.0"
-deprecatedBelow = "0.9.0"
+minSupported = "0.1.0"
+deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 ```
 
@@ -182,11 +182,9 @@ behavioural effect yet — it's noted here for accuracy, not as a bug report.
   compatibility source of truth, and expected to be throttled to roughly
   once a day by its caller.
 - Worth noting: the scaffold's fallback installed-version constant (`"0.1.0"`,
-  in `InstalledAppVersion.swift`) would currently evaluate as `.blocked`
-  against the checked-in `[ios] minSupported = "0.8.0"` in
-  `client-compatibility.toml` — but since the live `compatibility` array is
-  empty, that never actually surfaces outside unit tests against a
-  hand-built fixture.
+  in `InstalledAppVersion.swift`) passes the checked-in `[ios] minSupported`
+  floor in `client-compatibility.toml`. Raise a floor only above versions that
+  no released client sends any more: the server gate answers 426 below it.
 
 ### Web — `clients/tv-web/web/`
 

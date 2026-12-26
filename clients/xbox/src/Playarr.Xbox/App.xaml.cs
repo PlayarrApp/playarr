@@ -44,6 +44,7 @@ namespace Playarr.Xbox
         {
             InitializeComponent();
             Suspending += OnSuspending;
+            Resuming += OnResuming;
             // Keep the last crash on disk (LocalState\last-crash.txt): the wall VM and testers can read why it closed.
             UnhandledException += (sender, args) =>
             {
@@ -135,6 +136,11 @@ namespace Playarr.Xbox
                     // to ProfilesPage the same way. See
                     // XboxAppEnvironment.HasPersistedSessionAsync.
                     var hasSession = await Environment.HasPersistedSessionAsync();
+                    if (hasSession)
+                    {
+                        Environment.ResumeSavedSession();
+                    }
+
                     var startPageType = hasSession ? typeof(ProfilesPage) : typeof(LoginPage);
                     rootFrame.Navigate(startPageType, arguments);
                 }
@@ -189,6 +195,8 @@ namespace Playarr.Xbox
             var deferral = e.SuspendingOperation.GetDeferral();
             try
             {
+                Environment.SetLiveEventsActive(false);
+
                 // XboxAppEnvironment persists eagerly; the only unsaved state
                 // is the playback position, flushed here inside the deferral.
                 if (RootFrame is { Content: Views.PlayerPage player })
@@ -205,6 +213,8 @@ namespace Playarr.Xbox
                 deferral.Complete();
             }
         }
+
+        private void OnResuming(object sender, object e) => Environment.SetLiveEventsActive(true);
 
         /// <summary>Writes an exception to LocalState\\last-crash.txt (best effort).</summary>
         public static void LogCrash(Exception error)

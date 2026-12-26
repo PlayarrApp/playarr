@@ -234,6 +234,7 @@ namespace Playarr.Core.Events
     public static class LiveEventDecoder
     {
         public const long DefaultRetentionMs = 10L * 60L * 1000L;
+        public const long DefaultHeartbeatMs = 15_000L;
 
         private sealed class ReadyDto
         {
@@ -282,7 +283,7 @@ namespace Playarr.Core.Events
                     return new LiveReadyEvent(
                         idSeq ?? dto.Seq,
                         dto.RetentionMs ?? DefaultRetentionMs,
-                        dto.HeartbeatMs ?? 15_000L,
+                        dto.HeartbeatMs ?? DefaultHeartbeatMs,
                         dto.MaxAgeMs ?? 300_000L,
                         dto.ServerTimeMs ?? 0L);
                 }
@@ -385,6 +386,9 @@ namespace Playarr.Core.Events
         public const long StableMs = 60_000L;
         public const long PhonePollIntervalMs = 30_000L;
         public const long TvPollIntervalMs = 60_000L;
+
+        /// <summary>A stream silent for this many heartbeats is dead (Android's read timeout uses the same three).</summary>
+        public const int MissedHeartbeats = 3;
 
         public static long DelayMs(int attempt, double random)
         {
@@ -528,6 +532,7 @@ namespace Playarr.Core.Events
         private readonly Func<long> _clockMs;
         private readonly Func<double> _random;
         private readonly Func<long, CancellationToken, Task> _delayMs;
+        private readonly Func<long, CancellationToken, Task> _idleDelayMs;
         private readonly object _gate = new object();
 
         private bool _active;
@@ -548,14 +553,17 @@ namespace Playarr.Core.Events
             long pollIntervalMs = LiveBackoff.TvPollIntervalMs,
             Func<long>? clockMs = null,
             Func<double>? random = null,
-            Func<long, CancellationToken, Task>? delayMs = null)
+            Func<long, CancellationToken, Task>? delayMs = null,
+            Func<long, CancellationToken, Task>? idleDelayMs = null)
         {
             _transport = transport;
             _pollIntervalMs = pollIntervalMs;
             _clockMs = clockMs ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             var rng = new Random();
             _random = random ?? (() => rng.NextDouble());
-            _delayMs = delayMs ?? ((ms, ct) => Task.Delay(TimeSpan.FromMilliseconds(Math.Max(ms, 0)), ct));
+            Func<long, CancellationToken, Task> realDelay = (ms, ct) => Task.Delay(TimeSpan.FromMilliseconds(Math.Max(ms, 0)), ct);
+            _delayMs = delayMs ?? realDelay;
+            _idleDelayMs = idleDelayMs ?? realDelay;
         }
 
         public void UpdateTransport(ILiveEventsTransport transport, bool resetCursor = true)
@@ -810,6 +818,7 @@ namespace Playarr.Core.Events
 
                     long startedAt = _clockMs();
                     bool failed = false;
+                    long heartbeatMs = LiveEventDecoder.DefaultHeartbeatMs;
                     var parser = new SseParser();
                     var buffer = new byte[4096];
                     SetState(LiveConnectionState.Connected);
@@ -821,7 +830,10 @@ namespace Playarr.Core.Events
                             var charBuf = new char[4096];
                             while (!ct.IsCancellationRequested && _active)
                             {
-                                int read = await reader.ReadAsync(charBuf, 0, charBuf.Length).ConfigureAwait(false);
+                                int read = await ReadOrIdleAsync(
+                                    reader.ReadAsync(charBuf, 0, charBuf.Length),
+                                    heartbeatMs * LiveBackoff.MissedHeartbeats,
+                                    ct).ConfigureAwait(false);
                                 if (read <= 0)
                                 {
                                     break;
@@ -846,6 +858,11 @@ namespace Playarr.Core.Events
                                         if (ready.RetentionMs > 0)
                                         {
                                             _retentionMs = ready.RetentionMs;
+                                        }
+
+                                        if (ready.HeartbeatMs > 0)
+                                        {
+                                            heartbeatMs = ready.HeartbeatMs;
                                         }
 
                                         if (needsResyncOnReconnect)
@@ -904,6 +921,33 @@ namespace Playarr.Core.Events
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Waits for a stream read, which takes no token itself. Throws when <paramref name="ct"/> is cancelled or no
+        /// byte arrives for <paramref name="idleMs"/>; the caller then disposes the response, which ends the read.
+        /// </summary>
+        private async Task<int> ReadOrIdleAsync(Task<int> read, long idleMs, CancellationToken ct)
+        {
+            using (var idle = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            {
+                await Task.WhenAny(read, _idleDelayMs(idleMs, idle.Token)).ConfigureAwait(false);
+                idle.Cancel();
+            }
+
+            if (read.IsCompleted && !ct.IsCancellationRequested)
+            {
+                return await read.ConfigureAwait(false);
+            }
+
+            // The abandoned read fails once the response is disposed; observe that failure.
+            _ = read.ContinueWith(
+                task => { _ = task.Exception; },
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+            ct.ThrowIfCancellationRequested();
+            throw new TimeoutException("the event stream sent no heartbeat");
         }
 
         private async Task<bool> SafeDelayAsync(long ms, CancellationToken ct)

@@ -477,6 +477,42 @@ deprecatedBelow = "1.3.0"
         );
     }
 
+    /// The shipped floors must let every client that exists today through.
+    /// Versions are what the clients put in `X-Playarr-Client-Version`: the
+    /// version that the release workflows stamp, and the unstamped default.
+    #[test]
+    fn shipped_floors_accept_the_versions_that_clients_send() {
+        let raw = include_str!("../../../config/client-compatibility.toml");
+        let table = ClientCompatibilityTable::from_toml_str(raw).unwrap();
+        for (platform, versions) in [
+            // Android sends its versionName, which the versionCode gate ignores.
+            ("android-mobile", &["0.3.0"][..]),
+            ("android-tv", &["0.3.0"]),
+            // Apple TV and macOS identify as `ios` too.
+            ("ios", &["0.3.0", "0.1.0", "1.0.0"]),
+            ("web", &["0.1.0"]),
+            ("tv-webos", &["0.3.0", "0.1.0"]),
+            ("tv-tizen", &["0.3.0", "0.1.0"]),
+            ("tv-vidaa", &["0.1.0"]),
+            ("cast", &["0.1.0"]),
+            ("tv-fire", &["0.3.0", "0.1.0"]),
+            ("xbox", &["0.3.0", "0.1.0"]),
+            ("harmony-mobile", &["0.3.0", "0.1.0"]),
+            ("harmony-tv", &["0.3.0", "0.1.0"]),
+            ("roku", &["0.3.0", "0.1.0"]),
+            ("sailfish", &["0.1.0"]),
+        ] {
+            assert!(table.entry_for_platform(platform).is_some(), "{platform}");
+            for version in versions {
+                assert_eq!(
+                    evaluate(&table, &headers_with(Some(platform), Some(version))),
+                    VersionGateDecision::Pass,
+                    "{platform} {version} must not be rejected"
+                );
+            }
+        }
+    }
+
     #[tokio::test]
     async fn middleware_returns_426_below_floor_and_bypasses_system_version() {
         use axum::{routing::get, Router};

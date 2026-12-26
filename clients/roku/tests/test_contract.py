@@ -833,6 +833,34 @@ class SeriesFocusTests(unittest.TestCase):
         self.assertIn('action = "resumeChoice"', MAIN)
         self.assertIn('action = "resumeChoicesClear"', MAIN)
 
+    def test_failed_resume_choice_never_covers_playback(self) -> None:
+        failure = re.search(r"^sub handleApiFailure\(.*?^end sub", MAIN, re.S | re.M).group(0)
+        branch = re.search(r'\n    if action = "resumeChoice" or action = "resumeChoicesClear".*?\n    end if', failure, re.S)
+        self.assertIsNotNone(branch)
+        # Play waits behind the choice in the single-flight queue, so the failure must release it.
+        self.assertIn("flushPendingPlaybackRequest()", branch.group(0))
+        self.assertNotIn("showStatus(", branch.group(0))
+        self.assertLess(branch.start(), failure.index("showStatus("))
+
+    def test_resume_plan_is_read_again_after_playback(self) -> None:
+        def body(source: str, name: str) -> str:
+            return re.search(r"^sub %s\(.*?^end sub" % name, source, re.S | re.M).group(0)
+
+        self.assertIn("refreshResumePlanAfterPlayback()", body(MAIN, "finishPlayback"))
+        self.assertIn("refreshResumePlanAfterPlayback()", body(MAIN, "exitEndScreen"))
+        # The server derives the plan from the progress, so the read waits for the last write.
+        self.assertIn("if m.progressWriteTask = invalid then sendResumePlanRefresh()", body(MAIN, "refreshResumePlanAfterPlayback"))
+        progress = (ROOT / "components" / "PlaybackProgress.brs").read_text(encoding="utf-8")
+        self.assertIn('task.ObserveField("result", "onProgressWritten")', body(progress, "persistPlaybackProgress"))
+        self.assertIn("sendResumePlanRefresh()", body(progress, "onProgressWritten"))
+        self.assertNotIn("ocus", body(MAIN, "acceptResumePlanRefresh"))
+
+    def test_hosted_claim_keeps_every_address(self) -> None:
+        claim = re.search(r"^sub acceptHostedLinkClaim\(.*?^end sub", MAIN, re.S | re.M).group(0)
+        self.assertIn("m.serverIndex = primaryIndex", claim)
+        self.assertNotIn("m.serverIndex = 0", claim)
+        self.assertIn("if primaryIndex < 0 and normalisedServers[i] = primary then primaryIndex = i", claim)
+
     def test_continue_watching_fetches_stacked_resume_plans(self) -> None:
         self.assertIn("/api/v1/playback/resume-plans", MAIN)
         self.assertIn("function isStackedPlan", MAIN)
@@ -1003,7 +1031,7 @@ class RokuDeviceBugfixTests(unittest.TestCase):
         self.assertTrue((ROOT / "images" / "stage-key-art-fade.png").is_file())
         self.assertIn('translation="[881.6,422.9]"', stage)
         # Rails are 319px apart (web) and use the server's home rails.
-        self.assertIn("y += homeRailPitch()", MAIN)
+        self.assertIn("y = index * homeRailPitch()", MAIN)
         self.assertIn('"homeRails", "GET", "/api/v1/home/rails"', MAIN)
         self.assertNotIn("takeUnusedWorks(m.homeMovies", MAIN)
         # Home shows every server rail from a RowList pool and On deck resolves episodes, artists and watch progress.

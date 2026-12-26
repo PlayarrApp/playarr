@@ -25,7 +25,7 @@ namespace Playarr.Xbox.Views
         /// <summary>The drawer's title ("Filters", a title's name for card actions); read by the parity trace.</summary>
         public string Title { get; }
 
-        private Drawer(Panel host, string eyebrow, string title, UIElement body)
+        private Drawer(Panel host, string eyebrow, string title, UIElement body, bool focusClose)
         {
             _host = host;
             Title = title;
@@ -85,17 +85,18 @@ namespace Playarr.Xbox.Views
             panel.Loaded += (s, e) =>
             {
                 // The web opens the Filters panel with its Close button focused; action drawers focus their first row.
-                var first = title == "Filters" ? null : FocusManager.FindFirstFocusableElement(scroller) as Control;
+                var first = focusClose ? null : FocusManager.FindFirstFocusableElement(scroller) as Control;
                 (first ?? close).Focus(FocusState.Keyboard);
             };
         }
 
         public static Drawer? Current { get; private set; }
 
-        public static Drawer Open(Panel host, string eyebrow, string title, UIElement body)
+        /// <param name="focusClose">True for a Filters panel: Close gets the first focus instead of the first row.</param>
+        public static Drawer Open(Panel host, string eyebrow, string title, UIElement body, bool focusClose = false)
         {
             Current?.Close();
-            Current = new Drawer(host, eyebrow, title, body);
+            Current = new Drawer(host, eyebrow, title, body, focusClose);
             return Current;
         }
 

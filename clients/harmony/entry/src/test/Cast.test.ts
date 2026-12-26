@@ -16,6 +16,7 @@ import {
   emptyCastState,
   filterCastTargets,
   findSelfTargetId,
+  harmonySourceCapabilities,
   isSupportedRemoteRole,
   runCastHandoffFlow,
 } from '../main/ets/core/Cast';
@@ -173,6 +174,7 @@ test('runCastHandoffFlow commits directly when already paired', async () => {
     async getPairing() {
       throw new Error('should not poll pairing');
     },
+    async cancelHandoff() {},
   };
   const outcome = await runCastHandoffFlow({
     api,
@@ -214,6 +216,7 @@ test('runCastHandoffFlow pairs on pairing_required, waits for approval, and retr
       pairPolls += 1;
       return { ok: true, value: makePairing(pairPolls >= 2 ? 'active' : 'pending', '482910') };
     },
+    async cancelHandoff() {},
   };
   const outcome = await runCastHandoffFlow({
     api,
@@ -251,6 +254,7 @@ test('runCastHandoffFlow handles already_paired on pairing retry', async () => {
     async getPairing() {
       throw new Error('should not poll pairing');
     },
+    async cancelHandoff() {},
   };
   const outcome = await runCastHandoffFlow({
     api,
@@ -276,6 +280,7 @@ test('runCastHandoffFlow reports denied, timeout, expired, failed, rejected, and
     async getPairing() {
       return { ok: true, value: makePairing('denied', null) };
     },
+    async cancelHandoff() {},
   };
   const denied = await runCastHandoffFlow({
     api: deniedApi,
@@ -301,6 +306,7 @@ test('runCastHandoffFlow reports denied, timeout, expired, failed, rejected, and
       pairClock += 5000;
       return { ok: true, value: makePairing('pending', '111222') };
     },
+    async cancelHandoff() {},
   };
   const timedOut = await runCastHandoffFlow({
     api: timeoutApi,
@@ -329,6 +335,7 @@ test('runCastHandoffFlow reports denied, timeout, expired, failed, rejected, and
     async getPairing() {
       throw new Error('unused');
     },
+    async cancelHandoff() {},
   };
   const failed = await runCastHandoffFlow({
     api: failedApi,
@@ -365,6 +372,7 @@ test('runCastHandoffFlow reports denied, timeout, expired, failed, rejected, and
     async getPairing() {
       throw new Error('unused');
     },
+    async cancelHandoff() {},
   };
   const rejected = await runCastHandoffFlow({
     api: rejectedApi,
@@ -388,6 +396,7 @@ test('runCastHandoffFlow reports denied, timeout, expired, failed, rejected, and
     async getPairing() {
       throw new Error('unused');
     },
+    async cancelHandoff() {},
   };
   const expired = await runCastHandoffFlow({
     api: expiredApi,
@@ -431,4 +440,46 @@ test('advertiseHarmonyCapabilities hides unsupported roles', () => {
     }),
     []
   );
+});
+
+test('this device registers only as a handoff source, with no control capability it cannot answer', () => {
+  assert.deepEqual(harmonySourceCapabilities(), ['handoff']);
+});
+
+test('a cancel while the offer is in flight withdraws the offer, whose id nobody else knows', async () => {
+  for (const status of ['pending', 'committed']) {
+    let cancelled = false;
+    const withdrawn: string[] = [];
+    const stages: string[] = [];
+    const api: CastHandoffApi = {
+      async createHandoff() {
+        cancelled = true;
+        return { ok: true, value: makeHandoff(status) };
+      },
+      async getHandoff() {
+        throw new Error('should not poll after a cancel');
+      },
+      async createPairing() {
+        throw new Error('should not pair');
+      },
+      async getPairing() {
+        throw new Error('should not poll pairing');
+      },
+      async cancelHandoff(id: string) {
+        withdrawn.push(id);
+      },
+    };
+    const outcome = await runCastHandoffFlow({
+      api,
+      request: makeRequest(),
+      destinationDeviceId: 'dev-tv',
+      controllerName: 'Harmony TV',
+      isCancelled: () => cancelled,
+      onProgress: (p: CastHandoffProgress) => stages.push(p.stage),
+    });
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.reason, 'cancelled');
+    assert.deepEqual(withdrawn, status === 'pending' ? ['ho-1'] : []);
+    assert.deepEqual(stages, ['offering']);
+  }
 });

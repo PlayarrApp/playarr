@@ -6,6 +6,8 @@ import {
   LIVE_STATE_CONNECTED,
   LIVE_STATE_UNSUPPORTED,
   LiveEventsCoordinator,
+  LiveEventsGate,
+  LiveResponseGate,
   SseParser,
   backoffDelayMs,
   buildLiveEventHeaders,
@@ -181,4 +183,43 @@ test("LiveEventsCoordinator dispatches invalidations, tracks cursor, and marks u
   assert.equal(coordinator.getState(), LIVE_STATE_UNSUPPORTED);
   assert.deepEqual(opened, [null, 6]);
   coordinator.dispose();
+});
+
+test("LiveResponseGate reports 200 early only for a real event stream", () => {
+  const sse = new LiveResponseGate();
+  assert.equal(sse.onHeaders("text/event-stream; charset=utf-8"), true);
+  assert.equal(sse.mayEnd(), true);
+  assert.equal(sse.onFinalStatus(200), false);
+
+  const refused = new LiveResponseGate();
+  assert.equal(refused.onHeaders("application/json"), false);
+  assert.equal(refused.mayEnd(), false);
+  assert.equal(refused.onFinalStatus(401), true);
+  assert.equal(refused.contentType(), "application/json");
+
+  const noHeaders = new LiveResponseGate();
+  assert.equal(noHeaders.onFinalStatus(503), true);
+  assert.equal(noHeaders.contentType(), null);
+});
+
+test("LiveEventsGate needs the foreground and a session, and resets when the session changes", () => {
+  const calls: string[] = [];
+  const gate = new LiveEventsGate({
+    setActive: (active: boolean): void => { calls.push(active ? "on" : "off"); },
+    reset: (): void => { calls.push("reset"); },
+  });
+  const drain = (): string[] => calls.splice(0, calls.length);
+
+  gate.setForeground(true); // signed out
+  assert.deepEqual(drain(), ["off"]);
+  gate.sessionChanged(true); // pairing finished
+  assert.deepEqual(drain(), ["reset", "on"]);
+  gate.setForeground(false);
+  gate.setForeground(true);
+  assert.deepEqual(drain(), ["off", "on"]);
+  gate.sessionChanged(false); // sign-out
+  assert.deepEqual(drain(), ["off", "reset"]);
+  gate.setForeground(false);
+  gate.sessionChanged(true); // signed in while in the background
+  assert.deepEqual(drain(), ["off", "reset", "off"]);
 });

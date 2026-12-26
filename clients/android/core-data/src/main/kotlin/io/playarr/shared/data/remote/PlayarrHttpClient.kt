@@ -145,7 +145,7 @@ object PlayarrHttpClient {
                 chain.proceed(request)
             }
             .authenticator { _, response ->
-                if (response.retryCount() >= 2) return@authenticator null
+                if (response.retryCount() >= 2 || response.isPinRejection()) return@authenticator null
                 val rejectedToken = response.request.header("Authorization")
                     ?.removePrefix("Bearer ")
                     ?.trim()
@@ -189,6 +189,15 @@ object PlayarrHttpClient {
     /** Never actually dialled -- see [create]'s KDoc. Must be a syntactically valid absolute URL for [Retrofit.Builder.baseUrl]. */
     private const val PLACEHOLDER_BASE_URL = "http://playarr.invalid/"
 }
+
+/**
+ * A `401 invalid_pin` refuses the PIN, not the access token. Refreshing and
+ * replaying it would send the same wrong PIN again and count a second failure
+ * towards the server's PIN lockout. Peeks, so the caller can still read the body.
+ */
+private fun Response.isPinRejection(): Boolean = runCatching {
+    parseApiErrorBody(peekBody(Long.MAX_VALUE).string())?.error == "invalid_pin"
+}.getOrDefault(false)
 
 private fun Response.retryCount(): Int {
     var count = 1

@@ -22,6 +22,23 @@ export function errorPanelVisible(phase: PlayerPhase): boolean {
   return phase === 'error';
 }
 
+export type MinimiseDecision = 'minimise' | 'ignore' | 'exit';
+
+/** Minimise hands the live session over, so there must be one: while a stream is negotiated the results would go to the popped
+ * page, not to the corner player. The same holds after the item ended and its session closed (`sessionOpen` false), while the end
+ * screen or the next item is on its way. On the error panel or the end screen there is nothing to keep playing: leave instead. */
+export function resolveMinimise(
+  phase: PlayerPhase,
+  renegotiating: boolean,
+  endScreenShowing: boolean,
+  sessionOpen: boolean
+): MinimiseDecision {
+  if (phase === 'error' || endScreenShowing) {
+    return 'exit';
+  }
+  return phase === 'ready' && !renegotiating && sessionOpen ? 'minimise' : 'ignore';
+}
+
 export type BackDecision = 'hide-controls' | 'exit';
 
 /** BACK closes the visible controls first; only a BACK with them hidden exits. */

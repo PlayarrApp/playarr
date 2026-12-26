@@ -181,13 +181,17 @@ namespace Playarr.Core.Networking
 
         /// <summary>
         /// Negotiates delivery for one media file against this console's
-        /// declared capabilities.
+        /// declared capabilities. <paramref name="audioStreamIndex"/> asks for
+        /// one audio track (<c>PlaybackTrackOption.StreamIndex</c>), and
+        /// <paramref name="startPositionMs"/> is where a new transcode starts.
         /// </summary>
         Task<PlaybackInfoResponse> GetPlaybackInfoAsync(
             Guid mediaFileId,
             XboxPlaybackProfile profile,
             CancellationToken cancellationToken = default,
-            DeviceCaps? caps = null);
+            DeviceCaps? caps = null,
+            int? audioStreamIndex = null,
+            long? startPositionMs = null);
 
         /// <summary>
         /// The <c>Authorization</c> header a media element must send when
@@ -848,12 +852,24 @@ namespace Playarr.Core.Networking
             Guid mediaFileId,
             XboxPlaybackProfile profile,
             CancellationToken cancellationToken = default,
-            DeviceCaps? caps = null)
+            DeviceCaps? caps = null,
+            int? audioStreamIndex = null,
+            long? startPositionMs = null)
         {
             var query = new Dictionary<string, string>();
             foreach (var pair in caps == null ? profile.ToQueryParameters() : profile.ToQueryParameters(caps))
             {
                 query[pair.Key] = pair.Value;
+            }
+
+            if (audioStreamIndex is { } audio)
+            {
+                query["audio_stream_index"] = audio.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (startPositionMs is { } start && start > 0)
+            {
+                query["start_position_ms"] = start.ToString(CultureInfo.InvariantCulture);
             }
 
             return GetAsync<PlaybackInfoResponse>(

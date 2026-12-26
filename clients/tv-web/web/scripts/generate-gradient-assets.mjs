@@ -10,7 +10,7 @@
 // screenshots. Run `node scripts/generate-gradient-assets.mjs` after changing a token or a stop; the test
 // src/lib/gradientAssets.test.ts (`--check`) fails when the committed files are stale.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { deflateSync } from "node:zlib";
+import { deflateSync, inflateSync } from "node:zlib";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -214,8 +214,20 @@ export function buildAssets() {
   return out;
 }
 
+/** The image content of a PNG from encodePng: its header and unpacked rows. The packed bytes differ between zlib versions. */
+export function pngContent(png) {
+  const parts = [];
+  for (let at = 8; at < png.length; ) {
+    const len = png.readUInt32BE(at), type = png.toString("ascii", at + 4, at + 8), data = png.subarray(at + 8, at + 8 + len);
+    if (type === "IDAT") parts.push(inflateSync(data));
+    else parts.push(Buffer.from(type, "ascii"), data);
+    at += len + 12;
+  }
+  return Buffer.concat(parts);
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === "--check") {
-  const stale = [...buildAssets()].filter(([name, png]) => !existsSync(join(outDir, name)) || !readFileSync(join(outDir, name)).equals(png));
+  const stale = [...buildAssets()].filter(([name, png]) => !existsSync(join(outDir, name)) || !pngContent(readFileSync(join(outDir, name))).equals(pngContent(png)));
   for (const [name] of stale) console.log(`stale: ${name}`);
   process.exit(stale.length ? 1 : 0);
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {
