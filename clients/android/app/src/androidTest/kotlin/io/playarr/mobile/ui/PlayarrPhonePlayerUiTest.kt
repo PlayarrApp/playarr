@@ -54,4 +54,27 @@ class PlayarrPhonePlayerUiTest {
         check(!whiteSystemBarIcons(darkTheme = false, playerScreens = phonePlayerScreens))
         check(whiteSystemBarIcons(darkTheme = true, playerScreens = phonePlayerScreens))
     }
+
+    @Test
+    fun aDialogWindowTakesItsOwnSystemBarIconColour() {
+        var white by mutableStateOf(false)
+        var lightBars: Boolean? = null
+        compose.setContent {
+            androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
+                val view = androidx.compose.ui.platform.LocalView.current
+                DialogSystemBarIcons(white)
+                androidx.compose.runtime.SideEffect {
+                    white
+                    val window = (view.parent as androidx.compose.ui.window.DialogWindowProvider).window
+                    lightBars = androidx.core.view.WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars
+                }
+                Box(Modifier.fillMaxSize())
+            }
+        }
+        compose.waitForIdle()
+        check(lightBars == true) { "dark icons expected in the light theme" }
+        white = true
+        compose.waitForIdle()
+        check(lightBars == false) { "white icons expected in the dark theme" }
+    }
 }
