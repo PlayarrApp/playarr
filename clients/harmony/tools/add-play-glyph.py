@@ -1,7 +1,7 @@
 """Maps U+25BA to the U+25B6 outline in rawfile/fonts/PlayarrGlyphs.ttf.
 
-U+25B6 has an emoji form, and HarmonyOS draws that form from its system font whatever family the Text names. U+25BA is the same
-triangle without one, so design/Typography.ets draws the play arrow with it. Safe to run again. Needs fontTools.
+U+25B6 has an emoji form, and HarmonyOS draws that form from its system font when this font is not loaded (as in the public
+Previewer). U+25BA is the same triangle without one, so design/Typography.ets draws the play arrow with it. Safe to run again. Needs fontTools.
 
 usage: add-play-glyph.py
 """

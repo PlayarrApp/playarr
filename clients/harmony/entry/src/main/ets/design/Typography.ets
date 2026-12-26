@@ -61,9 +61,10 @@ export function arrowFont(weight: number): string {
  * exactly them. They get that font alone: behind Nunito in a family list the Previewer picks its own emoji and symbol fonts instead. */
 const GLYPH_SUBSET: string = '\u21E9\u25B6\u25CB\u2637\u2713';
 
-/** The text to draw for a glyph: U+25B6 has an emoji form, which the system font wins with even against PlayarrGlyphs and with
- * U+FE0E (text presentation). U+25BA is the same triangle without an emoji form; PlayarrGlyphs maps it to the U+25B6 outline
- * (tools/add-play-glyph.py). */
+/** The text to draw for a glyph: U+25B6 has an emoji form, which the system font draws, even with U+FE0E (text presentation),
+ * whenever PlayarrGlyphs is not loaded. U+25BA is the same triangle without an emoji form; PlayarrGlyphs maps it to the U+25B6
+ * outline (tools/add-play-glyph.py). The public Previewer registers none of the app's fonts ("Failed to register typeface" in its
+ * log), so its captures show the system font's smaller U+25BA and system text, not these outlines. */
 export function glyphText(glyph: string): string {
   return glyph === '\u25B6' ? '\u25BA' : glyph;
 }
