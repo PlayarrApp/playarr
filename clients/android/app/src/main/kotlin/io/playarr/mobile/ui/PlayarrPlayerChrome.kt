@@ -106,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.playarr.mobile.cast.PlayarrCastConnectionState
 import io.playarr.mobile.cast.PlayarrCastRoute
+import io.playarr.shared.designsystem.theme.PlayarrWebPalette
 import io.playarr.shared.player.PlaybackState
 import kotlinx.coroutines.delay
 
@@ -1325,8 +1326,11 @@ internal fun PlayarrTelevisionControlBar(
     }
 }
 
+/** The queue panel and the end card are dark in both themes, so their accent and row colours never follow the page theme. */
+internal val PlayerSurfacePalette = PlayarrWebPalette.Dark
+
 @Composable
-private fun PlayarrPlayerPlaylistPanel(
+internal fun PlayarrPlayerPlaylistPanel(
     queue: PlayarrPlaybackQueue,
     serverUrl: String,
     accessToken: String?,
@@ -1351,7 +1355,7 @@ private fun PlayarrPlayerPlaylistPanel(
                 Column(Modifier.weight(1f)) {
                     Text(
                         playarrString(PlayarrString.PlayerUpNext).uppercase(LocalPlayarrLanguage.current.locale),
-                        color = WebAccent,
+                        color = PlayerSurfacePalette.accent,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
@@ -1392,7 +1396,7 @@ private fun PlayarrPlayerPlaylistPanel(
                     }
                     Surface(
                         onClick = { onSelect(index) },
-                        color = if (active) WebSurfaceSoft else Color.Transparent,
+                        color = if (active) PlayerSurfacePalette.surfaceSoft else Color.Transparent,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     ) {
@@ -1433,7 +1437,7 @@ private fun PlayarrPlayerPlaylistPanel(
                                         item.music -> playarrString(PlayarrString.PlayerTrackLabel)
                                         else -> playarrString(PlayarrString.PlayerMovieLabel)
                                     },
-                                    color = if (active) WebAccent else Color.White.copy(alpha = 0.54f),
+                                    color = if (active) PlayerSurfacePalette.accent else Color.White.copy(alpha = 0.54f),
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                 )
