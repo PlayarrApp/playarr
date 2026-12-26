@@ -641,12 +641,31 @@ pub async fn apply_accounts_response(
                     outcome.conflicts_logged += 1;
                     continue;
                 };
+                let relayed_at = policy_repo.relayed_updated_at(row.policy.id).await?;
+                if relayed_at.is_some_and(|at| row.updated_at <= at) {
+                    // A newer relayed copy was already applied; plain LWW.
+                    conflict_log_repo
+                        .create(&conflict_log(
+                            "policy",
+                            row.policy.id,
+                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                            peer_node_id,
+                            serde_json::to_string(row)?,
+                            false,
+                        ))
+                        .await?;
+                    outcome.conflicts_logged += 1;
+                    continue;
+                }
                 let merged = merge_non_privileged_policy_fields(&local_policy, &row.policy);
                 let apply_result = policy_repo
                     .apply_synced(&merged, partial_apply_metadata(&local_meta, row.deleted_at))
                     .await;
                 match apply_result {
                     Ok(()) => {
+                        policy_repo
+                            .set_relayed_updated_at(row.policy.id, row.updated_at)
+                            .await?;
                         outcome.policies_applied += 1;
                         conflict_log_repo
                             .create(&conflict_log(
@@ -774,12 +793,31 @@ pub async fn apply_accounts_response(
                     outcome.conflicts_logged += 1;
                     continue;
                 };
+                let relayed_at = user_repo.relayed_updated_at(row.user.id).await?;
+                if relayed_at.is_some_and(|at| row.updated_at <= at) {
+                    // A newer relayed copy was already applied; plain LWW.
+                    conflict_log_repo
+                        .create(&conflict_log(
+                            "user",
+                            row.user.id,
+                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                            peer_node_id,
+                            serde_json::to_string(row)?,
+                            false,
+                        ))
+                        .await?;
+                    outcome.conflicts_logged += 1;
+                    continue;
+                }
                 let merged = merge_non_privileged_user_fields(&local_user, &row.user);
                 let apply_result = user_repo
                     .apply_synced(&merged, partial_apply_metadata(&local_meta, row.deleted_at))
                     .await;
                 match apply_result {
                     Ok(()) => {
+                        user_repo
+                            .set_relayed_updated_at(row.user.id, row.updated_at)
+                            .await?;
                         outcome.users_applied += 1;
                         conflict_log_repo
                             .create(&conflict_log(
@@ -2440,6 +2478,126 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert!(meta.deleted_at.is_some());
+        }
+    }
+
+    /// Peers relay different versions of one policy: the older copy must not
+    /// loosen a restriction that the newer copy tightened.
+    #[tokio::test]
+    async fn an_older_relayed_policy_does_not_replace_a_newer_relayed_one() {
+        let harness = harness().await;
+        let origin = Uuid::new_v4();
+        let start = Utc::now().trunc_subsecs(3) - Duration::minutes(10);
+        let mut policy = sample_policy(Uuid::new_v4());
+        harness
+            .policy_repo
+            .apply_synced(
+                &policy,
+                SyncMetadata {
+                    updated_at: start,
+                    origin_peer_id: Some(origin),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // (sender, minutes after start, tag in the row, tag expected afterwards)
+        let relay = Uuid::new_v4();
+        for (sender, minutes, sent, expected) in [
+            (relay, 5, "strict", "strict"),
+            (Uuid::new_v4(), 2, "loose", "strict"),
+            (relay, 6, "newer", "newer"),
+            (origin, 6, "origin", "origin"),
+        ] {
+            policy.blocked_tags = vec![sent.to_string()];
+            apply_accounts_response(
+                AccountsResponse {
+                    policies: vec![PolicySyncRow {
+                        policy: policy.clone(),
+                        updated_at: start + Duration::minutes(minutes),
+                        origin_peer_id: Some(origin),
+                        deleted_at: None,
+                    }],
+                    users: vec![],
+                    server_time: "cursor".to_string(),
+                },
+                sender,
+                Uuid::new_v4(),
+                &harness.user_repo,
+                &harness.policy_repo,
+                &harness.sync_state_repo,
+                &harness.conflict_log_repo,
+            )
+            .await
+            .unwrap();
+            let stored = harness
+                .policy_repo
+                .find_by_id(policy.id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(stored.blocked_tags, vec![expected.to_string()]);
+        }
+    }
+
+    /// An account deleted on its origin after a peer copied it is reported to
+    /// that peer's next incremental pull, and the peer deletes its copy.
+    #[tokio::test]
+    async fn a_deletion_on_the_origin_reaches_a_peer_that_holds_the_row() {
+        let origin = harness().await;
+        let peer = harness().await;
+        let origin_id = Uuid::new_v4();
+        let policy_id = seed_policy(&origin.pool).await;
+        let user = sample_user(Uuid::new_v4(), policy_id);
+        origin.user_repo.upsert(&user).await.unwrap();
+
+        let mut since = None;
+        for deleted in [false, true] {
+            if deleted {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                origin.user_repo.delete(user.id).await.unwrap();
+                origin.policy_repo.delete(policy_id).await.unwrap();
+            }
+            let users = origin.user_repo.list_updated_since(since).await.unwrap();
+            let policies = origin.policy_repo.list_updated_since(since).await.unwrap();
+            assert_eq!((users.len(), policies.len()), (1, 1));
+            since = Some(users[0].1.updated_at.max(policies[0].1.updated_at));
+            apply_accounts_response(
+                AccountsResponse {
+                    policies: policies
+                        .into_iter()
+                        .map(|(policy, meta)| PolicySyncRow {
+                            policy,
+                            updated_at: meta.updated_at,
+                            origin_peer_id: meta.origin_peer_id,
+                            deleted_at: meta.deleted_at,
+                        })
+                        .collect(),
+                    users: users
+                        .into_iter()
+                        .map(|(user, meta)| UserSyncRow {
+                            user,
+                            updated_at: meta.updated_at,
+                            origin_peer_id: meta.origin_peer_id,
+                            deleted_at: meta.deleted_at,
+                        })
+                        .collect(),
+                    server_time: "cursor".to_string(),
+                },
+                origin_id,
+                Uuid::new_v4(),
+                &peer.user_repo,
+                &peer.policy_repo,
+                &peer.sync_state_repo,
+                &peer.conflict_log_repo,
+            )
+            .await
+            .unwrap();
+            let user_found = peer.user_repo.find_by_id(user.id).await.unwrap();
+            let policy_found = peer.policy_repo.find_by_id(policy_id).await.unwrap();
+            assert_eq!(user_found.is_none(), deleted);
+            assert_eq!(policy_found.is_none(), deleted);
         }
     }
 

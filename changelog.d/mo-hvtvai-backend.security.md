@@ -1,1 +1,4 @@
 - Peer request nonces are now remembered until the signed timestamp expires, so a request from a server with a fast clock cannot be replayed (mo-hvtvai, 17.10974).
+- Deleting a user or a policy now reaches the other servers of a peer group. The deletion did not change the row's update time, so peers kept a working copy of the account.
+- An older copy of a policy that a peer relays can no longer replace a newer relayed copy and loosen its content restrictions.
+- The device-pairing rate limit counts an IPv6 client by its /64 network, so rotating addresses no longer resets it.

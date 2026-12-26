@@ -60,6 +60,11 @@ pub trait PolicyRepo: Send + Sync {
     /// apply_synced`'s doc comment for the full rationale, identical here.
     async fn apply_synced(&self, policy: &Policy, metadata: SyncMetadata) -> Result<(), DbError>;
 
+    /// See `UserRepo::relayed_updated_at`.
+    async fn relayed_updated_at(&self, id: Uuid) -> Result<Option<DateTime<Utc>>, DbError>;
+
+    async fn set_relayed_updated_at(&self, id: Uuid, at: DateTime<Utc>) -> Result<(), DbError>;
+
     /// Every row whose `updated_at` is strictly greater than `since` (every
     /// row, oldest first, when `since` is `None`), paired with its
     /// [`SyncMetadata`] -- see `crate::repo::user::UserRepo::
@@ -239,9 +244,11 @@ impl PolicyRepo for SqlxPolicyRepo {
         // see `SqlxUserRepo::delete`'s doc comment for the full rationale,
         // including why `AND deleted_at IS NULL` keeps a double-delete
         // returning `NotFound` exactly like the hard delete this replaced.
-        let sql = "UPDATE policies SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL";
+        let sql = "UPDATE policies SET updated_at = ?, deleted_at = ? WHERE id = ? AND deleted_at IS NULL";
+        let deleted_at = format_datetime(chrono::Utc::now());
         let result = sqlx::query(sql)
-            .bind(format_datetime(chrono::Utc::now()))
+            .bind(deleted_at.as_str())
+            .bind(deleted_at.as_str())
             .bind(id.to_string())
             .execute(&self.pool)
             .await?;
@@ -292,6 +299,24 @@ impl PolicyRepo for SqlxPolicyRepo {
             })
         })
         .transpose()
+    }
+
+    async fn relayed_updated_at(&self, id: Uuid) -> Result<Option<DateTime<Utc>>, DbError> {
+        let sql = "SELECT relayed_updated_at FROM policies WHERE id = ?";
+        let value: Option<Option<String>> = sqlx::query_scalar(sql)
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        value.flatten().as_deref().map(parse_datetime).transpose()
+    }
+
+    async fn set_relayed_updated_at(&self, id: Uuid, at: DateTime<Utc>) -> Result<(), DbError> {
+        sqlx::query("UPDATE policies SET relayed_updated_at = ? WHERE id = ?")
+            .bind(format_datetime(at))
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     async fn apply_synced(&self, policy: &Policy, metadata: SyncMetadata) -> Result<(), DbError> {

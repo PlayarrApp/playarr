@@ -114,6 +114,12 @@ pub trait UserRepo: Send + Sync {
     /// comparison and unconditionally overwrites.
     async fn apply_synced(&self, user: &User, metadata: SyncMetadata) -> Result<(), DbError>;
 
+    /// The newest relayed (non-origin) version applied to this row in part,
+    /// if any. Kept apart from `updated_at`, which stays the origin's version.
+    async fn relayed_updated_at(&self, id: Uuid) -> Result<Option<DateTime<Utc>>, DbError>;
+
+    async fn set_relayed_updated_at(&self, id: Uuid, at: DateTime<Utc>) -> Result<(), DbError>;
+
     /// Every row whose `updated_at` is strictly greater than `since` (every
     /// row, oldest first, when `since` is `None`), paired with its
     /// [`SyncMetadata`] -- the read behind `GET /api/v1/peer/accounts?since=`
@@ -300,9 +306,14 @@ impl UserRepo for SqlxUserRepo {
         // `AND deleted_at IS NULL` makes a double-delete behave exactly
         // like the hard delete this replaced (`NotFound` the second time),
         // rather than silently re-stamping `deleted_at` with a later time.
-        let sql = "UPDATE users SET deleted_at = ?, username = username || ? WHERE id = ? AND deleted_at IS NULL";
+        // `updated_at` moves too: peers pull rows by it and reject a row
+        // that is not newer than their own copy.
+        let sql = "UPDATE users SET updated_at = ?, deleted_at = ?, username = username || ? \
+                 WHERE id = ? AND deleted_at IS NULL";
+        let deleted_at = format_datetime(chrono::Utc::now());
         let result = sqlx::query(sql)
-            .bind(format_datetime(chrono::Utc::now()))
+            .bind(deleted_at.as_str())
+            .bind(deleted_at.as_str())
             .bind(tombstone_suffix(id))
             .bind(id.to_string())
             .execute(&self.pool)
@@ -350,6 +361,24 @@ impl UserRepo for SqlxUserRepo {
             })
         })
         .transpose()
+    }
+
+    async fn relayed_updated_at(&self, id: Uuid) -> Result<Option<DateTime<Utc>>, DbError> {
+        let sql = "SELECT relayed_updated_at FROM users WHERE id = ?";
+        let value: Option<Option<String>> = sqlx::query_scalar(sql)
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        value.flatten().as_deref().map(parse_datetime).transpose()
+    }
+
+    async fn set_relayed_updated_at(&self, id: Uuid, at: DateTime<Utc>) -> Result<(), DbError> {
+        sqlx::query("UPDATE users SET relayed_updated_at = ? WHERE id = ?")
+            .bind(format_datetime(at))
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     async fn apply_synced(&self, user: &User, metadata: SyncMetadata) -> Result<(), DbError> {

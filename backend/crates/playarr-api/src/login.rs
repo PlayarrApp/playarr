@@ -227,13 +227,36 @@ fn resolve_login_source_ip(
 /// The client address for per-IP limits on unauthenticated routes: the
 /// right-most untrusted hop when the peer is a trusted proxy, otherwise the
 /// peer itself. Unlike a trusted-network login, it never rejects a request.
+/// IPv6 addresses are reduced to their /64, the smallest block one client is
+/// normally given, so rotating addresses inside it does not reset the limit.
 pub(crate) fn rate_limit_client_ip(
     remote_ip: IpAddr,
     headers: &HeaderMap,
     trusted_proxies: &[IpNet],
 ) -> IpAddr {
-    resolve_login_source_ip(&AuthMode::FullAccount, remote_ip, headers, trusted_proxies)
+    let ip = resolve_login_source_ip(&AuthMode::FullAccount, remote_ip, headers, trusted_proxies)
         .unwrap_or(remote_ip)
+        .to_canonical();
+    match ip {
+        IpAddr::V4(_) => ip,
+        IpAddr::V6(v6) => IpAddr::V6(std::net::Ipv6Addr::from_bits(
+            v6.to_bits() & (u128::MAX << 64),
+        )),
+    }
+}
+
+#[cfg(test)]
+mod rate_limit_client_ip_tests {
+    use super::*;
+
+    #[test]
+    fn ipv6_clients_share_a_limit_per_64_and_mapped_ipv4_is_unwrapped() {
+        let key = |ip: &str| rate_limit_client_ip(ip.parse().unwrap(), &HeaderMap::new(), &[]);
+        assert_eq!(key("2001:db8:0:1::1"), key("2001:db8:0:1:ffff::2"));
+        assert_ne!(key("2001:db8:0:1::1"), key("2001:db8:0:2::1"));
+        assert_eq!(key("::ffff:203.0.113.10"), key("203.0.113.10"));
+        assert_ne!(key("203.0.113.10"), key("203.0.113.11"));
+    }
 }
 
 #[utoipa::path(
