@@ -21,7 +21,9 @@
  *   once, then replays the request once with the new token -- capped at
  *   `MAX_REFRESH_RETRY_ATTEMPTS` (2) TOTAL attempts for a single call (the
  *   original attempt, plus at most one refreshed replay; brief section 4.5,
- *   "cap 401-retries at 2", and `core/RefreshPolicy.ts`).
+ *   "cap 401-retries at 2", and `core/RefreshPolicy.ts`). A 401 that
+ *   arrives after a sign-out or profile switch is never refreshed or
+ *   replayed: the request belongs to the session that sent it.
  * - NEVER throws, and never leaves a rejected promise for a caller to also
  *   catch -- every method resolves to an `ApiResult<T>` (`net/ApiResult.ets`).
  *
@@ -73,10 +75,14 @@ import {
  * token, no active server reachable, ...) -- in which case
  * `PlayarrClient` gives up on the retry and surfaces the original 401
  * rather than looping.
+ *
+ * `getSessionGeneration` changes whenever the token starts to belong to a
+ * different session (sign-out, new sign-in), but not when it is refreshed.
  */
 export interface AccessTokenProvider {
   getAccessToken(): string | null;
   refreshAccessToken(): Promise<boolean>;
+  getSessionGeneration(): number;
 }
 
 /**
@@ -187,6 +193,7 @@ export class PlayarrClient {
       return this.networkFailure<T>('unknown', asError.message);
     }
 
+    const generation = this.tokenProvider.getSessionGeneration();
     let attempt = 0;
     while (true) {
       attempt = attempt + 1;
@@ -203,9 +210,13 @@ export class PlayarrClient {
         return this.decodeOk<T>(response);
       }
 
-      if (response.status === 401 && attempt < MAX_REFRESH_RETRY_ATTEMPTS) {
+      if (
+        response.status === 401 &&
+        attempt < MAX_REFRESH_RETRY_ATTEMPTS &&
+        generation === this.tokenProvider.getSessionGeneration()
+      ) {
         const refreshed = await this.tokenProvider.refreshAccessToken();
-        if (refreshed) {
+        if (refreshed && generation === this.tokenProvider.getSessionGeneration()) {
           continue;
         }
       }
