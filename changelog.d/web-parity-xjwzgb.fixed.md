@@ -1,3 +1,0 @@
-- Web: the player's audio menu no longer repeats the language, codec and channels of an untitled track ("English · AAC · Mono" instead of "English · eng · AAC 1.0 · AAC · Mono").
-- Web and TV: a held Left or Right key on a slow device no longer leaves the focused card off screen when the key repeats run past the end of a Home rail.
-- Web and TV: page transitions play to the end on a slow device instead of a jump to the finished page partway. Back also animates when you press it while the forward transition still plays.
