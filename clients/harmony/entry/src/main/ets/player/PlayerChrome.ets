@@ -956,7 +956,8 @@ export struct PlayerChrome {
       this.phoneButton('Subtitles: Off', $r('app.media.player_subtitles'), 20, this.onOpenTracks, false, 250, 674)
       this.phoneButton('Playlist: 1 item', $r('app.media.player_queue'), 20, (): void => {}, false, 296, 674)
       // web phone: the button is 44 wide with no padding; its content (a 22 wide HD glyph, 8.8 gap, the label at its widest word) is wider
-      // and overflows centred, the label wrapping to one word a line
+      // and overflows centred, the label wrapping to one word a line. ArkUI breaks inside a word that is wider than its box, so the
+      // label is a little wider than the web's 40.31 ("Original" on one line)
       Stack({ alignContent: Alignment.Center }) {
         Row({ space: 8.8 }) {
           Text('HD').fontFamily(nunitoAt(700, 7.68)).fontSize(7.68).lineHeight(webLineHeight(7.68)).halfLeading(true).fontWeight(FontWeight.Bold)
@@ -964,9 +965,9 @@ export struct PlayerChrome {
             .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(22).textAlign(TextAlign.Center)
           Text(this.qualityLabel).fontFamily(nunitoAt(700, 10.56)).fontSize(10.56).lineHeight(webLineHeight(10.56)).halfLeading(true).fontWeight(FontWeight.Bold)
             .letterSpacing(0.1056) // web: .player-quality-button letter-spacing 0.01em
-            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(40.31).maxLines(3).textAlign(TextAlign.Center)
+            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(44).maxLines(3).textAlign(TextAlign.Center)
         }
-        .width(71.11)
+        .width(74.8)
       }
       .width(44)
       .height(44)
