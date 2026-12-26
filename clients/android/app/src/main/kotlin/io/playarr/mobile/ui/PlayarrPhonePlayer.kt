@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import io.playarr.shared.designsystem.page.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -188,6 +189,19 @@ internal fun BoxScope.PhonePlayerOverlay(
     playlistOpen: Boolean = false,
 ) {
     val context = LocalContext.current
+    // The light theme has dark system bar icons; over the black player they stay white.
+    DisposableEffect(context) {
+        val window = (context as? Activity)?.window
+        val bars = window?.let { WindowCompat.getInsetsController(it, it.decorView) }
+        val darkStatusIcons = bars?.isAppearanceLightStatusBars ?: false
+        val darkNavigationIcons = bars?.isAppearanceLightNavigationBars ?: false
+        bars?.isAppearanceLightStatusBars = false
+        bars?.isAppearanceLightNavigationBars = false
+        onDispose {
+            bars?.isAppearanceLightStatusBars = darkStatusIcons
+            bars?.isAppearanceLightNavigationBars = darkNavigationIcons
+        }
+    }
     val topInset = webPhoneInsets().asPaddingValues().calculateTopPadding()
     val bottomInset = playerBottomInset()
     var fullscreen by remember { mutableStateOf(false) }

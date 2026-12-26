@@ -255,6 +255,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val display = rememberPlayarrDisplayPreferences(this)
             setPlayarrWebPalette(display.darkTheme)
+            if (!isTelevision) {
+                // The bars are transparent over the page, so their icons follow the app's theme, not the system's.
+                androidx.compose.runtime.LaunchedEffect(display.darkTheme) {
+                    val bars = if (display.darkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                }
+            }
             io.playarr.mobile.ui.setPlayarrWebFont(true)
             PlayarrTheme(display.darkTheme, io.playarr.mobile.ui.webFontFamily ?: androidx.compose.ui.text.font.FontFamily.Default) {
                 CompositionLocalProvider(

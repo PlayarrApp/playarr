@@ -1,0 +1,1 @@
+- Android phone and tablet: the status bar clock and icons are dark in the light theme. They were white on the light page.
