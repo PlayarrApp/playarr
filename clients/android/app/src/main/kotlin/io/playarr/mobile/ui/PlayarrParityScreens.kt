@@ -30,6 +30,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -4879,12 +4880,37 @@ private const val PHONE_SETTINGS_TITLE_CSS = 18.4f
 private const val PHONE_SETTINGS_SMALL_CSS = 15.776f
 private const val PHONE_SETTINGS_COPY_CSS = PHONE_SETTINGS_TITLE_CSS + 4f + PHONE_SETTINGS_SMALL_CSS
 
+/** The phone page header's visible bottom under the status bar: 2 px top, 44 px Back. */
+private val PhoneHeaderClear = 46.dp
+
+/**
+ * Web `[data-fade-clear]`: a list that scrolls under the page header is hidden down to the header's bottom edge, then fades in; the fade
+ * grows over the first 48 px of scroll.
+ */
+private fun Modifier.clippedUnderPhoneHeader(state: androidx.compose.foundation.lazy.LazyListState, page: Color): Modifier = drawWithContent {
+    drawContent()
+    val scrolled = if (state.firstVisibleItemIndex > 0) Float.MAX_VALUE else state.firstVisibleItemScrollOffset.toFloat()
+    if (scrolled <= 3.dp.toPx()) return@drawWithContent
+    val clear = PhoneHeaderClear.toPx()
+    val fade = 48.dp.toPx() * (scrolled / 48.dp.toPx()).coerceAtMost(1f)
+    drawRect(page, size = androidx.compose.ui.geometry.Size(size.width, clear))
+    drawRect(
+        androidx.compose.ui.graphics.Brush.verticalGradient(
+            0f to page, 0.25f to page.copy(alpha = 0.844f), 0.5f to page.copy(alpha = 0.5f), 0.75f to page.copy(alpha = 0.156f), 1f to page.copy(alpha = 0f),
+            startY = clear, endY = clear + fade,
+        ),
+        topLeft = androidx.compose.ui.geometry.Offset(0f, clear), size = androidx.compose.ui.geometry.Size(size.width, fade),
+    )
+}
+
 /** Web mobile `.settings-options-list`: numbered rows 88 px tall, the first one drawn selected. */
 @Composable
 private fun PhoneSettingsIndex(isAdmin: Boolean, onOpen: (SettingsSection) -> Unit) {
     Box(Modifier.fillMaxSize().background(WebSurface)) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         androidx.compose.foundation.lazy.LazyColumn(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars),
+            state = listState,
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).clippedUnderPhoneHeader(listState, WebSurface),
             contentPadding = PaddingValues(start = rememberWebSpan(0f, 16f), end = rememberWebSpan(374f, 390f), top = rememberWebSpan(0f, 84f), bottom = 116.dp),
         ) {
             itemsIndexed(phoneSettingsIndex.filter { isAdmin || it.first != SettingsSection.RequestLatency }, key = { _, row -> row.first.name }) { index, (candidate, description) ->

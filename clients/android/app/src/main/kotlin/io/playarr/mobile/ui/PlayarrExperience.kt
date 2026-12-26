@@ -7079,8 +7079,8 @@ private fun PhoneVideoDetailBody(
                         }
                     }
                 }
-                if (credits.cast.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) { DetailCreditsRail(credits.cast) }
-                if (similarWorks.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) { SimilarWorksRail(similarWorks, serverUrl, accessToken, onOpenWork) }
+                if (credits.cast.isNotEmpty()) Box(Modifier.padding(vertical = 16.dp)) { DetailCreditsRail(credits.cast, pageInset = 16.dp) }
+                if (similarWorks.isNotEmpty()) Box(Modifier.padding(vertical = 16.dp)) { SimilarWorksRail(similarWorks, serverUrl, accessToken, onOpenWork, pageInset = 16.dp) }
             }
         }
     }
@@ -8453,8 +8453,9 @@ private fun WebEpisodeCard(
     }
 }
 
+/** [pageInset]: the phone page gutter; the row then scrolls to the screen edges, as web's `.tv-media-track-scroll` does. */
 @Composable
-private fun DetailCreditsRail(credits: List<CreditResponse>, television: Boolean = false) {
+private fun DetailCreditsRail(credits: List<CreditResponse>, television: Boolean = false, pageInset: Dp = 0.dp) {
     if (television) {
         // Web `.tv-cast-track`: 152 dp cards 25 dp apart under the track heading, 103 dp headshots, 36 dp further below the chapters track.
         Box(Modifier.padding(top = 36.dp)) {
@@ -8465,8 +8466,8 @@ private fun DetailCreditsRail(credits: List<CreditResponse>, television: Boolean
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(playarrString(PlayarrString.DetailCast), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+        Text(playarrString(PlayarrString.DetailCast), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = pageInset))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pageInset, vertical = 4.dp)) {
             items(credits, key = CreditResponse::id) { credit ->
                 DetailCreditCard(credit, 104.dp, 78.dp)
             }
@@ -8523,13 +8524,15 @@ private fun SimilarWorksRail(
     /** Television: the detail page's D-pad rails, with this rail at [railIndex]. */
     rails: TvRails? = null,
     railIndex: Int = 0,
+    /** The phone page gutter; the row then scrolls to the screen edges, as web's `.tv-media-track-scroll` does. */
+    pageInset: Dp = 0.dp,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(playarrString(PlayarrString.DetailSimilarTitles), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text(playarrString(PlayarrString.DetailSimilarTitles), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = pageInset))
         LazyRow(
             state = rails?.rowState(railIndex) ?: androidx.compose.foundation.lazy.rememberLazyListState(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(start = 4.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+            contentPadding = PaddingValues(start = maxOf(pageInset, 4.dp), top = 4.dp, end = maxOf(pageInset, 4.dp), bottom = 4.dp),
         ) {
             itemsIndexed(works, key = { _, work -> work.id }) { index, work ->
                 var tileFocused by remember { mutableStateOf(false) }
