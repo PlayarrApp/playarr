@@ -192,20 +192,24 @@ class PlayarrTvNavigationUiTest {
     }
 
     /** Movies and Series: three columns, seven titles. */
-    private fun setGrid(onRight: () -> Unit, onLeft: () -> Unit) {
+    private fun setGrid(viewportHeightDp: Int? = null, onRight: () -> Unit, onLeft: () -> Unit) {
         val works = (0 until 7).map { work("g$it") }
         compose.setContent {
             val scope = rememberCoroutineScope()
             val grid = remember { TvGrid(scope) }
             grid.onLeftEdge = { onLeft(); true }
             grid.onRightEdge = { onRight(); true }
-            LibraryResults(
-                works = works, viewMode = LibraryViewMode.Screen, artworkSize = LibraryArtworkSize.Medium,
-                serverUrl = "http://localhost", accessToken = null, isTelevision = true, selectedId = focused,
-                progressByWork = emptyMap(), progressLoaded = true,
-                onSelected = { focused = it.id }, onOpen = {}, onContext = {},
-                grid = grid, gridState = rememberLazyGridState(),
-            )
+            val device = androidx.compose.ui.platform.LocalConfiguration.current
+            val viewport = remember(device) { android.content.res.Configuration(device).apply { viewportHeightDp?.let { screenHeightDp = it } } }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides viewport) {
+                LibraryResults(
+                    works = works, viewMode = LibraryViewMode.Screen, artworkSize = LibraryArtworkSize.Medium,
+                    serverUrl = "http://localhost", accessToken = null, isTelevision = true, selectedId = focused,
+                    progressByWork = emptyMap(), progressLoaded = true,
+                    onSelected = { focused = it.id }, onOpen = {}, onContext = {},
+                    grid = grid, gridState = rememberLazyGridState(),
+                )
+            }
             LaunchedEffect(Unit) { grid.focus(0, 0) }
         }
         compose.waitUntil(10_000) { focused.isNotEmpty() }
@@ -226,6 +230,14 @@ class PlayarrTvNavigationUiTest {
         assertEquals(listOf("g3", "g0"), press(Key.DirectionUp.keyCode, Key.DirectionUp.keyCode))
         press(Key.DirectionLeft.keyCode)
         assertEquals(1, left)
+    }
+
+    /** A viewport where web's rail top is less than the header crashed the grid with "Padding must be non-negative". */
+    @Test
+    fun libraryGridOpensOnAShortViewport() {
+        setGrid(viewportHeightDp = 720, onRight = {}, onLeft = {})
+        assertEquals("g0", focused)
+        assertEquals(listOf("g1"), press(Key.DirectionRight.keyCode))
     }
 
     private fun episode(id: String, number: Int) = EpisodeDetail(

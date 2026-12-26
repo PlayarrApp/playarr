@@ -20,6 +20,13 @@ internal fun webVu(minCss: Float, percent: Float, maxCss: Float): Dp {
     return ((percent * viewportHeightCss / 100f).coerceIn(minCss, maxCss) / scale).dp
 }
 
+/** A configuration size in dp at [densityDpi], converted to the television canvas's 160 dpi (0 is Android's "undefined"). */
+internal fun tvCanvasDp(sizeDp: Int, densityDpi: Int): Int =
+    if (sizeDp <= 0 || densityDpi <= 0) sizeDp else Math.round(sizeDp * densityDpi / 160f)
+
+/** Top padding of the library grid: web's `--library-rail-top` less the header, never negative (a 720p viewport's 128 px is less than the header). */
+internal fun tvLibraryGridTop(railTop: Dp, header: Dp = 140.dp): Dp = (railTop - header).coerceAtLeast(0.dp)
+
 /** Web MultiSelect list cap: `min(260px, 34vh)`, converted back to stage dp. */
 internal fun webMultiSelectMaxHeight(viewportHeightCss: Float, stageScale: Float): Dp =
     (minOf(260f, viewportHeightCss * 0.34f) / stageScale).dp

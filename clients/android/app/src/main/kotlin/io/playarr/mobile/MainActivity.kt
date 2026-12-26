@@ -39,6 +39,7 @@ import io.playarr.mobile.ui.LocalPlayarrDisplayPreferences
 import io.playarr.mobile.ui.PlayarrApp
 import io.playarr.mobile.ui.rememberPlayarrDisplayPreferences
 import io.playarr.mobile.ui.setPlayarrWebPalette
+import io.playarr.mobile.ui.tvCanvasDp
 import io.playarr.shared.designsystem.theme.LocalPlayarrWebPalette
 import io.playarr.shared.designsystem.theme.PlayarrWebTheme
 import io.playarr.mobile.update.AppUpdateEffect
@@ -55,6 +56,11 @@ class MainActivity : ComponentActivity() {
             // A 160 dpi activity context keeps native Compose geometry at
             // the same physical pixel scale without changing phone/tablet
             // density or using a WebView.
+            // The dp sizes must follow, or every viewport token is computed for a 960x540 screen.
+            val from = configuration.densityDpi
+            configuration.screenWidthDp = tvCanvasDp(configuration.screenWidthDp, from)
+            configuration.screenHeightDp = tvCanvasDp(configuration.screenHeightDp, from)
+            configuration.smallestScreenWidthDp = tvCanvasDp(configuration.smallestScreenWidthDp, from)
             configuration.densityDpi = DisplayMetrics.DENSITY_DEFAULT
         }
         super.attachBaseContext(newBase.createConfigurationContext(configuration))
