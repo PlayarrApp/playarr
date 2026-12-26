@@ -4147,7 +4147,7 @@ internal fun LibraryResults(
     if (grid != null) {
         grid.gridState = gridState
         grid.count = works.size
-        grid.fixedColumns = fixedColumns?.takeIf { viewMode == LibraryViewMode.Screen || viewMode == LibraryViewMode.Cover }
+        grid.fixedColumns = if (viewMode == LibraryViewMode.List) 1 else fixedColumns?.takeIf { viewMode == LibraryViewMode.Screen || viewMode == LibraryViewMode.Cover }
     }
     val landscapeWidth = when (artworkSize) {
         LibraryArtworkSize.Small -> if (isTelevision) 150.dp else 132.dp
@@ -4226,24 +4226,16 @@ internal fun LibraryResults(
             }
         }
         }
-        LibraryViewMode.List -> LazyColumn(
+        // Web's list is the title grid with one column, so it shares the grid's scroll state and D-pad rules.
+        LibraryViewMode.List -> LazyVerticalGrid(
+            columns = GridCells.Fixed(1),
+            state = gridState,
             modifier = Modifier.fillMaxSize().then(if (isTelevision) Modifier.playarrEdgeFades(gridState.canScrollBackward, gridState.canScrollForward, androidx.compose.foundation.gestures.Orientation.Vertical) else Modifier),
             contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(works, key = Work::id) { work ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(WebSurfaceSoft.copy(alpha = 0.72f))
-                        .combinedClickable(onClick = { onSelected(work); onOpen(work) }, onLongClick = { onContext(work) }).padding(9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AuthenticatedArtwork(work, listOf(ImageKind.Backdrop, ImageKind.Poster), serverUrl, accessToken, ContentScale.Crop, Modifier.width(126.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        Text(work.title, color = WebInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(work.genres.take(2).joinToString(" · "), color = WebInkMuted, fontSize = 10.sp)
-                    }
-                    Text("›", color = WebInkMuted, fontSize = 22.sp)
-                }
+            itemsIndexed(works, key = { _, work -> work.id }) { index, work ->
+                LibraryListRow(work, serverUrl, accessToken, onSelected, onOpen, onContext, suppressFocusVisuals = suppressFocusedCardVisuals, modifier = if (grid != null) Modifier.tvGridItem(grid, index) else Modifier)
             }
         }
         LibraryViewMode.Cover -> LazyVerticalGrid(
@@ -4273,6 +4265,47 @@ internal fun LibraryResults(
                     LibraryCoverCard(work, serverUrl, accessToken, landscapeWidth * 0.84f, work.id == selectedId, onSelected, onOpen, onContext, showUnwatched = progressLoaded && shouldShowPlayarrUnwatchedDot(progressByWork[work.id], true), suppressFocusVisuals = suppressFocusedCardVisuals)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryListRow(
+    work: Work,
+    serverUrl: String,
+    accessToken: String?,
+    onSelected: (Work) -> Unit,
+    onOpen: (Work) -> Unit,
+    onContext: (Work) -> Unit,
+    suppressFocusVisuals: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val visualFocus = focused && !suppressFocusVisuals
+    Box(
+        modifier.fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onSelected(work) }
+            .combinedClickable(onClick = { onSelected(work); onOpen(work) }, onLongClick = { onContext(work) }),
+    ) {
+        // Focused media card: the grid's lift and art shadow, no ring and no fill (web `.is-list .tv-title-card:focus-visible`).
+        Row(
+            modifier = Modifier.fillMaxWidth().mediaCardLift(visualFocus, PlayarrCardMotions.Library)
+                .clip(RoundedCornerShape(12.dp)).background(WebSurfaceSoft.copy(alpha = 0.72f)).padding(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WebShadowedBox(
+                shadows = if (visualFocus) webCardFocusShadows else emptyList(),
+                shape = RoundedCornerShape(8.dp),
+                focusGlow = visualFocus,
+                modifier = Modifier.width(126.dp).aspectRatio(16f / 9f),
+            ) {
+                AuthenticatedArtwork(work, listOf(ImageKind.Backdrop, ImageKind.Poster), serverUrl, accessToken, ContentScale.Crop, Modifier.fillMaxSize())
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(work.title, color = WebInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(work.genres.take(2).joinToString(" · "), color = WebInkMuted, fontSize = 10.sp)
+            }
+            Text("›", color = WebInkMuted, fontSize = 22.sp)
         }
     }
 }

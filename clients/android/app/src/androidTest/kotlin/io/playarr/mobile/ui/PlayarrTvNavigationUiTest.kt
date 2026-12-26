@@ -201,7 +201,7 @@ class PlayarrTvNavigationUiTest {
     }
 
     /** Movies and Series: three columns, seven titles. */
-    private fun setGrid(viewportHeightDp: Int? = null, onRight: () -> Unit, onLeft: () -> Unit) {
+    private fun setGrid(viewportHeightDp: Int? = null, viewMode: LibraryViewMode = LibraryViewMode.Screen, onRight: () -> Unit, onLeft: () -> Unit) {
         val works = (0 until 7).map { work("g$it") }
         compose.setContent {
             val scope = rememberCoroutineScope()
@@ -213,7 +213,7 @@ class PlayarrTvNavigationUiTest {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides viewport) {
                 WithDisplayPreferences {
                     LibraryResults(
-                        works = works, viewMode = LibraryViewMode.Screen, artworkSize = LibraryArtworkSize.Medium,
+                        works = works, viewMode = viewMode, artworkSize = LibraryArtworkSize.Medium,
                         serverUrl = "http://localhost", accessToken = null, isTelevision = true, selectedId = focused,
                         progressByWork = emptyMap(), progressLoaded = true,
                         onSelected = { focused = it.id }, onOpen = {}, onContext = {},
@@ -244,6 +244,20 @@ class PlayarrTvNavigationUiTest {
     }
 
     /** A viewport where web's rail top is less than the header crashed the grid with "Padding must be non-negative". */
+    /** The list view is the same grid with one column: it takes the opening focus and DOWN moves row by row. */
+    @Test
+    fun libraryListOpensOnTheFirstRowAndFollowsTheGridRules() {
+        var right = 0
+        var left = 0
+        setGrid(viewMode = LibraryViewMode.List, onRight = { right += 1 }, onLeft = { left += 1 })
+        assertEquals("g0", focused)
+        assertEquals(listOf("g1", "g2"), press(Key.DirectionDown.keyCode, Key.DirectionDown.keyCode))
+        assertEquals("g1", press(Key.DirectionUp.keyCode).single())
+        press(Key.DirectionRight.keyCode)
+        press(Key.DirectionLeft.keyCode)
+        assertEquals(1 to 1, right to left)
+    }
+
     @Test
     fun libraryGridOpensOnAShortViewport() {
         setGrid(viewportHeightDp = 720, onRight = {}, onLeft = {})
