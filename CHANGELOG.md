@@ -13,6 +13,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fire TV keeps the resume point on every way out of the player: Back, another title or quality, a pending skip, a stalled stream, the app going to the background, a replay after the end, and a stream that recovers from an error. A save the network drops is kept on the device and sent later, stamped with the time it happened, so it never replaces newer progress from another device or reaches another profile. A title opens at the newest position, also when another device went further while the TV was offline. Playback no longer starts after you leave the player or while the app is in the background. (mo-62735g, 12.871)
+- Fire TV Home, library, search and detail pages show the new progress as soon as the player has saved it, without moving the focus you had. (mo-62735g, 12.871)
 - Align native player parity for reveal-only first input (Roku, Xbox, HarmonyOS), minimum 0.05 Mbps floor on Original bitrate labels (Roku, Xbox), and iOS `AVPictureInPictureController` layer/minimise wiring (mo-6lzw7n, 20.473).
 - Harden refresh-token rotation against apps killed mid-refresh (`mo-jksjfo`, `2.10080`):
   - **Roku**: verify both `refresh_token` and `access_token` read back from the registry in `SaveTokens` (returning a boolean) and persist before adopting the rotated pair in memory in `acceptTokenResponse`.
