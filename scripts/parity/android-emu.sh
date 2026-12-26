@@ -18,7 +18,8 @@ image=${PARITY_EMU_IMAGE:-$image}; serial=emulator-$port; name=parity_$dev
 home=${PARITY_EMU_HOME:-$HOME/.cache/playarr-parity-emu}; avd=$home/avd/$name.avd; pidfile=$home/$name.pid
 export ANDROID_AVD_HOME=$home/avd ANDROID_SERIAL=$serial
 
-running() { [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; }
+# The pid file outlives a killed container and its pid can be reused: the process must still be this AVD's emulator.
+running() { [ -f "$pidfile" ] && tr '\0' ' ' <"/proc/$(cat "$pidfile")/cmdline" 2>/dev/null | grep -q -- "-avd $name "; }
 stop() {
   running || { rm -f "$pidfile"; return 0; }
   timeout 20 adb shell sync >/dev/null 2>&1 || true # a kill right after an install loses the installed app
@@ -28,7 +29,15 @@ stop() {
   rm -f "$pidfile" "$avd"/*.lock
 }
 start() {
-  if running; then echo "android-emu: $serial already runs"; return 0; fi
+  : "${ANDROID_HOME:?android-emu: set ANDROID_HOME to an SDK with a system image}"
+  if running; then echo "android-emu: $serial already runs"; else launch; fi
+  wait_boot
+}
+launch() {
+  local n=0 # adb can list a stopped emulator for a few seconds
+  while [ "$(timeout 10 adb get-state 2>/dev/null)" = device ]; do
+    n=$((n + 1)); [ $n -lt 10 ] || { echo "android-emu: another emulator already uses $serial" >&2; exit 2; }; sleep 1
+  done
   [ -d "$ANDROID_HOME/$image" ] || { echo "android-emu: no system image at $ANDROID_HOME/$image" >&2; exit 2; }
   mkdir -p "$avd"
   printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android\n' "$avd" >"$home/avd/$name.ini"
@@ -61,16 +70,19 @@ INI
   nohup emulator -avd "$name" -port "$port" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
     -cores "${PARITY_EMU_CORES:-4}" -memory "${PARITY_EMU_RAM_MB:-3072}" >"$home/$name.log" 2>&1 </dev/null &
   echo $! >"$pidfile"
+  for _ in $(seq 20); do running && return 0; sleep 0.5; done # until the new process has replaced the shell
+}
+wait_boot() {
   for _ in $(seq 120); do
+    running || break
     if [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then
       # The emulator rounds an odd panel width up (719 becomes 720): pin the size the references use.
       adb shell wm size "${w}x$h" >/dev/null; adb shell wm density "$dpi" >/dev/null
       echo "android-emu: $serial booted"; return 0
     fi
-    running || break
     sleep 3
   done
-  echo "android-emu: $serial did not boot (log: $home/$name.log)" >&2; tail -n 20 "$home/$name.log" >&2; exit 1
+  echo "android-emu: $serial did not boot (log: $home/$name.log)" >&2; tail -n 20 "$home/$name.log" >&2; stop; exit 1
 }
 case $action in
   start) start ;;

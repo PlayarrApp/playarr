@@ -70,10 +70,11 @@ const clipSize = statSync(clip).size;
 const pristine = join(home, "pristine.db");
 for (const f of ["", "-wal", "-shm"]) rmSync(pristine + f, { force: true });
 const buildDir = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "playarr-parity-db-"));
-process.on("exit", () => rmSync(buildDir, { recursive: true, force: true }));
-for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) process.once(signal, () => process.exit(code));
+let boot;
+process.on("exit", () => { if (boot?.exitCode === null) boot.kill("SIGKILL"); rmSync(buildDir, { recursive: true, force: true }); });
+for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) process.once(signal, () => process.exit(code));
 const dbFile = join(buildDir, "pristine.db");
-const boot = spawn(serverBin, [], {
+boot = spawn(serverBin, [], {
   stdio: ["ignore", "ignore", "inherit"],
   env: { PATH: process.env.PATH, DATABASE_URL: `sqlite://${dbFile}?mode=rwc`, PLAYARR_HTTP_BIND_ADDR: `127.0.0.1:${cfg.PARITY_BUILD_PORT}`, PLAYARR_METRICS_BIND_ADDR: `127.0.0.1:${Number(cfg.PARITY_BUILD_PORT) + 1}`,
     PLAYARR_JWT_SECRET: "parity-static-build-only-secret-0123456789abcdef", PLAYARR_AUTH_MODE: "full-account", PLAYARR_STATIC: "1",

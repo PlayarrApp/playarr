@@ -22,14 +22,16 @@ screens=("$@"); [ ${#screens[@]} -gt 0 ] || screens=(home movies series music ca
 adb -s "$ANDROID_SERIAL" shell pm list packages io.playarr.mobile 2>/dev/null | grep -q 'package:io.playarr.mobile$' || { echo "io.playarr.mobile is not installed on $ANDROID_SERIAL: install the sideload debug APK and run signin.sh" >&2; exit 2; }
 eval "$(node "$here/../parity-config.mjs" --shell)"
 export PARITY_CLOCK
+failed=0
 for t in ${PARITY_THEMES:-Dark Light}; do
   d=$out/$(echo "$t" | tr A-Z a-z); rm -rf "$d"; mkdir -p "$d"
   # The swiftshader emulator leaks host memory per launch (emu-recycle.sh): capture in chunks of 5 screens and recycle in between.
   for ((i = 0; i < ${#screens[@]}; i += 5)); do
     "$here/emu-recycle.sh" "${PARITY_EMU_UNIT:-}" "$ANDROID_SERIAL" "${PARITY_EMU_MAX_GIB:-5}" || echo "emu-recycle failed, continuing"
-    "$cap" "$d" "$t" "${screens[@]:i:5}"
+    "$cap" "$d" "$t" "${screens[@]:i:5}" || failed=1
   done
 done
+[ "$failed" = 0 ] || { echo "some screens were not captured (see FAIL above): nothing is scored or published" >&2; exit 4; }
 mkdir -p "$out"
 python3 -I "$here/distinct.py" "$out" || { echo "two screens captured identically (wrong scene): fix the capture route" >&2; exit 3; }
 node "$here/score.mjs" "$legend/web" "$out" --json "$out/scores.json"

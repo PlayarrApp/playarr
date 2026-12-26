@@ -27,7 +27,7 @@ for m in re.finditer(r'content-desc=\"([^\"]*)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(
 shot() { sleep "${2:-5}"; adb shell dumpsys input_method | grep -q "mInputShown=true" && { adb shell input keyevent 4; sleep 1.5; }; for i in 1 2 3; do adb shell dumpsys activity activities | grep -m1 topResumed | grep -q $pkg || { echo "not foreground"; sleep 4; continue; }
   adb exec-out screencap -p > "$O/$1.png"; if [ "$(stat -c%s "$O/$1.png")" -gt 20000 ]; then
     if adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml" | grep -qiE "try again|reach the playarr|couldn.t|could not be loaded|sign in to playarr|isn.t responding|keeps stopping|has stopped|not responding"; then sleep 4; continue; fi
-    rm -f "$O/layout/$1.json"; PARITY_PNG_OUT="$O/$1.png" python3 -I "$HERE/../layout.py" "$1" "$(echo "$T" | tr A-Z a-z)" phone "$O/layout/$1.json" 2>&1 >/dev/null | tail -n 1 >"$O/layout-error.txt"; [ -s "$O/layout/$1.json" ] || { echo "layout export failed $1: $(cat "$O/layout-error.txt")"; rm -f "$O/layout/$1.json"; sleep 2; continue; }; echo "ok $1"; return 0; fi; sleep 2; done; rm -f "$O/$1.png"; echo "FAIL $1"; return 1; }
+    rm -f "$O/layout/$1.json"; PARITY_PNG_OUT="$O/$1.png" python3 -I "$HERE/../layout.py" "$1" "$(echo "$T" | tr A-Z a-z)" phone "$O/layout/$1.json" >/dev/null 2>"$O/layout-error.txt" || { echo "layout export failed $1: $(tail -n 1 "$O/layout-error.txt")"; rm -f "$O/layout/$1.json"; sleep 2; continue; }; echo "ok $1"; return 0; fi; sleep 2; done; rm -f "$O/$1.png"; echo "FAIL $1"; return 1; }
 # A crashed app looks like a wrong or unfinished screen: name the exception.
 crashed() { adb logcat -d -b crash 2>/dev/null | grep -A2 'FATAL EXCEPTION' | grep -A1 "Process: $pkg" | sed -n '2s/.*AndroidRuntime: //p'; }
 run() { case $1 in
@@ -57,6 +57,9 @@ run() { case $1 in
   actions) open movies 16; python3 -I $HERE/uiexpect.py 'Amber Thicket 3' || { echo "wrong screen movies"; return 1; }; python3 -I $HERE/uitap.py 'Open 7 Distant Harbour 30' long || { echo 'actions card not found'; return 1; }; sleep 2; python3 -I $HERE/uiexpect.py 'Title actions|Mark as Watched' || { echo 'wrong screen actions'; return 1; }; shot $1 ;;
   calendar-link) NOKEY=1 open "calendar?query=view%3Dagenda" 18; python3 -I $HERE/uiexpect.py 'Calendar' || { echo "wrong screen calendar"; return 1; }; tapdesc '^Calendar link' 2; python3 -I $HERE/uiexpect.py 'Add your releases' || { echo "calendar-link drawer not open"; return 1; }; sleep 3; shot $1 ;;
   filters) open movies 16; tapdesc '^Filters' 2; python3 -I $HERE/uiexpect.py 'Sort by|Library controls|Filters' || { echo "wrong screen filters"; return 1; }; shot $1 ;;
-  *) echo "unknown $1" ;;
+  *) echo "unknown $1"; return 1 ;;
 esac; }
-for s in "$@"; do for attempt in 1 2; do adb logcat -b crash -c 2>/dev/null; run "$s" && break; c=$(crashed); [ -z "$c" ] || echo "app crashed on $s: $c"; done; done
+# Exit 1 when any screen failed both attempts, so that run.sh never scores or publishes an incomplete set.
+failed=0
+for s in "$@"; do ok_=0; for attempt in 1 2; do adb logcat -b crash -c 2>/dev/null; run "$s" && { ok_=1; break; }; c=$(crashed); [ -z "$c" ] || echo "app crashed on $s: $c"; done; [ $ok_ = 1 ] || failed=1; done
+exit $failed
