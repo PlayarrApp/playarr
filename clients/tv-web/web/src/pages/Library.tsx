@@ -1313,7 +1313,8 @@ export function LibraryPage({ kind }: { kind: LibraryKind }) {
     return (
       <PageLayout
         pageId="library"
-        className={`tv-library tv-directory tv-directory-${view} tv-artwork-${artworkSize}`}
+        // The skeleton reserves the letter rail's gutter, so the cards keep their size and place when the list and its rail arrive.
+        className={`tv-library tv-directory tv-directory-${view} tv-artwork-${artworkSize}${items === null && !initialError && sort === "title" ? " is-letter-rail-pending" : ""}`}
         ariaLabel={t("pages.library.stageAriaLabel", { plural })}
         header={{ title: plural, back: { label: t("pages.library.backToHome"), to: "/" } }}
         overlay={

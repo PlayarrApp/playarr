@@ -100,7 +100,7 @@
 
 /* The one definition of the card size. It is evaluated on the root and again on a phone grid beside a letter rail, whose --card-pad-right is wider. */
 :root,
-[data-page-id]:has(.tv-alphabet) .tv-library-grid-panel {
+[data-page-id]:is(:has(.tv-alphabet), .is-letter-rail-pending) .tv-library-grid-panel {
   --card-w: calc(
     (
       var(--card-rail-vw) * var(--vw) - var(--card-pad-left) - var(--card-pad-right) -
@@ -144,8 +144,8 @@
     --card-grid-gap-cover: 12px;
   }
 
-  /* A grid beside a letter rail (the page mounts .tv-alphabet) clears it on its right (--mobile-alpha-rail); every other page keeps the gutter. */
-  [data-page-id]:has(.tv-alphabet) .tv-library-grid-panel {
+  /* A grid beside a letter rail (the page mounts .tv-alphabet, or will once its list arrives: .is-letter-rail-pending) clears it on its right (--mobile-alpha-rail); every other page keeps the gutter. */
+  [data-page-id]:is(:has(.tv-alphabet), .is-letter-rail-pending) .tv-library-grid-panel {
     --directory-rail-pad: var(--mobile-alpha-rail);
     /* The letter rail is here only: the grid's cards are sized for the space beside it (--card-w below is recomputed on this panel). */
     --card-pad-right: calc(var(--mobile-alpha-rail) + var(--safe-right));
