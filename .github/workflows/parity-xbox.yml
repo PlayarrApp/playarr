@@ -40,7 +40,7 @@ on:
         default: ""
 
 concurrency:
-  group: parity-xbox-${{ github.ref }}-${{ inputs.parts }}
+  group: parity-xbox-${{ github.ref }}-${{ inputs.ref }}-${{ inputs.parts }}
   cancel-in-progress: true
 
 permissions:

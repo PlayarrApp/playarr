@@ -33,7 +33,7 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: parity-data
-          key: parity-server-data-${{ hashFiles('backend/migrations/**', 'scripts/parity/static/build-db.mjs', 'scripts/parity/static/catalogue.mjs', 'scripts/parity/screens.json', 'scripts/parity/parity.env', 'scripts/fixtures/catalog.mjs', 'scripts/fixtures/fonts/**') }}
+          key: parity-server-data-${{ hashFiles('backend/migrations/**', 'scripts/parity/static/build-db.mjs', 'scripts/parity/static/catalogue.mjs', 'scripts/parity/parity-config.mjs', 'scripts/parity/dpad-account.mjs', 'scripts/parity/screens.json', 'scripts/parity/parity.env', 'scripts/fixtures/catalog.mjs', 'scripts/fixtures/fonts/**') }}
       - name: Report the cache
         run: echo "seeded library cache hit - ${{ steps.data.outputs.cache-hit == 'true' }}"
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
