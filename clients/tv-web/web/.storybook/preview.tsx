@@ -31,15 +31,13 @@ const withRemoteInput: Decorator = (Story) => {
 const withAppProviders: Decorator = (Story, context) => {
   const resolvedTheme = context.globals.theme === "light" ? "light" : "dark";
   const value = { preference: resolvedTheme, resolvedTheme, setPreference: () => undefined, toggleTheme: () => undefined } as const;
-  return (
-    <ThemeContext.Provider value={value}>
-      <MemoryRouter>
-        <LanguageProvider>
-          <Story />
-        </LanguageProvider>
-      </MemoryRouter>
-    </ThemeContext.Provider>
+  const story = (
+    <LanguageProvider>
+      <Story />
+    </LanguageProvider>
   );
+  // React Router throws on a router inside a router: a story that picks its own route sets `parameters: { ownRouter: true }`.
+  return <ThemeContext.Provider value={value}>{context.parameters.ownRouter ? story : <MemoryRouter>{story}</MemoryRouter>}</ThemeContext.Provider>;
 };
 
 /**

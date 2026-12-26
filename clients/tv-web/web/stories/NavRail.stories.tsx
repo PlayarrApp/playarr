@@ -29,7 +29,7 @@ function NavRail({ active }: { active: string }) {
           {GROUPS.map((group) => (
             <div className={`app-nav-group app-nav-group-${group.id}`} key={group.id}>
               {group.items.map(({ to, label, Icon }) => (
-                <NavLink key={to} to={to} end={to === "/"} className={({ isActive }) => `app-nav-link${isActive ? " is-active" : ""}`}>
+                <NavLink key={to} to={to} end={to === "/"} aria-label={label} className={({ isActive }) => `app-nav-link${isActive ? " is-active" : ""}`}>
                   <span className="app-nav-icon">
                     <Icon />
                   </span>
@@ -54,7 +54,7 @@ function NavRail({ active }: { active: string }) {
   );
 }
 
-const meta = { title: "Components/Nav rail", component: NavRail, tags: ["autodocs"], args: { active: "/movies" }, argTypes: { active: { control: "select", options: ["/", "/series", "/movies", "/music", "/playlists", "/watchlist", "/calendar", "/settings", "/downloads", "/search"] } } } satisfies Meta<typeof NavRail>;
+const meta = { title: "Components/Nav rail", component: NavRail, parameters: { ownRouter: true }, tags: ["autodocs"], args: { active: "/movies" }, argTypes: { active: { control: "select", options: ["/", "/series", "/movies", "/music", "/playlists", "/watchlist", "/calendar", "/settings", "/downloads", "/search"] } } } satisfies Meta<typeof NavRail>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
