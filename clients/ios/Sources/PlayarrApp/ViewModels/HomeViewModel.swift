@@ -134,7 +134,7 @@ public final class HomeViewModel {
         stackedPlansByWorkID = Self.indexStackedPlans(plans)
         // Like Web, a "Start watching" (or "On deck") rail leads the server rails.
         let merged = serverRails.flatMap(\.items).sorted { $0.addedAt > $1.addedAt }
-        let onDeck = await resumableWorks(progress: progress, stackedPlans: stackedPlansByWorkID, known: merged)
+        let onDeck = await resumableWorks(progress: progress, plans: plans, known: merged)
         var used = Set<UUID>()
         func take(_ source: [Work], count: Int) -> [Work] {
             var result: [Work] = []
@@ -158,7 +158,7 @@ public final class HomeViewModel {
     /// Works with part-watched progress or stacked resume plans, newest first, resolved from `known` or the catalogue.
     private func resumableWorks(
         progress: [WatchProgress],
-        stackedPlans: [UUID: SeriesResumePlan],
+        plans: [SeriesResumePlan],
         known: [Work]
     ) async -> [Work] {
         var workByID = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -169,7 +169,7 @@ public final class HomeViewModel {
             .filter { seen.insert($0.workID).inserted }
             .prefix(10)
         var orderedIDs = resumable.map(\.workID)
-        for seriesID in stackedPlans.keys where seen.insert(seriesID).inserted && orderedIDs.count < 10 {
+        for seriesID in SeriesResumePlan.stackedSeriesIDs(in: plans) where seen.insert(seriesID).inserted && orderedIDs.count < 10 {
             orderedIDs.append(seriesID)
         }
         for workID in orderedIDs where workByID[workID] == nil {

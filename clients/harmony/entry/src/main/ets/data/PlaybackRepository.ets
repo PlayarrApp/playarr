@@ -76,24 +76,9 @@ import {
 } from '../core/Endpoints.ts';
 import { PlaybackInfoResponse, PlaybackEventKind, WatchProgress, MediaPlaybackOptions, MediaPlaybackPreferences } from '../core/Types/Playback.ts';
 import { MediaChapter, MediaMetadata } from '../core/Types/Media.ts';
+import { PlaybackNegotiationOptions } from '../core/PlaybackOptions.ts';
 
 import { DEVICE_PROFILE_STORAGE_KEY } from '../device/DeviceProfileService';
-
-/**
- * Optional caller-supplied query params layered on top of the fixed
- * capability string every negotiation call sends (brief 4.10). All five are
- * omitted from the request entirely when left `undefined`, so the server's
- * own defaults (e.g. `profile: "h264-720p-4mbps"`) apply. Supplying
- * `audioStreamIndex` FORCES a fresh transcode server-side; this file passes
- * it through as given and does not second-guess that choice.
- */
-export interface PlaybackNegotiationOptions {
-  startPositionMs?: number;
-  profile?: string;
-  forceTranscode?: boolean;
-  audioStreamIndex?: number;
-  ignoreSavedPreferences?: boolean;
-}
 
 /**
  * The exact `PUT /api/v1/playback/{media_file_id}/progress` request body

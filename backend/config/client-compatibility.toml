@@ -23,6 +23,12 @@
 #
 # Every other platform gates on a semver-shaped version string instead:
 #   latestVersion / minSupported / deprecatedBelow / sunset  (same meanings)
+#
+# A floor must never be above a version that a shipped client sends: the
+# gate rejects every API call from that client. The release workflows stamp
+# the release version into the iOS, Apple TV, webOS and Tizen builds. Without
+# that stamp, webOS and Tizen builds send their package.json version (0.1.0)
+# and Apple builds send the project default (1.0.0).
 
 [server]
 version = "0.3.0"
@@ -41,29 +47,28 @@ deprecatedBelowVersionCode = 90
 sunset = "2026-12-31"
 
 [ios]
-# Every package of a release is stamped with the server's version, so the floor stays at the first shipped
-# version until a later release has replaced the packages below it.
-latestVersion = "0.1.0"
+latestVersion = "0.3.0"
 minSupported = "0.1.0"
 deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 
 [web]
-# Packaged shells of the Web app gate on their own platform; a hosted page sends no client headers. Same
-# floor rule as [ios]: never above a version that has shipped.
+# The web client is deployed alongside the server and rolls out
+# continuously. No workflow stamps a release version into the bundle, so it
+# sends the version in clients/tv-web/web/package.json.
 latestVersion = "0.1.0"
 minSupported = "0.1.0"
 deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 
 [tv-webos]
-latestVersion = "0.1.0"
+latestVersion = "0.3.0"
 minSupported = "0.1.0"
 deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"
 
 [tv-tizen]
-latestVersion = "0.1.0"
+latestVersion = "0.3.0"
 minSupported = "0.1.0"
 deprecatedBelow = "0.1.0"
 sunset = "2026-12-31"

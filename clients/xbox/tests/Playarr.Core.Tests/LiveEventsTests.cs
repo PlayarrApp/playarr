@@ -152,6 +152,121 @@ namespace Playarr.Core.Tests
             Assert.Equal(new long?[] { null, 6 }, transport.OpenedCursors);
         }
 
+        [Fact]
+        public async Task Coordinator_ReconnectsWhenTheStreamMissesThreeHeartbeats()
+        {
+            var stream = new StallingStream("id: 5\nevent: ready\ndata: {\"seq\":5,\"heartbeat_ms\":20000}\n\n");
+            var transport = new FakeLiveEventsTransport(new[]
+            {
+                new LiveEventsStreamResponse(200, "text/event-stream", stream),
+                new LiveEventsStreamResponse(200, "text/html", null),
+            });
+            var idleLimits = new List<long>();
+            var states = new List<LiveConnectionState>();
+            var unsupported = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var coordinator = new LiveEventsCoordinator(
+                transport,
+                clockMs: () => 1_000,
+                random: () => 0.0,
+                delayMs: (ms, ct) => ms == LiveBackoff.TvPollIntervalMs ? Task.Delay(Timeout.Infinite, ct) : Task.CompletedTask,
+                idleDelayMs: (ms, ct) =>
+                {
+                    idleLimits.Add(ms);
+                    return Task.CompletedTask;
+                });
+            coordinator.StateChanged += state =>
+            {
+                states.Add(state);
+                if (state == LiveConnectionState.Unsupported)
+                {
+                    unsupported.TrySetResult(true);
+                }
+            };
+
+            coordinator.SetActive(true);
+            await Task.WhenAny(unsupported.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+
+            // The default heartbeat applies until the server's ready event gives its own.
+            Assert.Equal(new long[] { 45_000, 60_000 }, idleLimits);
+            Assert.Equal(
+                new[]
+                {
+                    LiveConnectionState.Connecting, LiveConnectionState.Connected, LiveConnectionState.Reconnecting,
+                    LiveConnectionState.Connecting, LiveConnectionState.Unsupported,
+                },
+                states);
+            Assert.True(stream.Disposed.IsCompleted);
+            Assert.Equal(new long?[] { null, 5 }, transport.OpenedCursors);
+        }
+
+        [Fact]
+        public async Task Coordinator_ClosesAStalledStreamWhenItStops()
+        {
+            var stream = new StallingStream(string.Empty);
+            var transport = new FakeLiveEventsTransport(new[]
+            {
+                new LiveEventsStreamResponse(200, "text/event-stream", stream),
+            });
+            using var coordinator = new LiveEventsCoordinator(
+                transport,
+                delayMs: (ms, ct) => Task.Delay(Timeout.Infinite, ct),
+                idleDelayMs: (ms, ct) => Task.Delay(Timeout.Infinite, ct));
+
+            coordinator.SetActive(true);
+            Assert.Same(stream.Stalled, await Task.WhenAny(stream.Stalled, Task.Delay(TimeSpan.FromSeconds(5))));
+            coordinator.SetActive(false);
+
+            Assert.Same(stream.Disposed, await Task.WhenAny(stream.Disposed, Task.Delay(TimeSpan.FromSeconds(5))));
+            Assert.Equal(LiveConnectionState.Idle, coordinator.State);
+            Assert.Single(transport.OpenedCursors);
+        }
+
+        /// <summary>Gives its text once, then never completes a read until it is disposed: a dead network path.</summary>
+        private sealed class StallingStream : MemoryStream
+        {
+            private readonly TaskCompletionSource<int> _pending =
+                new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> _stalled =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            private readonly TaskCompletionSource<bool> _disposed =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public StallingStream(string text)
+                : base(Encoding.UTF8.GetBytes(text))
+            {
+            }
+
+            public Task Stalled => _stalled.Task;
+
+            public Task Disposed => _disposed.Task;
+
+            public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+            {
+                if (Position < Length)
+                {
+                    return Task.FromResult(Read(buffer, offset, count));
+                }
+
+                _stalled.TrySetResult(true);
+                return _pending.Task;
+            }
+
+            public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+            {
+                var bytes = new byte[buffer.Length];
+                var read = await ReadAsync(bytes, 0, bytes.Length, cancellationToken);
+                bytes.AsMemory(0, read).CopyTo(buffer);
+                return read;
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                _pending.TrySetException(new ObjectDisposedException(nameof(StallingStream)));
+                _disposed.TrySetResult(true);
+                base.Dispose(disposing);
+            }
+        }
+
         private sealed class FakeLiveEventsTransport : ILiveEventsTransport
         {
             private readonly Queue<LiveEventsStreamResponse> _responses;

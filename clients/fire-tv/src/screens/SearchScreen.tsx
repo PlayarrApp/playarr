@@ -33,6 +33,7 @@ import {SearchDiscoveryCard} from './SearchDiscoveryCard';
 import {discoveryLibraryWorkId, discoveryTitleIsRequestable, filterSearchWorks, matchingSearchPlaylists, searchPlaylistTarget, searchSourcePlan, visibleSearchMediaTypes, snapshotFromDiscoveryTitle, type SearchMediaType} from '../lib/searchModel';
 import {reportFocus, takePendingQuery} from '../debug/parityControl';
 import {focusNode} from '../platform/focus';
+import {onProgressSaved} from '../lib/progressWriter';
 import {CatalogKindsContext} from '../lib/catalogKindsContext';
 
 /** Matches the web's `SEARCH_LIMIT`: one results screen, no pagination. */
@@ -101,7 +102,7 @@ export function SearchScreen({navigation}: SearchScreenProps): React.ReactElemen
   const discoveryState = useAsyncData(() => client.discover(debounced, {scope: sourcePlan.discovery ?? 'media', limit: 25}), [client, debounced, mediaType], {
     enabled: debounced.length > 0 && sourcePlan.discovery !== null,
   });
-  const progress = useAsyncData(() => client.listWatchProgress(), [client]);
+  const progress = useAsyncData(() => client.listWatchProgress(), [client], {subscribe: onProgressSaved});
   const progressByWork = useMemo(() => indexWatchProgressByWork(progress.status === 'ready' ? progress.data : []), [progress]);
   const results = catalogState.status === 'ready' ? filterSearchWorks(catalogState.data, mediaType) : [];
   const availablePlaylists = playlistState.status === 'ready' ? playlistState.data : [];

@@ -133,6 +133,9 @@ struct TVWorkDetailView: View {
             // Films focus Play; series focus the next-up episode tile instead (owner rule).
             if interactive, work.kind != .series { playFocused = true }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .tvPlaybackProgressFlushed)) { _ in
+            Task { await viewModel.refreshResumePlan() }
+        }
     }
 
     // MARK: Layout

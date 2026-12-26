@@ -85,6 +85,7 @@ import {sh, sw} from '../theme/scale';
 import {ROUTES, type RouteName} from '../navigation/routes';
 import {reportFocus, reportQuery, takePendingQuery} from '../debug/parityControl';
 import {computeLibraryWindow, nextLibraryScrollOffset} from './libraryWindow';
+import {onProgressSaved} from '../lib/progressWriter';
 import {runtimeLabel} from '../lib/runtimeLabel';
 
 export type LibraryKind = Extract<WorkKind, 'movie' | 'series' | 'site' | 'artist'>;
@@ -384,15 +385,21 @@ export function LibraryScreen({kind, navigation}: LibraryScreenProps): JSX.Eleme
   }, [client, query, arrange]);
 
   useEffect(() => {
-    let cancelled = false;
-    client
-      .listWatchProgress()
-      .then((rows) => {
-        if (!cancelled) setProgressRows(rows);
-      })
-      .catch(() => undefined);
+    let latest = 0;
+    const load = (): void => {
+      const mine = ++latest;
+      client
+        .listWatchProgress()
+        .then((rows) => {
+          if (mine === latest) setProgressRows(rows);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const unsubscribe = onProgressSaved(load);
     return () => {
-      cancelled = true;
+      latest = -1;
+      unsubscribe();
     };
   }, [client, kind]);
 

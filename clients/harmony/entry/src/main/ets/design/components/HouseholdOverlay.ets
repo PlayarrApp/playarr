@@ -6,11 +6,13 @@
 import { Radii, Spacing } from '../../core/Tokens';
 import {
   HouseholdBlockState,
+  formatHouseholdUntil,
   householdApprovalSubject,
   householdBlockDescription,
   householdBlockTitle,
   householdRemainingLabel,
 } from '../../core/Household';
+import { currentLanguage } from '../../core/Language';
 import { activeColors, toResourceColor } from '../Theme';
 import { nunito } from '../Typography';
 import { ApiResult } from '../../net/ApiResult';
@@ -51,7 +53,7 @@ export struct HouseholdBlockedOverlay {
         .fontSize(22)
         .fontColor(toResourceColor(activeColors().ink))
         .textAlign(TextAlign.Center)
-      Text(householdBlockDescription(this.currentBlock(), this.currentBlock().until))
+      Text(householdBlockDescription(this.currentBlock(), formatHouseholdUntil(this.currentBlock().until, currentLanguage())))
         .fontFamily(nunito(400))
         .fontSize(14)
         .fontColor(toResourceColor(activeColors().inkMuted))

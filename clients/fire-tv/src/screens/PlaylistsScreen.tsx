@@ -149,7 +149,7 @@ export function PlaylistsScreen({route, navigation}: PlaylistsScreenProps): Reac
       <ActionTile icon="filters" label={t('pages.playlists.filters')} slot={1} />
       {empty ? <EmptyState x={729.6} width={1100} y={412} title={t('pages.playlists.noPlaylistsYetTitle')} description={t('pages.playlists.createPlaylistPrompt')} /> : null}
       {playlistsState.status === 'error' ? <EmptyState x={729.6} width={1100} y={412} title={t('pages.playlists.loadErrorTitle')} description={playlistsState.message} tone="error" /> : null}
-      {tracks.length > 0 ? <TrackStack tracks={tracks} token={token} restY={410} focus={focus} onFocus={setFocus} initial={selectedPlaylist ? {track: Math.max(0, tracks.findIndex((track) => track.id === route?.params?.trackId)), item: 0} : null} /> : null}
+      {tracks.length > 0 ? <TrackStack key={`${route?.params?.playlistId}|${route?.params?.trackId}`} tracks={tracks} token={token} restY={410} focus={focus} onFocus={setFocus} initial={selectedPlaylist ? {track: Math.max(0, tracks.findIndex((track) => track.id === route?.params?.trackId)), item: 0} : null} /> : null}
     </Stage>
   );
 }

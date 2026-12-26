@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using Playarr.Core.Localization;
 using Playarr.Core.Models;
 using Playarr.Core.Networking;
 
@@ -253,8 +254,7 @@ namespace Playarr.Xbox.ViewModels
                 List<HomeRail> rails;
                 try
                 {
-                    var response = await _environment.ApiClient.GetHomeRailsAsync(
-                        lang: System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName);
+                    var response = await _environment.ApiClient.GetHomeRailsAsync(lang: Lang.Current);
                     rails = new List<HomeRail>(response.Rails.Where(r => r.Items.Count > 0));
                 }
                 catch (ApiException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound)

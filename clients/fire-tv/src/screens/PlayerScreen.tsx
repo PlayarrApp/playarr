@@ -60,7 +60,8 @@ import React, {forwardRef, useCallback, useEffect, useImperativeHandle, useMemo,
 import {ActivityIndicator, Pressable, StyleSheet, Text, View} from 'react-native';
 import type {PlaybackQualityOption} from '@playarr-tv/api-client';
 import type {PlaybackEventKind} from '@playarr-tv/api-client';
-import {usePlaybackInfo} from '@playarr-tv/api-client/react';
+import type {PlaybackInfo} from '@playarr-tv/api-client';
+import {useAsyncData, type AsyncState} from '@playarr-tv/api-client/react';
 import {TokenStore} from '@playarr-tv/device-auth';
 import type {PlaybackEngineState} from '@playarr-tv/player-core';
 import {useApiClient} from '../api/ApiClientProvider';
@@ -80,6 +81,7 @@ import {negotiationErrorText, playbackCapabilities} from '../lib/playbackCapabil
 import {readPlayerDefaults} from '../lib/playerDefaults';
 import {clearActivePlayerSession, readActivePlayerSession, writeActivePlayerSession} from '../lib/playerSession';
 import {colour} from '../theme/tokens';
+import {progressWriterFor} from '../lib/progressWriter';
 import {resumeSecondsFromServer, settleWithin, shouldWriteProgress} from '../lib/progressRules';
 import {resolveBack, showSpinner} from './playerStage';
 import {sh, sw} from '../theme/scale';
@@ -126,8 +128,23 @@ interface ActiveSession {
   sessionId: string;
   mediaFileId: string;
   startedEvent: boolean;
+  /** The server was told this session is over. Playback can still go on: a replay after the end, or a stream that recovers from an error. */
   closed: boolean;
+  /** The viewer left it (Back, another title, another quality). Nothing more is saved for it, and it must not start. */
+  left: boolean;
+  /** Its position was saved when it ended or failed, and it has not played since. */
+  settled: boolean;
+  /** It finished loading while the app was in the background: it starts when the viewer comes back. */
+  startOnReturn: boolean;
+  /**
+   * How far the engine is with THIS session. The engine is shared and keeps reporting the previous title until the new
+   * load begins, so its position belongs to this session only once `loaded`, and may be saved only once `started`.
+   */
+  engine: 'waiting' | 'requested' | 'loaded' | 'started';
 }
+
+/** Whether the engine's position is this session's own (see `ActiveSession.engine`). */
+const hasEngine = (session: ActiveSession): boolean => session.engine === 'loaded' || session.engine === 'started';
 
 export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(function PlayerScreen(
   {userId, onClose, onVisibleChange},
@@ -142,7 +159,12 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
   // storage, so there is nothing to share by threading one through props.
   const engine = useMemo(() => getSharedVegaPlaybackEngine(), []);
   const tokenStore = useMemo(() => new TokenStore(), []);
+  const progress = useMemo(() => progressWriterFor(client), [client]);
+  // Positions an earlier run of the app, or this profile before it signed out, could not deliver.
+  useEffect(() => progress.flush(), [progress, userId]);
   const foreground = useAppForeground();
+  const foregroundRef = useRef(foreground);
+  foregroundRef.current = foreground;
 
   const [mediaFileId, setMediaFileId] = useState<string | null>(null);
   const [launchOptions, setLaunchOptions] = useState<PlayerLaunchOptions>({});
@@ -164,19 +186,30 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
 
   // Read once per player: the switches change in Settings, not while a title plays.
   const [forceDefaults] = useState(readPlayerDefaults);
-  const negotiation = usePlaybackInfo(
-    client,
-    mediaFileId ?? undefined,
-    quality.profile ? playbackCapabilities(forceDefaults, {profile: quality.profile, forceTranscode: true}) : playbackCapabilities(forceDefaults),
+  const capabilities = quality.profile ? playbackCapabilities(forceDefaults, {profile: quality.profile, forceTranscode: true}) : playbackCapabilities(forceDefaults);
+  // The answer names its title: React can draw the answer for one title together with the choice of the next one.
+  const negotiated = useAsyncData(
+    async () => ({mediaFileId, info: await client.getPlaybackInfo(mediaFileId as string, capabilities)}),
+    [client, mediaFileId, JSON.stringify(capabilities)],
+    {enabled: Boolean(mediaFileId)},
   );
+  const negotiation = useMemo((): AsyncState<PlaybackInfo> => {
+    if (negotiated.status !== 'ready') return negotiated;
+    return negotiated.data.mediaFileId === mediaFileId ? {status: 'ready', data: negotiated.data.info} : {status: 'loading'};
+  }, [negotiated, mediaFileId]);
+  // The title the viewer wants now. An effect of an earlier render can still run after Back or another choice.
+  const wantedRef = useRef<string | null>(null);
 
   const loadedSessionIdRef = useRef<string | null>(null);
   const sessionRef = useRef<ActiveSession | null>(null);
-  const latestPlaybackRef = useRef({positionMs: 0, durationMs: 0});
-  latestPlaybackRef.current = {
-    positionMs: Math.max(0, Math.round(engineState.currentTimeSeconds * 1000)),
-    durationMs: Math.max(0, Math.round(engineState.durationSeconds * 1000)),
-  };
+  // Read from the engine, not from the last render: an exit handler runs before React has drawn the newest position.
+  const readPlayback = useCallback(() => {
+    const {currentTimeSeconds, durationSeconds} = engine.getState();
+    return {
+      positionMs: Math.max(0, Math.round(currentTimeSeconds * 1000)),
+      durationMs: Math.max(0, Math.round(durationSeconds * 1000)),
+    };
+  }, [engine]);
 
   // Mirrors `ApiClientProvider.tsx`'s `getAccessToken` seam, but through
   // `ensureFireTvAccessToken` rather than a raw stored token: playback can
@@ -195,46 +228,90 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     );
   }, [client, engine, tokenStore]);
 
-  useEffect(() => engine.onStateChange(setEngineState), [engine]);
-
-  // True once this load really reached "playing"; a stalled or failed start
-  // must never write position 0 or overwrite the server's resume point.
-  const playbackStartedRef = useRef(false);
-  useEffect(() => {
-    if (engineState.state === 'playing') playbackStartedRef.current = true;
-  }, [engineState.state]);
+  useEffect(
+    () =>
+      engine.onStateChange((state) => {
+        // Only a load of its own reports "loading", and only a load that reached "playing" has a position worth saving:
+        // a stalled or failed start must never overwrite the server's resume point.
+        const session = sessionRef.current;
+        if (session?.engine === 'requested' && state.state === 'loading') session.engine = 'loaded';
+        else if (session && hasEngine(session) && state.state === 'playing') {
+          session.engine = 'started';
+          session.settled = false;
+        }
+        setEngineState(state);
+      }),
+    [engine]
+  );
 
   const flushProgress = useCallback(
-    (completed: boolean): Promise<void> => {
-      if (!mediaFileId) return Promise.resolve();
-      const {positionMs, durationMs} = latestPlaybackRef.current;
-      if (!shouldWriteProgress({positionMs, completed, playbackStarted: playbackStartedRef.current})) {
+    (session: ActiveSession, options: {completed?: boolean; final?: boolean} = {}): Promise<void> => {
+      const completed = options.completed ?? false;
+      const {positionMs, durationMs} = readPlayback();
+      if (session.left || session.settled) return Promise.resolve();
+      if (!shouldWriteProgress({positionMs, completed, playbackStarted: session.engine === 'started'})) {
         return Promise.resolve();
       }
-      return client
-        .updateWatchProgress(mediaFileId, {positionMs, durationMs, completed})
-        .then(() => undefined)
-        .catch(() => {
-          // Progress must never interrupt playback -- the next heartbeat or
-          // state transition retries with the latest position.
-        });
+      return progress.save(session.mediaFileId, {positionMs, durationMs, completed}, {final: options.final});
     },
-    [client, mediaFileId]
+    [progress, readPlayback]
   );
 
+  /** Tells the server the session is over, once. Best-effort: a dead network must not wedge the exit. */
   const closeSession = useCallback(
-    (event: PlaybackEventKind, completed: boolean): Promise<void> => {
-      const session = sessionRef.current;
-      if (!session || session.closed) return Promise.resolve();
+    (session: ActiveSession, event: PlaybackEventKind): Promise<void> => {
+      if (session.closed) return Promise.resolve();
       session.closed = true;
-      const saved = flushProgress(completed);
-      const closed = client.recordPlaybackEvent(session.sessionId, event).catch(() => {
-        // Teardown stays best-effort: a dead network must not wedge the exit.
-      });
-      return Promise.all([saved, closed]).then(() => undefined);
+      return client.recordPlaybackEvent(session.sessionId, event).then(
+        () => undefined,
+        () => undefined
+      );
     },
-    [client, flushProgress]
+    [client]
   );
+
+  /** The viewer leaves the current session: its final position is saved to its own title. */
+  const leaveSession = useCallback((): Promise<void> => {
+    const session = sessionRef.current;
+    if (!session || session.left) return Promise.resolve();
+    // Back can come before React has drawn the end.
+    const completed = session.engine === 'started' && engine.getState().state === 'ended';
+    const saved = flushProgress(session, {completed, final: true});
+    session.left = true;
+    const closed = closeSession(session, {kind: 'stop', position_ms: readPlayback().positionMs, reason: completed ? 'completed' : 'user_stopped'});
+    return Promise.all([saved, closed]).then(() => undefined);
+  }, [closeSession, engine, flushProgress, readPlayback]);
+
+  // Seeking: each press moves a pending target; the seek itself commits once the viewer settles (rapid presses, one request).
+  const seekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSeek = useRef<number | null>(null);
+  const seekStreak = useRef({count: 0, at: 0});
+  const commitSeek = useCallback(() => {
+    if (seekTimer.current) clearTimeout(seekTimer.current);
+    seekTimer.current = null;
+    const target = pendingSeek.current;
+    pendingSeek.current = null;
+    setSeekTarget(null);
+    if (target !== null) void engine.seek(target);
+  }, [engine]);
+
+  /** Ends whatever is playing: playback stops at once, and its final position goes to its own title. */
+  const endPlayback = useCallback((): Promise<void> => {
+    // A seek the viewer already asked for counts, even when they leave before it commits.
+    commitSeek();
+    const paused = engine.pause().catch(() => undefined);
+    return Promise.all([paused, leaveSession()]).then(() => undefined);
+  }, [commitSeek, engine, leaveSession]);
+
+  /** Starts playback, unless the viewer goes while the native player is still starting: then it must not win. */
+  const startPlayback = useCallback(async (): Promise<void> => {
+    const session = sessionRef.current;
+    await engine.play();
+    const current = sessionRef.current;
+    // Once the next session has asked for its own load, the engine is no longer this one's to pause.
+    const left = session?.left === true && (current === session || current?.engine === 'waiting');
+    if (!foregroundRef.current || left) await engine.pause();
+  }, [engine]);
 
   const recordEvent = useCallback(
     (event: PlaybackEventKind) => {
@@ -252,47 +329,58 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
   // negotiation happened (a fresh `show()` call, or a retried negotiation
   // after a transient failure), which is exactly when a reload is correct.
   useEffect(() => {
-    if (negotiation.status !== 'ready' || !mediaFileId) return;
+    if (negotiation.status !== 'ready' || !mediaFileId || wantedRef.current !== mediaFileId) return;
     const info = negotiation.data;
     if (loadedSessionIdRef.current === info.session_id) return;
     loadedSessionIdRef.current = info.session_id;
 
-    // Close out whatever session was previously open (e.g. the user picked
-    // a different title while one was already playing) before starting the
-    // new one -- VegaPlaybackEngine.load() itself handles tearing down the
-    // previous native player; this is the analytics-session half of that.
-    // `flushProgress` is bound to the NEW media id here, so never write the old position to it.
-    playbackStartedRef.current = false;
-    closeSession({kind: 'stop', position_ms: latestPlaybackRef.current.positionMs, reason: 'user_stopped'}, false);
+    // A new quality of the same title (`show()` already ended another title). The old stream played on, and took seeks,
+    // while this one was negotiated: the new one starts where the old one is now, and that position is saved.
+    const replaced = sessionRef.current;
+    let livePosition: number | undefined;
+    if (replaced && !replaced.left && replaced.mediaFileId === mediaFileId && hasEngine(replaced)) {
+      commitSeek();
+      livePosition = readPlayback().positionMs / 1000;
+    }
+    void leaveSession();
 
     engine.setPlaybackSessionId(info.session_id);
     engine.setDurationHint(info.duration_ms / 1000);
-    sessionRef.current = {sessionId: info.session_id, mediaFileId, startedEvent: false, closed: false};
+    const session: ActiveSession = {sessionId: info.session_id, mediaFileId, startedEvent: false, closed: false, left: false, settled: false, startOnReturn: false, engine: 'waiting'};
+    sessionRef.current = session;
+    // Back or another title can end this session while a step below is still in flight; the next step must then not run,
+    // or the title would start playing behind the page.
+    const isCurrent = () => sessionRef.current === session && !session.left;
 
-    playbackStartedRef.current = false;
     const persisted = readActivePlayerSession(userId);
     const localSeconds = persisted?.mediaFileId === mediaFileId ? persisted.startPositionSeconds : undefined;
 
-    // Resume point: an explicit launch position, else the server's row (the
-    // same call the web client makes), else the local session if the server
-    // could not be reached.
+    // Resume point: where the replaced stream is, else an explicit launch position, else the newer of the server's row
+    // (the same call the web client makes) and a position this device has not delivered yet, else the local session if
+    // the server could not be reached.
+    const unsaved = progress.pending(mediaFileId);
+    const unsavedSeconds = unsaved && !unsaved.completed ? unsaved.positionMs / 1000 : undefined;
+    const askedPosition = livePosition ?? launchOptions.startPositionSeconds;
     const resolveStart: Promise<number | undefined> =
-      launchOptions.startPositionSeconds !== undefined
-        ? Promise.resolve(launchOptions.startPositionSeconds)
+      askedPosition !== undefined
+        ? Promise.resolve(askedPosition)
         : client.getWatchProgress(mediaFileId).then(
-            (progress) => resumeSecondsFromServer(progress),
-            () => localSeconds
+            (row) => (unsaved && !(Date.parse(row.updated_at ?? '') > unsaved.occurredAtMs) ? unsavedSeconds : resumeSecondsFromServer(row)),
+            () => (unsaved ? unsavedSeconds : localSeconds)
           );
 
     void resolveStart
-      .then((startPositionSeconds) => {
+      .then(async (startPositionSeconds) => {
+        if (!isCurrent()) return;
         writeActivePlayerSession(userId, {mediaFileId, startPositionSeconds, title: launchOptions.title});
-        return engine.load({url: client.resolveUrl(info.url), mimeType: info.mime_type, startPositionSeconds});
-      })
-      // Start first: a sidecar subtitle that never resolves or fails must not leave a loaded title paused.
-      .then(() => engine.play())
-      .then(async () => {
-        if (info.subtitle_tracks.length === 0) return;
+        session.engine = 'requested';
+        await engine.load({url: client.resolveUrl(info.url), mimeType: info.mime_type, startPositionSeconds});
+        if (!isCurrent()) return;
+        // Start first: a sidecar subtitle that never resolves or fails must not leave a loaded title paused.
+        // Never behind the home screen of the TV, though: the viewer would lose their place in what they did not see.
+        if (!foregroundRef.current) session.startOnReturn = true;
+        else await startPlayback();
+        if (info.subtitle_tracks.length === 0 || !isCurrent()) return;
         try {
           await engine.addExternalSubtitleTracks(
             info.subtitle_tracks.map((track) => ({
@@ -314,7 +402,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
         // exists only so it does not ALSO surface as an unhandled
         // rejection here.
       });
-  }, [negotiation, mediaFileId, client, engine, launchOptions, userId, closeSession]);
+  }, [negotiation, mediaFileId, client, engine, launchOptions, userId, leaveSession, commitSeek, progress, readPlayback, startPlayback]);
 
   // Drives session-lifecycle events off real engine state transitions,
   // rather than off the actions (play()/pause()/seek()) that caused them --
@@ -326,35 +414,45 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     const previous = previousEngineStateRef.current;
     previousEngineStateRef.current = engineState.state;
     const session = sessionRef.current;
-    if (!session || session.mediaFileId !== mediaFileId || session.closed) return;
+    // Until this session's own load began, the state is the previous stream's: its end or error is not this one's.
+    if (!session || session.mediaFileId !== mediaFileId || session.left || !hasEngine(session)) return;
 
     if (engineState.state === 'ready' && !session.startedEvent) {
       session.startedEvent = true;
       recordEvent({kind: 'start'});
     } else if (engineState.state === 'playing' && previous === 'paused') {
-      recordEvent({kind: 'resume', position_ms: latestPlaybackRef.current.positionMs});
+      recordEvent({kind: 'resume', position_ms: readPlayback().positionMs});
     } else if (engineState.state === 'paused' && previous === 'playing') {
-      recordEvent({kind: 'pause', position_ms: latestPlaybackRef.current.positionMs});
-      flushProgress(false);
+      recordEvent({kind: 'pause', position_ms: readPlayback().positionMs});
+      void flushProgress(session);
     } else if (engineState.state === 'ended') {
-      closeSession({kind: 'stop', position_ms: latestPlaybackRef.current.positionMs, reason: 'completed'}, true);
+      void flushProgress(session, {completed: true, final: true});
+      session.settled = true;
+      void closeSession(session, {kind: 'stop', position_ms: readPlayback().positionMs, reason: 'completed'});
       clearActivePlayerSession();
     } else if (engineState.state === 'error' && engineState.error) {
-      closeSession({kind: 'error', message: engineState.error.message}, false);
+      void flushProgress(session, {final: true});
+      session.settled = true;
+      void closeSession(session, {kind: 'error', message: engineState.error.message});
     }
-  }, [engineState.state, engineState.error, mediaFileId, recordEvent, flushProgress, closeSession]);
+  }, [engineState.state, engineState.error, mediaFileId, recordEvent, flushProgress, closeSession, readPlayback]);
 
   // A lightweight heartbeat while genuinely playing -- ten seconds matches
   // tv-web's own `usePlaybackEngine.ts` cadence, frequent enough for a
-  // useful resume position without hammering the backend.
+  // useful resume position without hammering the backend. A stall keeps the
+  // same interval: restarting it on every stall would never reach ten seconds
+  // on a slow network, and nothing would be saved.
+  const running = engineState.state === 'playing' || engineState.state === 'buffering';
   useEffect(() => {
-    if (engineState.state !== 'playing') return;
+    if (!running) return;
     const interval = setInterval(() => {
-      recordEvent({kind: 'heartbeat', position_ms: latestPlaybackRef.current.positionMs});
-      flushProgress(false);
+      const session = sessionRef.current;
+      if (!session || session.left || session.engine !== 'started') return;
+      recordEvent({kind: 'heartbeat', position_ms: readPlayback().positionMs});
+      void flushProgress(session);
     }, 10_000);
     return () => clearInterval(interval);
-  }, [engineState.state, recordEvent, flushProgress]);
+  }, [running, recordEvent, flushProgress, readPlayback]);
 
   // Design doc §6.3's certification requirement: release/pause when the app
   // backgrounds. A full `engine.destroy()` (rather than just pausing) on
@@ -366,46 +464,67 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
   // Stick's constrained resources actually care about moment to moment.
   const wasForegroundRef = useRef(foreground);
   useEffect(() => {
-    if (wasForegroundRef.current && !foreground && engineState.state === 'playing') {
-      void engine.pause();
-      void flushProgress(false);
-    }
+    if (wasForegroundRef.current === foreground) return;
     wasForegroundRef.current = foreground;
-  }, [foreground, engine, engineState.state, flushProgress]);
+    if (foreground) {
+      // The network may have been away with the app.
+      progress.flush();
+      const waiting = sessionRef.current;
+      if (waiting?.startOnReturn && !waiting.left) {
+        waiting.startOnReturn = false;
+        // A failed start is in the engine's own error state.
+        void startPlayback().catch(() => undefined);
+      }
+      return;
+    }
+    const {state} = engine.getState();
+    if (state === 'playing' || state === 'buffering') void engine.pause();
+    const session = sessionRef.current;
+    if (session) void flushProgress(session);
+  }, [foreground, engine, flushProgress, progress, startPlayback]);
+
+  // The player is mounted for the app's whole life, but when it does go, what is playing must be saved and must stop.
+  const endPlaybackRef = useRef(endPlayback);
+  endPlaybackRef.current = endPlayback;
+  useEffect(
+    () => () => {
+      if (sessionRef.current && !sessionRef.current.left) void endPlaybackRef.current();
+    },
+    []
+  );
 
   const stop = useCallback((): Promise<void> => {
-    // Pause first so audio and video stop at once, then close the session and
-    // flush progress; the returned promise is the awaited, bounded save.
-    const paused = engine.pause().catch(() => undefined);
-    const closed = closeSession(
-      {kind: 'stop', position_ms: latestPlaybackRef.current.positionMs, reason: 'user_stopped'},
-      false
-    );
+    // Playback stops at once; the returned promise is the awaited, bounded save (the writer keeps trying after that).
+    const ended = endPlayback();
     clearActivePlayerSession();
     setVisible(false);
     setMenu(null);
     // Clearing `mediaFileId` (rather than leaving it set) is what makes a
     // later `show()` call for the SAME title negotiate a genuinely fresh
     // session instead of silently reusing the one `closeSession` just
-    // closed: `usePlaybackInfo`'s own `enabled` gate is `Boolean(mediaFileId)`,
+    // closed: the negotiation's own `enabled` gate is `Boolean(mediaFileId)`,
     // so `null -> mediaFileId` is a real dependency change even when the id
     // itself is unchanged, which re-runs negotiation and produces a new
     // `session_id` the loading effect above will treat as fresh.
+    wantedRef.current = null;
     setMediaFileId(null);
     loadedSessionIdRef.current = null;
-    return settleWithin(Promise.all([paused, closed]), 4000);
-  }, [engine, closeSession]);
+    return settleWithin(ended, 4000);
+  }, [endPlayback]);
 
   const show = useCallback((id: string, options?: PlayerLaunchOptions) => {
+    // Another title replaces this one: end it now, not once the new one is negotiated (which can take long, or fail).
+    if (sessionRef.current && !sessionRef.current.left && sessionRef.current.mediaFileId !== id) void endPlayback();
     setControlsVisible(true);
     setFocusedControl('play');
     setMenu(null);
     setSeekTarget(null);
     setQuality(options?.profile ? {id: options.qualityId ?? 'original', profile: options.profile} : {id: 'original'});
+    wantedRef.current = id;
     setMediaFileId(id);
     setLaunchOptions(options ?? {});
     setVisible(true);
-  }, []);
+  }, [endPlayback]);
 
   const hide = useCallback(() => {
     setVisible(false);
@@ -487,33 +606,30 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
   }, [visible]);
 
   const togglePlay = useCallback(() => {
-    void (engineState.state === 'playing' ? engine.pause() : engine.play());
-  }, [engine, engineState.state]);
+    // A failed start is in the engine's own error state.
+    void (engineState.state === 'playing' ? engine.pause() : startPlayback().catch(() => undefined));
+  }, [engine, engineState.state, startPlayback]);
 
-  // Seeking: each press moves a pending target; the seek itself commits once the viewer settles (rapid presses, one request).
-  const seekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const seekStreak = useRef({count: 0, at: 0});
   const stepSeek = useCallback(
     (direction: 1 | -1, fromKey: boolean) => {
+      // While the next title loads, the engine still holds the previous one's position: a skip would land there.
+      const session = sessionRef.current;
+      if (!session || session.left || session.mediaFileId !== mediaFileId || !hasEngine(session)) return;
       const now = Date.now();
       const streak = seekStreak.current;
       streak.count = now - streak.at < 350 ? streak.count + 1 : 0;
       streak.at = now;
       const step = fromKey ? 10 * Math.min(6, 1 + Math.floor(streak.count / 4)) : 10;
-      setSeekTarget((current) => {
-        const base = current ?? latestPlaybackRef.current.positionMs / 1000;
-        const duration = latestPlaybackRef.current.durationMs / 1000;
-        const next = Math.max(0, Math.min(duration > 0 ? duration : Number.MAX_SAFE_INTEGER, base + direction * step));
-        if (seekTimer.current) clearTimeout(seekTimer.current);
-        seekTimer.current = setTimeout(() => {
-          seekTimer.current = null;
-          void engine.seek(next);
-          setSeekTarget(null);
-        }, 450);
-        return next;
-      });
+      const {positionMs, durationMs} = readPlayback();
+      const duration = durationMs / 1000;
+      const base = pendingSeek.current ?? positionMs / 1000;
+      const next = Math.max(0, Math.min(duration > 0 ? duration : Number.MAX_SAFE_INTEGER, base + direction * step));
+      pendingSeek.current = next;
+      setSeekTarget(next);
+      if (seekTimer.current) clearTimeout(seekTimer.current);
+      seekTimer.current = setTimeout(commitSeek, 450);
     },
-    [engine],
+    [commitSeek, mediaFileId, readPlayback],
   );
   useEffect(
     () => () => {
@@ -574,8 +690,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
     (option: PlaybackQualityOption) => {
       setMenu(null);
       if (option.id === quality.id) return;
-      // A new quality is a new negotiation: the player reloads at the position it was at.
-      setLaunchOptions((current) => ({...current, startPositionSeconds: latestPlaybackRef.current.positionMs / 1000}));
+      // A new quality is a new negotiation: the player reloads at the position it is at by then.
       setQuality({id: option.id, profile: option.profile ?? undefined});
       setTimeout(() => focusNode(qualityPillRef), 50);
     },

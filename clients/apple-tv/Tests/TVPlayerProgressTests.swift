@@ -54,10 +54,88 @@ final class TVPlayerProgressTests: XCTestCase {
         XCTAssertTrue(TVPlayerViewModel.shouldWriteProgress(positionMS: 0, completed: true))
     }
 
-    private func makePlayer() -> (TVPlayerViewModel, TVEngineSpy, ProgressRecorder, UUID) {
+    func testChangingAudioSendsTheServersSubtitleIDAndKeepsTheSubtitleOn() async {
+        let (viewModel, engine, recorder, mediaFileID) = makePlayer(audioTracks: Self.audioTracks)
+        engine.subtitleTracks = [PlayerTrack(id: "text-en", languageCode: "en", displayName: "English", isDefault: false)]
+        await viewModel.play(mediaFileID: mediaFileID, title: "Test Film")
+        viewModel.selectSubtitle("text-en")
+
+        viewModel.selectAudio("source-audio-2")
+        for _ in 0..<1000 where engine.selectedSubtitleIDs.count < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+
+        let writes = await recorder.optionWrites
+        XCTAssertEqual(writes, [MediaPlaybackPreference(
+            qualityID: "original",
+            audioTrackID: "source-audio-2",
+            subtitleTrackID: "source-subtitle-3"
+        )])
+        XCTAssertEqual(engine.loadCount, 2)
+        XCTAssertEqual(engine.selectedSubtitleIDs, ["text-en", "text-en"])
+        XCTAssertEqual(viewModel.selectedSubtitleID, "text-en")
+    }
+
+    func testRejectedAudioChangeKeepsPlaybackAndTheOldTrack() async {
+        let (viewModel, engine, _, mediaFileID) = makePlayer(audioTracks: Self.audioTracks, rejectsOptions: true)
+        await viewModel.play(mediaFileID: mediaFileID, title: "Test Film")
+        XCTAssertEqual(viewModel.selectedAudioID, "source-audio-1")
+
+        viewModel.selectAudio("source-audio-2")
+        XCTAssertEqual(viewModel.selectedAudioID, "source-audio-2")
+        for _ in 0..<200 where viewModel.selectedAudioID != "source-audio-1" { try? await Task.sleep(for: .milliseconds(10)) }
+
+        XCTAssertEqual(viewModel.selectedAudioID, "source-audio-1")
+        XCTAssertEqual(engine.loadCount, 1)
+    }
+
+    func testResumePlanIsReadAgainAfterPlayback() async {
+        let seriesID = UUID()
+        let first = SeriesResumeTarget(episodeID: UUID())
+        let next = SeriesResumeTarget(episodeID: UUID())
+        let recorder = ProgressRecorder()
+        await recorder.setPlans([SeriesResumePlan(target: first), SeriesResumePlan(target: next)])
+        let work = Work(
+            id: seriesID,
+            kind: .series,
+            title: "Sample Series 1",
+            sortTitle: "Sample Series 1",
+            addedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            monitored: true,
+            availability: .available
+        )
+        let client = ProgressAPIClient(
+            mediaFileID: UUID(),
+            recorder: recorder,
+            workDetail: WorkDetail(work: work, children: .series([]), mediaFileID: nil)
+        )
+        let viewModel = TVWorkDetailViewModel(workID: seriesID, apiClient: client)
+        await viewModel.load()
+        XCTAssertEqual(viewModel.resumePlan?.target?.episodeID, first.episodeID)
+
+        await viewModel.refreshResumePlan()
+        XCTAssertEqual(viewModel.resumePlan?.target?.episodeID, next.episodeID)
+        XCTAssertEqual(viewModel.resumeTarget?.episodeID, next.episodeID)
+
+        await viewModel.refreshResumePlan() // the read fails: the plan stays
+        XCTAssertEqual(viewModel.resumePlan?.target?.episodeID, next.episodeID)
+    }
+
+    private static let audioTracks = [
+        PlaybackAudioTrackOption(id: "source-audio-1", streamIndex: 1, label: "English", language: "en", isDefault: true),
+        PlaybackAudioTrackOption(id: "source-audio-2", streamIndex: 2, label: "Japanese", language: "ja")
+    ]
+
+    private func makePlayer(
+        audioTracks: [PlaybackAudioTrackOption] = [],
+        rejectsOptions: Bool = false
+    ) -> (TVPlayerViewModel, TVEngineSpy, ProgressRecorder, UUID) {
         let mediaFileID = UUID()
         let recorder = ProgressRecorder()
-        let client = ProgressAPIClient(mediaFileID: mediaFileID, recorder: recorder)
+        let client = ProgressAPIClient(
+            mediaFileID: mediaFileID,
+            recorder: recorder,
+            audioTracks: audioTracks,
+            rejectsOptions: rejectsOptions
+        )
         let engine = TVEngineSpy(duration: 120)
         return (TVPlayerViewModel(apiClient: client, engine: engine), engine, recorder, mediaFileID)
     }
@@ -65,12 +143,23 @@ final class TVPlayerProgressTests: XCTestCase {
 
 private actor ProgressRecorder {
     private(set) var progressWrites: [UpdateWatchProgressRequest] = []
+    private(set) var optionWrites: [MediaPlaybackPreference] = []
+    private var plans: [SeriesResumePlan] = []
     func append(_ body: UpdateWatchProgressRequest) { progressWrites.append(body) }
+    func append(_ body: MediaPlaybackPreference) { optionWrites.append(body) }
+    func setPlans(_ plans: [SeriesResumePlan]) { self.plans = plans }
+    func nextPlan() throws -> SeriesResumePlan {
+        guard !plans.isEmpty else { throw APIError.notFound(nil) }
+        return plans.removeFirst()
+    }
 }
 
 private struct ProgressAPIClient: PlayarrAPIClient {
     let mediaFileID: UUID
     let recorder: ProgressRecorder
+    var workDetail: WorkDetail?
+    var audioTracks: [PlaybackAudioTrackOption] = []
+    var rejectsOptions = false
     let baseURL = URL(string: "https://playarr.example")!
 
     func fetchHealth() async throws {}
@@ -83,7 +172,19 @@ private struct ProgressAPIClient: PlayarrAPIClient {
         CatalogPage(items: [])
     }
     func searchCatalog(query: String, limit: Int?) async throws -> [Work] { [] }
-    func fetchWork(id: UUID) async throws -> WorkDetail { throw APIError.notFound(nil) }
+    func fetchWork(id: UUID) async throws -> WorkDetail {
+        guard let workDetail else { throw APIError.notFound(nil) }
+        return workDetail
+    }
+    func fetchSeriesResumePlan(seriesID: UUID) async throws -> SeriesResumePlan { try await recorder.nextPlan() }
+    func updateMediaPlaybackOptions(mediaFileID: UUID, body: MediaPlaybackPreference) async throws -> MediaPlaybackOptions {
+        if rejectsOptions { throw APIError.http(status: 400, body: nil, rawBody: nil) }
+        await recorder.append(body)
+        return try JSONDecoder().decode(
+            MediaPlaybackOptions.self,
+            from: Data(#"{"audio_tracks":[],"preferences":{"quality_id":"original"},"quality_options":[],"subtitle_tracks":[]}"#.utf8)
+        )
+    }
     func playbackInfo(
         mediaFileID: UUID,
         containers: [String],
@@ -92,7 +193,14 @@ private struct ProgressAPIClient: PlayarrAPIClient {
         maxBitrateBps: Int64?,
         profile: String?
     ) async throws -> PlaybackInfoResponse {
-        PlaybackInfoResponse(mode: .direct, url: "/api/v1/playback/file", durationMS: 120_000, sessionID: nil)
+        PlaybackInfoResponse(
+            mode: .direct,
+            url: "/api/v1/playback/file",
+            audioTracks: audioTracks,
+            durationMS: 120_000,
+            selectedSubtitleTrackID: "source-subtitle-3",
+            sessionID: nil
+        )
     }
     func getWatchProgress(mediaFileID: UUID) async throws -> WatchProgress {
         WatchProgress(mediaFileID: mediaFileID, workID: UUID(), positionMS: 42_000, durationMS: 120_000, state: .partWatched)
@@ -113,6 +221,9 @@ private final class TVEngineSpy: PlayerEngine {
     var rate: Float = 1
     var isMuted = false
     var loadedItem: PlayableItem?
+    var loadCount = 0
+    var subtitleTracks: [PlayerTrack] = []
+    var selectedSubtitleIDs: [String?] = []
 
     let avPlayer: AVPlayer? = AVPlayer()
     let timeSubject = CurrentValueSubject<Double, Never>(0)
@@ -120,14 +231,14 @@ private final class TVEngineSpy: PlayerEngine {
     var currentTimePublisher: AnyPublisher<Double, Never> { timeSubject.eraseToAnyPublisher() }
 
     init(duration: Double) { self.duration = duration }
-    func load(_ item: PlayableItem) async throws { loadedItem = item; state = .readyToPlay }
+    func load(_ item: PlayableItem) async throws { loadedItem = item; loadCount += 1; state = .readyToPlay }
     func play() { state = .playing }
     func pause() { state = .paused }
     func stop() { state = .idle }
     func seek(to seconds: Double) async { currentTime = seconds }
     func availableAudioTracks() async -> [PlayerTrack] { [] }
-    func availableSubtitleTracks() async -> [PlayerTrack] { [] }
+    func availableSubtitleTracks() async -> [PlayerTrack] { subtitleTracks }
     func selectAudioTrack(id: String?) {}
-    func selectSubtitleTrack(id: String?) {}
+    func selectSubtitleTrack(id: String?) { selectedSubtitleIDs.append(id) }
     func setPictureInPictureLayer(_ layer: AVPlayerLayer?) {}
 }

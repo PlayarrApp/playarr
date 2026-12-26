@@ -2889,11 +2889,14 @@ async fn media_playback_options(
         .ok_or_else(|| ApiError::not_found(format!("unknown media file {media_file_id}")))?;
     crate::auth_extractor::ensure_media_access(state, streaming, &media_file).await?;
     let resolved_path = playarr_model::resolve_media_path(&media_file.path);
-    let (audio_result, subtitle_result) = tokio::join!(
+    let raw_path_str = media_file.path.to_string_lossy();
+    let resolved_path_str = resolved_path.to_string_lossy();
+    let (audio_result, subtitle_result, dub_tracks) = tokio::join!(
         probe_media_audio_tracks(&resolved_path),
-        probe_all_subtitle_tracks(&resolved_path)
+        probe_all_subtitle_tracks(&resolved_path),
+        crate::dubarr_audio::lookup(&state.source_instances, &raw_path_str, &resolved_path_str)
     );
-    let audio_tracks = audio_result
+    let mut audio_tracks = audio_result
         .unwrap_or_else(|error| {
             tracing::warn!(
                 %media_file_id,
@@ -2915,6 +2918,8 @@ async fn media_playback_options(
             is_default: track.is_default,
         })
         .collect::<Vec<_>>();
+    // The same dub options as playback-info, so a client can store one.
+    audio_tracks.extend(dub_tracks.iter().map(|dub| dub.audio_option()));
     let subtitle_tracks = playback_subtitle_options(
         media_file_id,
         0,
@@ -4069,6 +4074,95 @@ mod tests {
             .unwrap();
         let metadata: MediaMetadata = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(metadata.duration_ms, 3_643_424);
+    }
+
+    #[tokio::test]
+    async fn playback_options_accept_and_remember_a_dubarr_dub() {
+        use wiremock::matchers::{method, path, query_param};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        const MEDIA_PATH: &str = "/path/does/not/exist/dub-preference.mkv";
+        let dubarr = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/tracks"))
+            .and(query_param("path", MEDIA_PATH))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "id": "dub-pref", "language": "th", "vendor": "v", "codec": "aac",
+                    "channels": 2, "title": "TH dub",
+                    "downloadUrl": "/api/v1/tracks/dub-pref/download"}])),
+            )
+            .mount(&dubarr)
+            .await;
+
+        let (router, state) = test_state().await;
+        state
+            .source_instances
+            .upsert(playarr_model::SourceInstance {
+                id: Uuid::new_v4(),
+                kind: playarr_model::SourceKind::Dubarr,
+                name: "Dubarr".to_string(),
+                base_url: dubarr.uri(),
+                api_key_encrypted: playarr_model::Sensitive::new("k".to_string()),
+                priority: 0,
+                default_root_folder_id: None,
+                folder_mappings: Default::default(),
+                default_quality_profile_id: None,
+                best_effort: false,
+                group_library_id: None,
+            });
+        let mut media_file = media_file_at(PathBuf::from(MEDIA_PATH));
+        media_file.duration_ms = Some(3_600_000);
+        let media_file_id = media_file.id;
+        let source_instance_id = media_file.source_instance_id;
+        media_file.work_id = crate::test_support::seed_movie(&state, "Test Movie A").await;
+        state.media_file_repo.create(&media_file).await.unwrap();
+        state.media_files.insert(media_file);
+        let user_id = Uuid::new_v4();
+        seed_streaming_user_with_library_allow(&state, user_id, vec![source_instance_id]).await;
+        let token = mint_access_token(&state, user_id);
+
+        let send = |method: &str, uri: String, body: Body| {
+            let request = HttpRequest::builder()
+                .method(method)
+                .uri(uri)
+                .header("Authorization", bearer_header(&token))
+                .header("content-type", "application/json")
+                .body(body)
+                .unwrap();
+            let router = router.clone();
+            async move {
+                let response = router.oneshot(request).await.unwrap();
+                let status = response.status();
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+                (status, json)
+            }
+        };
+        let options_uri = format!("/api/v1/media/{media_file_id}/playback-options");
+
+        let (status, body) = send(
+            "PATCH",
+            options_uri.clone(),
+            Body::from(
+                serde_json::json!({
+                    "quality_id": "original",
+                    "audio_track_id": "dubarr-dub-pref",
+                    "subtitle_track_id": null
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["preferences"]["audio_track_id"], "dubarr-dub-pref");
+
+        let (status, body) = send("GET", options_uri, Body::empty()).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["preferences"]["audio_track_id"], "dubarr-dub-pref");
+        assert_eq!(body["audio_tracks"][0]["label"], "TH dub");
     }
 
     #[test]

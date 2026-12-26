@@ -47,8 +47,16 @@ pub const TIMESTAMP_HEADER: &str = "x-playarr-timestamp";
 pub const NONCE_HEADER: &str = "x-playarr-nonce";
 
 /// Signed timestamps must be within this many seconds of the receiver's
-/// own clock; [`PeerReplayCache`] retains seen nonces for the same window.
+/// own clock; [`PeerReplayCache`] retains a seen nonce for as long as its
+/// signed timestamp stays acceptable (see [`replay_ttl_secs`]).
 const TIMESTAMP_TOLERANCE_SECS: i64 = 300;
+
+/// How long a nonce must be remembered. A timestamp ahead of this node's
+/// clock stays acceptable until `timestamp + TIMESTAMP_TOLERANCE_SECS`
+/// inclusive, which is later than `now + TIMESTAMP_TOLERANCE_SECS`.
+fn replay_ttl_secs(timestamp: i64, now_unix: i64) -> i64 {
+    (timestamp - now_unix).max(0) + TIMESTAMP_TOLERANCE_SECS + 1
+}
 
 /// Initial peer convergence can carry a complete availability page containing
 /// thousands of media rows. Keep a finite, peer-specific ceiling rather than
@@ -289,10 +297,12 @@ impl FromRequest<AppState> for PeerSignedRequest {
 
         // Only record the nonce after signature verification succeeds so an
         // unauthenticated caller cannot pollute the cache with bogus nonces.
-        if !state
-            .peer_replay_cache
-            .record_once(peer_id, nonce, now_unix, TIMESTAMP_TOLERANCE_SECS)
-        {
+        if !state.peer_replay_cache.record_once(
+            peer_id,
+            nonce,
+            now_unix,
+            replay_ttl_secs(timestamp, now_unix),
+        ) {
             return Err(unauthorized("replayed peer request nonce"));
         }
 
@@ -560,6 +570,30 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn remembers_a_nonce_until_a_future_timestamp_expires() {
+        let (_router, state) = test_state().await;
+        let peer_id = Uuid::new_v4();
+        let key = signing_key();
+        seed_peer(&state, peer_id, &key).await;
+        // The sender's clock is ahead, but inside the tolerance.
+        let timestamp = Utc::now().timestamp() + 240;
+
+        let app = test_router(state.app.clone());
+        let response = app
+            .oneshot(signed_request(
+                "POST", "/probe", b"{}", peer_id, &key, timestamp,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let last_accepted = timestamp + TIMESTAMP_TOLERANCE_SECS;
+        let cache = &state.app.peer_replay_cache;
+        assert!(cache.is_seen(peer_id, "test-nonce", last_accepted));
+        assert!(!cache.is_seen(peer_id, "test-nonce", last_accepted + 1));
     }
 
     #[tokio::test]

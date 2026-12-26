@@ -84,6 +84,7 @@ namespace Playarr.Xbox.ViewModels
         private PlaybackInfoResponse? _playbackInfo;
         private string? _selectedAudioTrackId;
         private string? _selectedSubtitleTrackId;
+        private int? _audioStreamIndex;
         private readonly bool _preferLocal;
         private readonly bool _requireDirectPlay;
 
@@ -367,7 +368,9 @@ namespace Playarr.Xbox.ViewModels
 
         /// <summary>
         /// Selects an audio track by the id <c>PlaybackInfoResponse.AudioTracks</c>
-        /// reported.
+        /// reported. A track the attached stream does not carry (a dub, or any
+        /// other track of an HLS stream) reloads the stream with that track at
+        /// the current position.
         /// </summary>
         /// <remarks>
         /// <strong>Verification needed:</strong> this correlates the
@@ -386,13 +389,55 @@ namespace Playarr.Xbox.ViewModels
         /// </remarks>
         public void SelectAudioTrack(string trackId)
         {
-            if (_playbackItem is null || PlaybackInfo is null)
+            // The page re-renders its list on every change, which reports the selected track again.
+            if (LoadState != PlayerLoadState.Ready || _playbackItem is null || PlaybackInfo is not { } info
+                || trackId == _selectedAudioTrackId)
             {
                 return;
             }
 
-            var index = IndexOf(PlaybackInfo.AudioTracks, trackId);
-            if (index < 0 || index >= _playbackItem.AudioTracks.Count)
+            var index = IndexOf(info.AudioTracks, trackId);
+            if (index < 0)
+            {
+                return;
+            }
+
+            var track = info.AudioTracks[index];
+            if (AudioTrackPolicy.NeedsRenegotiation(info.Mode, track, index, _playbackItem.AudioTracks.Count))
+            {
+                ReloadWithAudio(track, info);
+                return;
+            }
+
+            ApplyAudioTrack(trackId, index);
+        }
+
+        /// <summary>Negotiates the file again with <paramref name="track"/> and continues from the current position.</summary>
+        private void ReloadWithAudio(PlaybackTrackOption track, PlaybackInfoResponse info)
+        {
+            // Before the first frame the position is still 0, so the pending resume point stays.
+            if (_playbackStarted)
+            {
+                _resumePositionMs = (long)Player.PlaybackSession.Position.TotalMilliseconds + info.SourceOffsetMs;
+            }
+
+            _ = ReportProgressAsync();
+            _progressTimer?.Dispose();
+            _progressTimer = null;
+
+            _audioStreamIndex = track.StreamIndex;
+            _selectedAudioTrackId = track.Id;
+            _playbackItem = null;
+            _playbackStarted = false;
+            Player.Source = null;
+            LoadState = PlayerLoadState.Loading;
+            PlaybackInfo = null;
+            _ = LoadAsync();
+        }
+
+        private void ApplyAudioTrack(string trackId, int index)
+        {
+            if (_playbackItem is null || index < 0 || index >= _playbackItem.AudioTracks.Count)
             {
                 return;
             }
@@ -550,7 +595,13 @@ namespace Playarr.Xbox.ViewModels
                 }
 
                 var info = await _environment.ApiClient
-                    .GetPlaybackInfoAsync(_mediaFileId, profile, default, Services.DeviceCapsProvider.Current(profile))
+                    .GetPlaybackInfoAsync(
+                        _mediaFileId,
+                        profile,
+                        default,
+                        Services.DeviceCapsProvider.Current(profile),
+                        _audioStreamIndex,
+                        _audioStreamIndex is null ? null : _resumePositionMs)
                     .ConfigureAwait(false);
 
                 if (_requireDirectPlay && !DirectPlayFixturePolicy.IsDirect(info.Mode))
@@ -687,7 +738,7 @@ namespace Playarr.Xbox.ViewModels
         {
             if (!string.IsNullOrEmpty(info.SelectedAudioTrackId))
             {
-                SelectAudioTrack(info.SelectedAudioTrackId!);
+                ApplyAudioTrack(info.SelectedAudioTrackId!, IndexOf(info.AudioTracks, info.SelectedAudioTrackId!));
             }
 
             SelectSubtitleTrack(info.SelectedSubtitleTrackId);
@@ -709,9 +760,16 @@ namespace Playarr.Xbox.ViewModels
 
             var seekTarget = TimeSpan.FromMilliseconds(resumeFrom - info.SourceOffsetMs);
 
+            var item = _playbackItem;
+
             void OnOpened(MediaPlayer sender, object args)
             {
                 sender.MediaOpened -= OnOpened;
+                if (!ReferenceEquals(item, _playbackItem))
+                {
+                    return; // an audio reload replaced this source before it opened
+                }
+
                 try
                 {
                     sender.PlaybackSession.Position = seekTarget;

@@ -169,6 +169,10 @@ page sends neither header, so the gate lets it pass.
   Apple's public iTunes Lookup API, explicitly documented as *not* the
   compatibility source of truth, and expected to be throttled to roughly
   once a day by its caller.
+- Worth noting: the scaffold's fallback installed-version constant (`"0.1.0"`,
+  in `InstalledAppVersion.swift`) passes the checked-in `[ios] minSupported`
+  floor in `client-compatibility.toml`. Raise a floor only above versions that
+  no released client sends any more: the server gate answers 426 below it.
 
 ### Web — `clients/tv-web/web/`
 

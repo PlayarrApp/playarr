@@ -55,6 +55,7 @@ builder = """
 
   build() {"""
 s = s.replace("\n  build() {", builder, 1)
+assert s.count("      .hideTitleBar(true)\n") == 1
 s = s.replace("      .hideTitleBar(true)\n", "      .hideTitleBar(true)\n      .navDestination(this.previewRoutes)\n", 1)
 assert '.navDestination(this.previewRoutes)' in s
 open(p, 'w').write(s)

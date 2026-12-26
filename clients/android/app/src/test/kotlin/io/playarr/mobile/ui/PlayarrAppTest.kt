@@ -1,5 +1,6 @@
 package io.playarr.mobile.ui
 
+import io.playarr.shared.auth.model.HostedLinkClaim
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -44,6 +45,21 @@ class PlayarrAppTest {
         assertEquals(
             "https://v4-11-22-33-44.relay.playarr.app:9443/api?q=one#result",
             normaliseServerUrl("https://11.22.33.44:9443/api?q=one#result"),
+        )
+    }
+
+    @Test
+    fun `paired television remembers the relay address that answered`() {
+        val portless = "https://v4-203-0-113-10.relay.playarr.app"
+        val group = pairedServerGroup(
+            resolvedUrl = "$portless:8484",
+            claim = HostedLinkClaim(portless, "device-code", listOf(portless, "https://playarr.example.com")),
+        )
+
+        assertEquals("$portless:8484", group.lastGoodUrl)
+        assertEquals(
+            listOf("$portless:8484", portless, "https://playarr.example.com"),
+            group.servers.map { it.url },
         )
     }
 

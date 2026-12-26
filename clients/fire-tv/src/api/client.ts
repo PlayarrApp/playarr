@@ -40,7 +40,9 @@ import {
   type PeerAddressBundle,
 } from '@playarr-tv/api-client';
 import {mergeKnownServerGroup, rememberGroup, rememberServerSuccess} from '@playarr-tv/domain';
+import {decodeAccessTokenUserId} from '@playarr-tv/device-auth';
 import {APP_CONFIG} from '../config/appConfig';
+import {observeServerDate} from '../lib/serverClock';
 
 /**
  * `ApiClientConfig.fetchImpl`'s real declared shape -- it takes the already-
@@ -55,7 +57,10 @@ type RnFetch = (input: Request) => Promise<Response>;
 
 function withServerSuccessTracking(fetchImpl: RnFetch, baseUrl: string): RnFetch {
   return async (input) => {
+    const sentAt = Date.now();
     const response = await fetchImpl(input);
+    // Only writes: a cached read can carry an old date.
+    if (input.method !== 'GET' && input.method !== 'HEAD') observeServerDate(baseUrl, response.headers?.get('date'), sentAt, Date.now());
     if (response.ok) rememberServerSuccess(baseUrl);
     return response;
   };
@@ -121,5 +126,25 @@ export function createApiClient(baseUrl: string, options: CreateApiClientOptions
     },
   });
 
-  return withPeerAddressSelfHealing(instance, baseUrl);
+  const client = withPeerAddressSelfHealing(instance, baseUrl);
+  baseUrls.set(client, baseUrl);
+  return client;
+}
+
+/** The address each client was made for, letter for letter: the remembered server group finds its servers by it. */
+const baseUrls = new WeakMap<ApiClient, string>();
+
+/**
+ * The same server and session as `client`, for requests that belong to one profile. The token is chosen while a request
+ * is on its way (and again after a 401), when another profile may have signed in: such a token fails the request
+ * instead of writing one profile's data to the other.
+ */
+export function clientForProfile(client: ApiClient, userId: string | null): ApiClient {
+  return createApiClient(baseUrls.get(client) ?? client.resolveUrl(''), {
+    getAccessToken: async (request) => {
+      const token = await client.getAccessToken(request);
+      if (token && (decodeAccessTokenUserId(token) ?? null) !== userId) throw new Error('another profile has signed in');
+      return token;
+    },
+  });
 }

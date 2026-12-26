@@ -712,6 +712,7 @@ export const th: Translations = {
     "JPEG, PNG หรือ WebP ขนาดไม่เกิน 10 MB รูปจะถูกครอบเป็นสี่เหลี่ยมจัตุรัสและซิงค์กับโปรไฟล์ของคุณ",
   "settings.profileAvatar.documentTitle": "รูปโปรไฟล์ - การตั้งค่า",
   "settings.profileAvatar.horizontalPosition": "ตำแหน่งแนวนอน",
+  "settings.profileAvatar.loadFailed": "ไม่สามารถโหลดรูปโปรไฟล์ได้",
   "settings.profileAvatar.preset.alien": "รูปโปรไฟล์เอเลี่ยนแสนเป็นมิตร",
   "settings.profileAvatar.preset.astronaut": "รูปโปรไฟล์นักบินอวกาศ",
   "settings.profileAvatar.preset.cat": "รูปโปรไฟล์แมว",

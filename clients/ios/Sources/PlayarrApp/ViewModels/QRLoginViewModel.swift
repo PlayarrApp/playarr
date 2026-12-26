@@ -108,7 +108,7 @@ public final class QRLoginViewModel {
     @ObservationIgnored private let exchangeClaimForToken: @Sendable (URL, String, TimeInterval) async throws -> TokenResponse
     @ObservationIgnored private let storeSession: @MainActor (URL, [String], TokenResponse) async throws -> Void
     @ObservationIgnored private let sleep: @Sendable (TimeInterval) async throws -> Void
-    @ObservationIgnored private let normaliseServerURL: @Sendable (String) throws -> URL
+    @ObservationIgnored private let resolveServerURL: @Sendable (String) async throws -> URL
     @ObservationIgnored private var pairingTask: Task<Void, Never>?
 
     public init(
@@ -144,8 +144,8 @@ public final class QRLoginViewModel {
             let milliseconds = Int(max(0, seconds) * 1000)
             try await Task.sleep(for: .milliseconds(milliseconds))
         }
-        self.normaliseServerURL = { raw in
-            try LoginServerURL.normalise(raw)
+        self.resolveServerURL = { raw in
+            try await LoginServerURL.resolve(raw)
         }
     }
 
@@ -158,8 +158,8 @@ public final class QRLoginViewModel {
             let milliseconds = Int(max(0, seconds) * 1000)
             try await Task.sleep(for: .milliseconds(milliseconds))
         },
-        normaliseServerURL: @escaping @Sendable (String) throws -> URL = { raw in
-            try LoginServerURL.normalise(raw)
+        resolveServerURL: @escaping @Sendable (String) async throws -> URL = { raw in
+            try await LoginServerURL.resolve(raw)
         }
     ) {
         self.requestCode = requestCode
@@ -167,7 +167,7 @@ public final class QRLoginViewModel {
         self.exchangeClaimForToken = exchangeClaimForToken
         self.storeSession = storeSession
         self.sleep = sleep
-        self.normaliseServerURL = normaliseServerURL
+        self.resolveServerURL = resolveServerURL
     }
 
     public func showQRLogin() {
@@ -186,7 +186,7 @@ public final class QRLoginViewModel {
         pairingTask = Task { [weak self] in
             guard let self else { return }
             await self.runPairingLoop(initialRenewal: false)
-            self.pairingTask = nil
+            self.finishPairingTask()
         }
     }
 
@@ -195,7 +195,7 @@ public final class QRLoginViewModel {
         pairingTask = Task { [weak self] in
             guard let self else { return }
             await self.runPairingLoop(initialRenewal: true)
-            self.pairingTask = nil
+            self.finishPairingTask()
         }
     }
 
@@ -225,6 +225,19 @@ public final class QRLoginViewModel {
 
     // MARK: - Pairing loop
 
+    /// Clears the finished task's own handle. A cancelled task was replaced or dropped by `cancel()`,
+    /// so `pairingTask` may already hold its successor and must be left alone.
+    private func finishPairingTask() {
+        guard !Task.isCancelled else { return }
+        pairingTask = nil
+    }
+
+    /// Reports a failure, unless this pairing task was cancelled: its successor owns `state` then.
+    private func fail(_ message: String) {
+        guard !Task.isCancelled else { return }
+        state = .failed(message)
+    }
+
     private func runPairingLoop(initialRenewal: Bool) async {
         var backoff = Backoff()
         var isRenewal = initialRenewal
@@ -246,12 +259,14 @@ public final class QRLoginViewModel {
                 guard await waitBackoff(backoff.next()) else { return }
                 continue
             } catch let error as HostedDeviceLinkError {
-                state = .failed(Self.message(for: error))
+                fail(Self.message(for: error))
                 return
             } catch {
-                state = .failed(error.localizedDescription)
+                fail(error.localizedDescription)
                 return
             }
+
+            if Task.isCancelled { return }
 
             backoff.reset()
             state = .awaitingApproval(code)
@@ -266,11 +281,13 @@ public final class QRLoginViewModel {
 
             let primaryURL: URL
             do {
-                primaryURL = try normaliseServerURL(claim.serverURL)
+                primaryURL = try await resolveServerURL(claim.serverURL)
             } catch {
-                state = .failed("Playarr returned an invalid server address.")
+                fail("Playarr returned an invalid server address.")
                 return
             }
+
+            if Task.isCancelled { return }
 
             state = .authorizing(serverURL: primaryURL)
 
@@ -296,7 +313,7 @@ public final class QRLoginViewModel {
             } catch is CancellationError {
                 return
             } catch {
-                state = .failed(error.localizedDescription)
+                fail(error.localizedDescription)
             }
             return
         }
@@ -326,10 +343,10 @@ public final class QRLoginViewModel {
                 guard await waitBackoff(backoff.next()) else { return nil }
                 continue
             } catch let error as HostedDeviceLinkError {
-                state = .failed(Self.message(for: error))
+                fail(Self.message(for: error))
                 return nil
             } catch {
-                state = .failed(error.localizedDescription)
+                fail(error.localizedDescription)
                 return nil
             }
         }
@@ -365,7 +382,7 @@ public final class QRLoginViewModel {
                 case .authorizationExpired:
                     return nil
                 case .accessDenied:
-                    state = .declined
+                    if !Task.isCancelled { state = .declined }
                     return nil
                 case .transport:
                     guard await waitBackoff(backoff.next()) else { return nil }
@@ -374,11 +391,11 @@ public final class QRLoginViewModel {
                     guard await waitBackoff(backoff.next()) else { return nil }
                     continue
                 default:
-                    state = .failed(Self.message(for: error))
+                    fail(Self.message(for: error))
                     return nil
                 }
             } catch {
-                state = .failed(error.localizedDescription)
+                fail(error.localizedDescription)
                 return nil
             }
         }

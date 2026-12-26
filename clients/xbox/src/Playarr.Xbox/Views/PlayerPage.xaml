@@ -55,7 +55,8 @@
             Opacity="0.95">
             <StackPanel Margin="24" Spacing="16">
                 <TextBlock Text="Audio" Style="{StaticResource SubtitleTextBlockStyle}" />
-                <ListBox x:Name="AudioTrackList" SelectionChanged="AudioTrackList_SelectionChanged" />
+                <!-- A pick can reload the stream, so moving focus through the list must not select. -->
+                <ListBox x:Name="AudioTrackList" SingleSelectionFollowsFocus="False" SelectionChanged="AudioTrackList_SelectionChanged" />
                 <TextBlock Text="Subtitles" Style="{StaticResource SubtitleTextBlockStyle}" />
                 <ListBox x:Name="SubtitleTrackList" SelectionChanged="SubtitleTrackList_SelectionChanged" />
             </StackPanel>

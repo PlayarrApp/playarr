@@ -323,6 +323,79 @@ export function isEventStreamResponse(status: number, contentType: string | null
   return mime === "text/event-stream";
 }
 
+/**
+ * Decides when a streaming response may be reported. The header event carries no status code, only the final result of the
+ * request does. An SSE content type means the stream is live and is reported as 200 at once; any other response waits for the
+ * real status, so a 401 or a proxy's 502 page is never mistaken for an older server.
+ */
+export class LiveResponseGate {
+  private contentTypeValue: string | null = null;
+  private reportedValue: boolean = false;
+
+  /** Records the headers. `true` when the caller must report status 200 now. */
+  public onHeaders(contentType: string | null): boolean {
+    if (this.reportedValue) {
+      return false;
+    }
+    this.contentTypeValue = contentType;
+    if (!isEventStreamResponse(200, contentType)) {
+      return false;
+    }
+    this.reportedValue = true;
+    return true;
+  }
+
+  /** The real status arrived. `true` when the caller must report it (nothing reported yet, or 200 was wrong). */
+  public onFinalStatus(status: number): boolean {
+    const report = !this.reportedValue || status !== 200;
+    this.reportedValue = true;
+    return report;
+  }
+
+  /** Whether the end of the body may close the stream now; `false` means the real status is still to come. */
+  public mayEnd(): boolean {
+    return this.reportedValue;
+  }
+
+  public contentType(): string | null {
+    return this.contentTypeValue;
+  }
+}
+
+/** The part of the live-events service that `LiveEventsGate` drives. */
+export interface LiveEventsSwitch {
+  setActive(active: boolean): void;
+  reset(): void;
+}
+
+/** Live events run only while the app is in the foreground AND a session exists; a new session starts from a clean cursor. */
+export class LiveEventsGate {
+  private readonly target: LiveEventsSwitch;
+  private foreground: boolean = false;
+  private signedIn: boolean = false;
+
+  constructor(target: LiveEventsSwitch) {
+    this.target = target;
+  }
+
+  public setForeground(foreground: boolean): void {
+    this.foreground = foreground;
+    this.target.setActive(this.foreground && this.signedIn);
+  }
+
+  /** The session was established, replaced or cleared. */
+  public sessionChanged(signedIn: boolean): void {
+    this.signedIn = signedIn;
+    if (!signedIn) {
+      this.target.setActive(false);
+      this.target.reset();
+      return;
+    }
+    this.target.reset();
+    this.target.setActive(this.foreground);
+  }
+}
+
 /** Transient statuses retry with backoff; anything else non-SSE means an older server. */
 export function isTransientLiveStatus(status: number): boolean {
   return status === 401 || status === 403 || status === 408 || status === 425 || status === 429 || status >= 500;

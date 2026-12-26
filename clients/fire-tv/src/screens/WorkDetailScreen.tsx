@@ -17,6 +17,7 @@ import {useLanguage} from '../i18n/LanguageProvider';
 import {DetailRailContext} from '../navigation/DetailRailContext';
 import {ROUTES, type RouteName} from '../navigation/routes';
 import {runtimeLabel} from '../lib/runtimeLabel';
+import {onProgressSaved} from '../lib/progressWriter';
 import {snapshotFromWork, useWatchlistToggle} from '../lib/watchlist';
 import {Icon} from '../shell/icons';
 import {mix} from '../theme/color';
@@ -147,7 +148,7 @@ export function WorkDetailScreen({route, navigation, onPlay}: WorkDetailScreenPr
   const workId = route.params.workId;
   const state = useWorkDetail(client, workId);
   const credits = useAsyncData(() => client.getWorkCredits(workId), [client, workId]);
-  const progressState = useAsyncData(() => client.listWatchProgress(), [client, workId]);
+  const progressState = useAsyncData(() => client.listWatchProgress(), [client, workId], {subscribe: onProgressSaved});
   const detailWork = state.status === 'ready' ? state.data.work : null;
   // The static and cache-less servers return no similar titles: like the web, rank library titles by shared genres, same kind and release year.
   const similar = useAsyncData<Work[]>(async () => {
@@ -175,7 +176,16 @@ export function WorkDetailScreen({route, navigation, onPlay}: WorkDetailScreenPr
     return () => setRailTarget(null);
   }, [railKind, setRailTarget]);
   const isSeries = detailWork !== null && (detailWork.kind === 'series' || detailWork.kind === 'site');
-  const plan = useAsyncData<ResumePlan | null>(() => client.getResumePlan(workId).catch(() => null), [client, workId], {enabled: isSeries});
+  // Read again after playback: a fresh plan replaces the one an answer in the chooser gave. A failed re-read keeps the plan on screen.
+  const plan = useAsyncData<ResumePlan>(
+    () =>
+      client.getResumePlan(workId).then((fresh) => {
+        setResumePlanOverride(null);
+        return fresh;
+      }),
+    [client, workId],
+    {enabled: isSeries, subscribe: onProgressSaved},
+  );
   const movieMediaFileId = state.status === 'ready' ? state.data.media_file_id ?? null : null;
   const chapterState = useAsyncData(() => client.getMediaChapters(movieMediaFileId as string).catch(() => [] as MediaChapter[]), [client, movieMediaFileId], {
     enabled: movieMediaFileId !== null,

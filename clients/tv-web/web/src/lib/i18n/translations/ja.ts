@@ -710,6 +710,7 @@ export const ja: Translations = {
     "10 MB以下のJPEG、PNG、WebPに対応しています。写真は正方形に切り抜かれ、プロフィールに同期されます。",
   "settings.profileAvatar.documentTitle": "プロフィールアバター - 設定",
   "settings.profileAvatar.horizontalPosition": "横位置",
+  "settings.profileAvatar.loadFailed": "プロフィールアバターを読み込めませんでした。",
   "settings.profileAvatar.preset.alien": "フレンドリーな宇宙人のアバター",
   "settings.profileAvatar.preset.astronaut": "宇宙飛行士のアバター",
   "settings.profileAvatar.preset.cat": "猫のアバター",

@@ -4,6 +4,7 @@ struct TVSettingsView: View {
     @Environment(TVAppEnvironment.self) private var environment
     @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var serverError: String?
+    @State private var savingServer = false
     @State private var pairingTask: Task<Void, Never>?
     @State private var selectedSection = TVParityLaunch.liveSettingsSection ?? 0
     @FocusState private var focusedSection: Int?
@@ -95,7 +96,7 @@ struct TVSettingsView: View {
 
             // Focus sections: Right from any row enters the panel even where no control sits level with the row.
             if selectedSection != 0, selectedSection != 4 || TVParityLaunch.frozen {
-                TVSettingsPanel(section: selectedSection)
+                TVSettingsPanel(section: selectedSection, menuFocused: focusedSection != nil)
                     .focusSection()
             }
 
@@ -188,11 +189,7 @@ struct TVSettingsView: View {
                 )
                 .textContentType(.URL)
                 .autocorrectionDisabled()
-            Button("Save server") {
-                serverError = environment.saveServerAddress()
-                    ? nil
-                    : "Enter a valid HTTP or HTTPS server address."
-            }
+            Button(savingServer ? "Checking server…" : "Save server") { saveServer() }
             .font(TVTheme.bodyFont(emphasis: true))
             .foregroundStyle(DesignTokens.Color.brandPrimary)
             if let serverError {
@@ -281,6 +278,17 @@ struct TVSettingsView: View {
         case .failed(let message):
             Text(message).foregroundStyle(DesignTokens.Color.stateError)
             TVPrimaryButton(label: "Try pairing again") { beginPairing() }
+        }
+    }
+
+    /// Finding the server's port can take a few seconds; the button stays enabled so it keeps the focus.
+    private func saveServer() {
+        guard !savingServer else { return }
+        savingServer = true
+        Task {
+            let saved = await environment.saveServerAddress()
+            serverError = saved ? nil : "Enter a valid HTTP or HTTPS server address."
+            savingServer = false
         }
     }
 

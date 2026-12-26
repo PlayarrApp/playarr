@@ -7,11 +7,13 @@ import io.playarr.shared.data.model.PlaylistMediaType
 import io.playarr.shared.data.model.PlaybackEventRequest
 import io.playarr.shared.data.model.PlaybackStopReason
 import io.playarr.shared.data.model.UpdateWatchProgressRequest
+import io.playarr.shared.data.model.VerifyProfilePinRequest
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import retrofit2.HttpException
 
 class PlayarrHttpClientAuthTest {
     @Test
@@ -45,6 +47,40 @@ class PlayarrHttpClientAuthTest {
             assertEquals(1, refreshCalls)
             assertEquals("Bearer rejected-token", server.takeRequest().headers["Authorization"])
             assertEquals("Bearer replacement-token", server.takeRequest().headers["Authorization"])
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `rejected profile PIN is sent once and never refreshes the session`() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(401)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"error":"invalid_pin","message":"invalid profile PIN"}"""),
+        )
+        server.start()
+        try {
+            var refreshCalls = 0
+            val api = PlayarrHttpClient.create(
+                baseUrlProvider = { server.url("/").toString() },
+                clientPlatform = ClientPlatform.AndroidMobile,
+                clientVersion = "0.2.2",
+                accessTokenProvider = { "valid-token" },
+                refreshAccessToken = {
+                    refreshCalls++
+                    "replacement-token"
+                },
+            )
+
+            val error = runCatching { api.verifyProfilePin("user-b", VerifyProfilePinRequest("0000")) }.exceptionOrNull() as HttpException
+
+            assertEquals(401, error.code())
+            assertEquals(true, error.response()?.errorBody()?.string()?.contains("invalid_pin"))
+            assertEquals(0, refreshCalls)
+            assertEquals(1, server.requestCount)
         } finally {
             server.close()
         }

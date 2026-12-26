@@ -1,3 +1,4 @@
+import PlayarrKit
 import XCTest
 @testable import PlayarrTV
 
@@ -50,6 +51,39 @@ final class TVServerAddressTests: XCTestCase {
 
     func testRejectsUnsupportedSchemes() {
         XCTAssertNil(TVServerAddress.normalisedURL(from: "ftp://playarr.local"))
+    }
+
+    @MainActor
+    func testSavingAServerFallsBackToPort8484() async throws {
+        let suite = "TVServerAddressTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let environment = TVAppEnvironment(defaults: defaults)
+        environment.serverAddress = "11.22.33.44"
+
+        let saved = await environment.saveServerAddress(
+            portMemory: InMemoryRelayPortMemory(),
+            probe: { $0.hasSuffix(":8484") }
+        )
+
+        XCTAssertTrue(saved)
+        XCTAssertEqual(environment.serverURL.absoluteString, "https://v4-11-22-33-44.relay.playarr.app:8484")
+        XCTAssertEqual(defaults.string(forKey: TVAppEnvironment.serverURLKey), environment.serverURL.absoluteString)
+    }
+
+    @MainActor
+    func testSavingAnInvalidServerKeepsTheCurrentOne() async throws {
+        let suite = "TVServerAddressTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let environment = TVAppEnvironment(defaults: defaults)
+        let before = environment.serverURL
+        environment.serverAddress = "ftp://playarr.local"
+
+        let saved = await environment.saveServerAddress(portMemory: InMemoryRelayPortMemory(), probe: { _ in false })
+
+        XCTAssertFalse(saved)
+        XCTAssertEqual(environment.serverURL, before)
     }
 
     func testRejectsEmptyAddress() {

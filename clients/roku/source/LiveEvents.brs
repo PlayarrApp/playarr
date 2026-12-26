@@ -6,7 +6,7 @@
 ' sockets. roStreamSocket has no built-in TLS/system CA bundle verification for arbitrary
 ' operator HTTPS hosts. Per docs/architecture/live-events.md, this client therefore runs
 ' the documented 60-second TV fallback polling loop while signed in and foregrounded,
-' refreshing the active screen in place via loadHomeRails(). The pure SSE parser, header
+' refreshing the active screen in place via acceptHomeRailsRefresh(). The pure SSE parser, header
 ' builder, status classifier, and backoff helpers below match the shared client contract
 ' so a future batched/short-lived response or Roku runtime addition can plug straight in.
 

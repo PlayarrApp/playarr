@@ -14,12 +14,15 @@ import {useApiClient} from '../api/ApiClientProvider';
 import {mediaThumbnailUrl, preferredArtworkKind, workArtworkUrl} from '../api/artworkUrl';
 import {ArtworkImage} from '../components/ArtworkImage';
 import {useLanguage} from '../i18n/LanguageProvider';
-import {useTvBackNavigation} from '../navigation/backPolicy';
+import {useBackLayer, useTvBackNavigation} from '../navigation/backPolicy';
+import {onProgressSaved} from '../lib/progressWriter';
 import {useOnTop} from '../navigation/useOnTop';
 import {ROUTES} from '../navigation/routes';
 import {useTheme} from '../theme/ThemeProvider';
 import {focusNode, getFocusedTag, useDefaultFocus, useRemoteKey} from '../platform';
+import {TvFocusScope} from '../platform/focus';
 import {loadOnDeck, type OnDeckEntry} from '../lib/onDeck';
+import {isStackedPlan} from '../lib/resumePlan';
 import {runtimeLabel} from '../lib/runtimeLabel';
 import {blend} from '../theme/color';
 import {EdgeFade} from '../tv/EdgeFade';
@@ -31,6 +34,7 @@ import {RailFrost, Stage} from '../tv/Stage';
 import {ActionsDrawer} from '../tv/ActionsDrawer';
 import {PlaylistSheet} from '../tv/PlaylistSheet';
 import {useAccessToken} from './LibraryScreen';
+import type {PlayOptions} from './WorkDetailScreen';
 import {reportFocus} from '../debug/parityControl';
 
 interface HomeRail {
@@ -126,10 +130,28 @@ export function buildFallbackRails(
 
 const EMPTY: Work[] = [];
 
+/** Where the focused title is after the rails changed; the nearest card to its old place when it is gone. */
+export function followFocus(before: HomeRail[], after: HomeRail[], focus: {rail: number; item: number}): {rail: number; item: number} {
+  const from = before[focus.rail];
+  const work = from?.items[focus.item];
+  if (after.length === 0) return focus;
+  const sameRail = from ? after.findIndex((candidate) => candidate.id === from.id) : -1;
+  const rail = sameRail >= 0 ? sameRail : Math.min(focus.rail, after.length - 1);
+  const {items} = after[rail];
+  const sameItem = work && sameRail >= 0 ? items.findIndex((candidate) => candidate.id === work.id) : -1;
+  const item = sameItem >= 0 ? sameItem : Math.max(0, Math.min(focus.item, items.length - 1));
+  return rail === focus.rail && item === focus.item ? focus : {rail, item};
+}
+
 /** Longest Home holds its first render for the On Deck detail calls (the web's `ON_DECK_WAIT_MS`). */
 const ON_DECK_WAIT_MS = 2500;
 
-export function HomeScreen(): React.ReactElement {
+export interface HomeScreenProps {
+  /** Starts playback of a media file through the shell's player. */
+  onPlay?: (mediaFileId: string, options?: PlayOptions) => void;
+}
+
+export function HomeScreen({onPlay}: HomeScreenProps): React.ReactElement {
   const navigation = useNavigation<NavigationProp<ParamListBase>>();
   const client = useApiClient();
   const token = useAccessToken(client);
@@ -138,7 +160,7 @@ export function HomeScreen(): React.ReactElement {
   const {colour, scheme} = useTheme();
   useTvBackNavigation();
 
-  const railsState = useHomeRails(client, {lang: language});
+  const railsState = useHomeRails(client, {lang: language}, {subscribe: onProgressSaved});
   const needsFallback = railsState.status === 'empty' || railsState.status === 'error';
   const fallbackState = useCatalogBrowse(
     client,
@@ -155,26 +177,30 @@ export function HomeScreen(): React.ReactElement {
   const [progressRows, setProgressRows] = useState<WatchProgress[] | null>(null);
   const [stackedPlans, setStackedPlans] = useState<Map<string, ResumePlan>>(new Map());
   useEffect(() => {
-    let cancelled = false;
+    let latest = 0;
     // Home waits for On Deck, but never longer than the web does; later results still apply in place.
     const giveUp = setTimeout(() => setOnDeckSettled(true), ON_DECK_WAIT_MS);
-    loadOnDeck(client, {
-      isActive: () => !cancelled,
-      onProgress: setProgressRows,
-      onStackedPlans: setStackedPlans,
-      onEntries: (entries) => {
-        setOnDeck(entries);
-        setOnDeckSettled(true);
-      },
-    }).catch(() => {
-      if (!cancelled) {
-        setOnDeck([]);
-        setProgressRows(null);
-        setOnDeckSettled(true);
-      }
-    });
+    const load = (): void => {
+      const mine = ++latest;
+      loadOnDeck(client, {
+        isActive: () => mine === latest,
+        onProgress: setProgressRows,
+        onStackedPlans: setStackedPlans,
+        onEntries: (entries) => {
+          setOnDeck(entries);
+          setOnDeckSettled(true);
+        },
+      }).catch(() => {
+        // Nothing to show yet is an empty rail; a failed re-read keeps what is on screen.
+        if (mine === latest) setOnDeckSettled(true);
+      });
+    };
+    load();
+    // Home stays mounted under the player, so coming back from a title is not a new visit: read On Deck again.
+    const unsubscribe = onProgressSaved(load);
     return () => {
-      cancelled = true;
+      latest = -1;
+      unsubscribe();
       clearTimeout(giveUp);
     };
   }, [client]);
@@ -222,6 +248,13 @@ export function HomeScreen(): React.ReactElement {
   }, [railsState, fallbackState, siteState, onDeck, t]);
 
   const [focus, setFocus] = useState<{rail: number; item: number}>({rail: 0, item: 0});
+  // On Deck is read again after playback and can come back in another order. The cards keep the native focus, which
+  // raises no event, so the selection follows its title here.
+  const [focusedRails, setFocusedRails] = useState(rails);
+  if (focusedRails !== rails) {
+    setFocusedRails(rails);
+    setFocus(followFocus(focusedRails, rails, focus));
+  }
   // Settings > Appearance > Home screen artwork; re-read whenever Home is shown again.
   const [homeView, setHomeView] = useState(readHomeView);
   const [artworkSize, setArtworkSize] = useState<ArtworkSize>(() => readArtworkSize() ?? 'medium');
@@ -233,6 +266,7 @@ export function HomeScreen(): React.ReactElement {
   const [actionsWork, setActionsWork] = useState<Work | null>(null);
   const [playlistWork, setPlaylistWork] = useState<Work | null>(null);
   const [stackChooser, setStackChooser] = useState<{work: Work; plan: ResumePlan} | null>(null);
+  useBackLayer(stackChooser !== null, () => setStackChooser(null));
   const onTop = useOnTop();
   useRemoteKey((key, raw) => {
     if (onTop && key === 'menu' && raw.eventKeyAction === 0 && !actionsWork && !stackChooser) {
@@ -245,9 +279,6 @@ export function HomeScreen(): React.ReactElement {
   // dead. Put focus back on the selected card whenever the rails change and focus was lost (web keeps it in place).
   const selectedCardRef = useRef<View>(null);
   useDefaultFocus(selectedCardRef);
-  useEffect(() => {
-    if (!getFocusedTag()) focusNode(selectedCardRef);
-  }, [rails]);
 
   const railY = useRef(new Animated.Value(0)).current;
   // The rails scroll through their LEFT offset (JS-driven), not a transform: Vega's focus engine measures layout frames and
@@ -281,20 +312,34 @@ export function HomeScreen(): React.ReactElement {
     while (scrollXs.length <= rail) scrollXs.push(new Animated.Value(railLeft));
     Animated.timing(scrollXs[rail], {toValue: railLeft - u(target), duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false}).start();
   }, [scrollXs, railLeft, layout.cardPitch, layout.cardW]);
+  const latest = useRef({focus, onTop, focusItem});
+  latest.current = {focus, onTop, focusItem};
+  useEffect(() => {
+    // A page above Home has the remote: Home, still mounted under it, must not take the focus.
+    if (latest.current.onTop && !getFocusedTag()) focusNode(selectedCardRef);
+    // The rail scrolls to where the selected card now is.
+    latest.current.focusItem(latest.current.focus.rail, latest.current.focus.item);
+  }, [rails]);
   const openWork = useCallback((work: Work) => navigation.navigate(ROUTES.workDetail, {workId: work.id, backTo: ROUTES.home}), [navigation]);
   const openStack = useCallback((work: Work, plan: ResumePlan) => setStackChooser({work, plan}), []);
   const playResumeOption = useCallback(
-    (work: Work, plan: ResumePlan, option: ResumePlan['options'][number]) => {
+    (work: Work, option: ResumePlan['options'][number]) => {
       setStackChooser(null);
-      navigation.navigate(ROUTES.workDetail, {
-        workId: work.id,
-        backTo: ROUTES.home,
-        episodeId: option.episode_id,
-        mediaFileId: option.media_file_id,
-      });
-      void plan;
+      // Best effort: the answer must never hold back the playback the viewer asked for.
+      client
+        .recordResumeChoice(work.id, option)
+        .then((updated) =>
+          setStackedPlans((current) => {
+            const next = new Map(current);
+            if (isStackedPlan(updated)) next.set(work.id, updated);
+            else next.delete(work.id);
+            return next;
+          }),
+        )
+        .catch(() => undefined);
+      onPlay?.(option.media_file_id, {title: option.title ? `${work.title} · ${option.title}` : work.title});
     },
-    [navigation],
+    [client, onPlay],
   );
 
   const homeSettled =
@@ -405,69 +450,71 @@ export function HomeScreen(): React.ReactElement {
               padding: u(32),
             }}
           >
-            <T size={12} weight={700} ls={0.8} upper color={dark ? '#eaa6b6' : '#821e36'} lh={18}>
-              {t('components.resumeChooser.subtitle')}
-            </T>
-            <View style={{marginTop: u(6), marginBottom: u(18)}}>
-              <T size={24} weight={650} color={colour.ink} lh={30}>
-                {t('components.resumeChooser.title', {title: stackChooser.work.title})}
+            <TvFocusScope autoFocus trap={['up', 'down', 'left', 'right']}>
+              <T size={12} weight={700} ls={0.8} upper color={dark ? '#eaa6b6' : '#821e36'} lh={18}>
+                {t('components.resumeChooser.subtitle')}
               </T>
-            </View>
-            {stackChooser.plan.options.map((option, index) => (
+              <View style={{marginTop: u(6), marginBottom: u(18)}}>
+                <T size={24} weight={650} color={colour.ink} lh={30}>
+                  {t('components.resumeChooser.title', {title: stackChooser.work.title})}
+                </T>
+              </View>
+              {stackChooser.plan.options.map((option, index) => (
+                <Pressable
+                  key={`${option.kind}:${option.episode_id}`}
+                  hasTVPreferredFocus={index === 0}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${option.label}${option.title ? ` · ${option.title}` : ''}`}
+                  onPress={() => playResumeOption(stackChooser.work, option)}
+                  style={{
+                    marginBottom: u(10),
+                    paddingVertical: u(14),
+                    paddingHorizontal: u(18),
+                    borderRadius: u(10),
+                    backgroundColor: colour.surfaceSoft,
+                    borderWidth: 1,
+                    borderColor: colour.lineStrong,
+                  }}
+                >
+                  <T size={11} weight={600} upper color={colour.inkMuted} lh={16}>
+                    {option.kind.replace(/_/g, ' ')}
+                  </T>
+                  <T size={15} weight={610} color={colour.ink} lh={22} lines={2}>
+                    {option.title ? `${option.label} · ${option.title}` : option.label}
+                  </T>
+                  {option.kind === 'unfinished' ? (
+                    <View style={{marginTop: u(6), height: u(4), borderRadius: u(2), backgroundColor: 'rgba(255,255,255,0.16)'}}>
+                      <View
+                        style={{
+                          width: `${Math.max(0, Math.min(100, option.progress_percent))}%`,
+                          height: '100%',
+                          borderRadius: u(2),
+                          backgroundColor: '#cf3157',
+                        }}
+                      />
+                    </View>
+                  ) : null}
+                </Pressable>
+              ))}
               <Pressable
-                key={`${option.kind}:${option.episode_id}`}
-                hasTVPreferredFocus={index === 0}
                 accessibilityRole="button"
-                accessibilityLabel={`${option.label}${option.title ? ` · ${option.title}` : ''}`}
-                onPress={() => playResumeOption(stackChooser.work, stackChooser.plan, option)}
+                accessibilityLabel={t('components.resumeChooser.cancel')}
+                onPress={() => setStackChooser(null)}
                 style={{
-                  marginBottom: u(10),
-                  paddingVertical: u(14),
+                  marginTop: u(8),
+                  paddingVertical: u(12),
                   paddingHorizontal: u(18),
                   borderRadius: u(10),
-                  backgroundColor: colour.surfaceSoft,
                   borderWidth: 1,
                   borderColor: colour.lineStrong,
+                  alignSelf: 'flex-start',
                 }}
               >
-                <T size={11} weight={600} upper color={colour.inkMuted} lh={16}>
-                  {option.kind.replace(/_/g, ' ')}
+                <T size={14} weight={600} color={colour.ink} lh={20}>
+                  {t('components.resumeChooser.cancel')}
                 </T>
-                <T size={15} weight={610} color={colour.ink} lh={22} lines={2}>
-                  {option.title ? `${option.label} · ${option.title}` : option.label}
-                </T>
-                {option.kind === 'unfinished' ? (
-                  <View style={{marginTop: u(6), height: u(4), borderRadius: u(2), backgroundColor: 'rgba(255,255,255,0.16)'}}>
-                    <View
-                      style={{
-                        width: `${Math.max(0, Math.min(100, option.progress_percent))}%`,
-                        height: '100%',
-                        borderRadius: u(2),
-                        backgroundColor: '#cf3157',
-                      }}
-                    />
-                  </View>
-                ) : null}
               </Pressable>
-            ))}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={t('components.resumeChooser.cancel')}
-              onPress={() => setStackChooser(null)}
-              style={{
-                marginTop: u(8),
-                paddingVertical: u(12),
-                paddingHorizontal: u(18),
-                borderRadius: u(10),
-                borderWidth: 1,
-                borderColor: colour.lineStrong,
-                alignSelf: 'flex-start',
-              }}
-            >
-              <T size={14} weight={600} color={colour.ink} lh={20}>
-                {t('components.resumeChooser.cancel')}
-              </T>
-            </Pressable>
+            </TvFocusScope>
           </View>
         </View>
       ) : null}

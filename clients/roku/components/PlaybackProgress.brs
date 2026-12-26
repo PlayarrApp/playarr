@@ -104,8 +104,17 @@ sub persistPlaybackProgress(completed as Boolean)
     }
     ' Keep a reference so the task is not collected before it finishes.
     m.progressTasks.Push(task)
+    m.progressWriteTask = task
+    task.ObserveField("result", "onProgressWritten")
     if m.progressTasks.Count() > 4 then m.progressTasks.Shift()
     task.control = "RUN"
+end sub
+
+' The last write has finished (or failed): a resume plan the detail page waits for can be read now.
+sub onProgressWritten(event as Object)
+    if m.progressWriteTask = invalid or not m.progressWriteTask.isSameNode(event.GetRoSGNode()) then return
+    m.progressWriteTask = invalid
+    sendResumePlanRefresh()
 end sub
 
 ' How many replacement sessions a player may ask for after the server reaped or evicted its idle on-demand session.

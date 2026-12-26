@@ -13,6 +13,27 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- HarmonyOS: a token refresh or progress save that is still in flight during sign-out or a profile switch no longer signs the old profile back in, replaces the new profile's tokens or records the save for the new profile.
+- iPhone and iPad: fixed live events never arriving, the close button that started Picture-in-Picture, Picture-in-Picture pausing in the background, and QR sign-in loops that could not be cancelled (mo-hvtvai, 17.10974).
+- Apple TV: fixed household blocks that stayed stale after a profile switch, the "Switch profile" button, the remaining-time badge, the resume target after playback, audio changes while a subtitle is on, and a settings button below the screen edge (mo-hvtvai, 17.10974).
+- Apple TV: a server address without a port now falls back from 443 to 8484 (mo-hvtvai, 17.10974).
+- Fixed the client version floors, which refused iOS, web, webOS and Tizen builds with a 426 response (mo-hvtvai, 17.10974).
+- Fixed dub audio tracks being refused when a client saves its playback options (mo-hvtvai, 17.10974).
+- Fixed a crash in account sync when a peer relays a row for a deleted account (mo-hvtvai, 17.10974).
+- Fixed the device-code rate limit, which counted all clients behind a trusted proxy as one, and added the retry time to its response (mo-hvtvai, 17.10974).
+- Fixed a webhook that arrives shortly after another one being dropped: the calendar now gets one more refresh (mo-hvtvai, 17.10974).
+- HarmonyOS: fixed series Play on phones and tablets when there is a choice of episode, live events after sign-in and after temporary errors, and the household block that covered the Profiles page (mo-hvtvai, 17.10974).
+- HarmonyOS: fixed the mini-player losing progress, leaving a second player running and continuing after sign-out, seeking that dropped the chosen audio and quality, and a cancelled cast that still started (mo-hvtvai, 17.10974).
+- HarmonyOS: sign-out and profile changes no longer wait on an unreachable server while the mini-player closes, and a late progress save cannot reach the next profile (mo-hvtvai, 17.10974).
+- Fixed the OpenAPI contract check so a breaking API change fails CI. The check had no baseline to compare with in CI, and it passed even when it reported a breaking change (mo-hvtvai, 17.10974).
+- The OpenAPI contract check now compares a push with the tip before it and a manual run with the branch's merge base, runs a pinned `oasdiff` image, reports tool failures apart from contract breaks, and accepts intentional breaks recorded in `backend/openapi/accepted-breaking-changes.txt`.
+- Fire TV: the episode picked in the Home resume chooser now plays, and Back closes the chooser (mo-hvtvai, 17.10974).
+- Roku: the background Home refresh no longer moves focus or leaves the current page, a failed resume choice no longer covers playback, and Resume uses the current target after playback (mo-hvtvai, 17.10974).
+- Android: a wrong profile PIN now counts as one attempt, and TV pairing saves the server address that works (mo-hvtvai, 17.10974).
+- Sailfish: a settings write error no longer signs the user out (mo-hvtvai, 17.10974).
+- Xbox: fixed live events after a start with a saved session and after QR pairing, dead event connections, dub track selection, Home rail titles in the chosen language, and filter drawer focus in Thai and Japanese (mo-hvtvai, 17.10974).
+- Fire TV keeps the resume point on every way out of the player: Back, another title or quality, a pending skip, a stalled stream, the app going to the background, a replay after the end, and a stream that recovers from an error. A save the network drops is kept on the device and sent later, stamped with the time it happened, so it never replaces newer progress from another device or reaches another profile. A title opens at the newest position, also when another device went further while the TV was offline. Playback no longer starts after you leave the player or while the app is in the background. (mo-62735g, 12.871)
+- Fire TV Home, library, search and detail pages show the new progress as soon as the player has saved it, without moving the focus you had. (mo-62735g, 12.871)
 - Align native player parity for reveal-only first input (Roku, Xbox, HarmonyOS), minimum 0.05 Mbps floor on Original bitrate labels (Roku, Xbox), and iOS `AVPictureInPictureController` layer/minimise wiring (mo-6lzw7n, 20.473).
 - Harden refresh-token rotation against apps killed mid-refresh (`mo-jksjfo`, `2.10080`):
   - **Roku**: verify both `refresh_token` and `access_token` read back from the registry in `SaveTokens` (returning a boolean) and persist before adopting the rotated pair in memory in `acceptTokenResponse`.
@@ -3816,6 +3837,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security
 
+- Peer request nonces are now remembered until the signed timestamp expires, so a request from a server with a fast clock cannot be replayed (mo-hvtvai, 17.10974).
+- The device-pairing rate limit counts an IPv6 client by its /64 network, so rotating addresses no longer resets it.
 - Revoke active refresh sessions when an account is disabled or its password changes, and reject disabled accounts across bearer, refresh, unlock, SSE, calendar-feed, and capability-token paths (`mo-ayfelv`).
 - Bind peer account-sync privileges and password updates to the authenticated sender peer's own origin, strip privileges on relayed policy inserts, and quarantine relayed user inserts or future-skewed rows for admin review (`mo-4mulke`).
 - Meter elapsed playback time continuously during direct-play streams and stop streams immediately when a child profile's watch budget or schedule is exhausted (`mo-xytv8a`).
@@ -3843,6 +3866,10 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Testing
 
+- The gradient image check compares image content instead of compressed bytes, so it passes on Node versions with a different zlib.
+- Fixed the Harmony preview patchers, which no longer matched the detail and index pages, and added a test that applies all of them to the real sources (mo-hvtvai, 17.10974).
+- CI now runs the parity harness tests when the Harmony or Sailfish sources that they read change, and runs all Harmony source tests and Sailfish tests (mo-hvtvai, 17.10974).
+- Fixed a language write counter test and a Home statement count test that failed when other tests ran at the same time (mo-hvtvai, 17.10974).
 - Design report capture: `scripts/parity/capture-design.mjs` photographs every screen of the owner's screen list (design-screens.json, read by suite-design.mjs) in dark and light on web-tv, web-tablet and web-phone, and the web driver gained `withPage`, `plainShot`, `allowApiErrors` and `signedOutOptions` for the signed-out and outside-shell screens.
 - Pin the Fire TV calendar screen test to a fixed clock so it no longer fails when the real month changes.
 - Harmony parity r18: the HarmonyOS TV `player-controls` web reference is recaptured in both themes with the video picture hidden (new `tv-harmony` group in `web-refs.json`, `hideVideo` driver step), because the Previewer cannot decode video; the layout exporter now reads per-edge borders on Text boxes, Settings setting boxes no longer include the gap below them, and stale player and placeholder comments are corrected.

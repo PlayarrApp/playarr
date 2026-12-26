@@ -5,6 +5,8 @@ import SwiftUI
 /// geometry on a 1920x1080 canvas (absolute x/y of each element, panel column at x 773.8).
 struct TVSettingsPanel: View {
     var section: Int
+    /// The section list on the left holds the focus: a scrolled panel goes back to its top.
+    var menuFocused = false
     @Environment(TVAppEnvironment.self) private var environment
     @State private var avatarOverride: String?
     @AppStorage(DeviceMediaCaps.forceDirectVideoKey) private var forceDirectVideo = false
@@ -23,7 +25,7 @@ struct TVSettingsPanel: View {
             switch section {
             case 1: avatar
             case 2: language
-            case 3: player
+            case 3: scrollingPlayer
             case 4: server
             case 5: lock
             case 6: invite
@@ -209,6 +211,26 @@ struct TVSettingsPanel: View {
         ("UHD", "2160p", [12, 20, 35]), ("FHD", "1080p", [4, 8, 12]), ("HD", "720p", [2, 4, 6]), ("SD", "480p", [1, 2, 3]),
     ]
 
+    private static let playerScrollLeading: CGFloat = 740
+
+    /// The player rows run below the 1080-pt canvas: they scroll, so focus can bring the lower controls on screen.
+    /// The scroll view starts right of the section list (it ends at x 624), so it never covers those rows.
+    private var scrollingPlayer: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                player
+                    .frame(width: 1920, height: 1580, alignment: .topLeading)
+                    .padding(.leading, -Self.playerScrollLeading)
+                    .id("player-top")
+            }
+            .frame(width: 1920 - Self.playerScrollLeading, height: 1080)
+            .padding(.leading, Self.playerScrollLeading)
+            .onChange(of: menuFocused) { _, focused in
+                if focused { proxy.scrollTo("player-top", anchor: .top) }
+            }
+        }
+    }
+
     private var player: some View {
         let columns: [(String, CGFloat)] = [("Low", 968.8), ("Medium", 1237.5), ("High", 1506.1)]
         return ZStack(alignment: .topLeading) {
@@ -287,7 +309,7 @@ struct TVSettingsPanel: View {
                 }
                 .buttonStyle(TVFocusableCardButtonStyle())
                 .disabled(resumeResetBusy)
-                .offset(x: left, y: 1448)
+                .pinned(x: left, y: 1448, w: 380, h: 62) // not an offset: focus scrolls to the layout position
                 if let message = resumeResetMessage {
                     text(message, x: left, y: 1524, w: 995, h: 22, size: 13.12, css: 400, color: soft)
                 }
@@ -311,7 +333,7 @@ struct TVSettingsPanel: View {
                 }
                 .buttonStyle(TVFocusableCardButtonStyle())
                 .accessibilityLabel("\(title) \(label)")
-                .offset(x: x, y: y)
+                .pinned(x: x, y: y, w: 239.7, h: 62)
             }
         }
     }

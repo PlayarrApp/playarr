@@ -116,6 +116,7 @@ import io.playarr.shared.auth.QrPairingFlow
 import io.playarr.shared.auth.QrPairingUpdate
 import io.playarr.shared.auth.KnownServerGroupStore
 import io.playarr.shared.auth.model.ClientPlatform
+import io.playarr.shared.auth.model.HostedLinkClaim
 import io.playarr.shared.auth.model.HostedLinkCodeResponse
 import io.playarr.shared.auth.model.KnownServer
 import io.playarr.shared.auth.model.KnownServerGroup
@@ -137,6 +138,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -384,19 +386,21 @@ internal class LoginViewModel @Inject constructor(
 
     private suspend fun completeHostedPairing(linked: QrPairingUpdate.Linked) {
         val claim = linked.claim
-        val urls = (listOf(claim.serverUrl) + claim.serverUrls).distinct()
+        // prepareServer stored the address that answered, which can differ from the claim's port-less relay URL.
+        val resolvedUrl = serverConfigStore.baseUrl.first().ifBlank { claim.serverUrl }
         tokenStore.save(linked.token)
-        knownServerGroupStore.rememberGroup(
-            KnownServerGroup(
-                servers = urls.map { KnownServer(url = it) },
-                lastGoodUrl = claim.serverUrl,
-            ),
-        )
+        knownServerGroupStore.rememberGroup(pairedServerGroup(resolvedUrl, claim))
         val current = runCatching { api.listAvailableProfiles().firstOrNull { it.isCurrent } }.getOrNull()
-        current?.let { tokenStore.saveIdentity(it.id, it.displayName, claim.serverUrl) }
+        current?.let { tokenStore.saveIdentity(it.id, it.displayName, resolvedUrl) }
         _pairing.value = PairingState.Idle
     }
 }
+
+/** The addresses remembered after a TV is paired: the one that answered first, then the claim's own list. */
+internal fun pairedServerGroup(resolvedUrl: String, claim: HostedLinkClaim) = KnownServerGroup(
+    servers = (listOf(resolvedUrl, claim.serverUrl) + claim.serverUrls).distinct().map { KnownServer(url = it) },
+    lastGoodUrl = resolvedUrl,
+)
 
 private fun loginFailure(error: Exception): LoginFailure = when {
     error.message?.contains("400") == true -> LoginFailure.MissingCredentials
