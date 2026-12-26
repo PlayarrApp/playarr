@@ -55,7 +55,8 @@ builder = """
 
   build() {"""
 s = s.replace("\n  build() {", builder, 1)
-s = s.replace("    .hideTitleBar(true)\n  }\n}", "    .hideTitleBar(true)\n    .navDestination(this.previewRoutes)\n  }\n}", 1)
+assert s.count("      .hideTitleBar(true)\n") == 1
+s = s.replace("      .hideTitleBar(true)\n", "      .hideTitleBar(true)\n      .navDestination(this.previewRoutes)\n", 1)
 assert '.navDestination(this.previewRoutes)' in s
 open(p, 'w').write(s)
 
@@ -68,7 +69,12 @@ if '.clip(false)' not in s:
         fixed = '.width(1920)\n    .height(1080)\n    .margin({ left: 240, top: 60 })'
     else:
         fixed = '.width(360)\n    .height(780)\n    .margin({ left: 60, top: 60 })'
+    assert s.count('.mode(NavigationMode.Stack)') == 1
     s = s.replace('.mode(NavigationMode.Stack)', '.mode(NavigationMode.Stack)\n    ' + fixed + '\n    .clip(false)', 1)
+    # The mini-player's Stack aligns to the bottom end, which would move the fixed stage away from its offset.
+    align = 'Stack({ alignContent: Alignment.BottomEnd }) {\n      Navigation('
+    assert s.count(align) == 1
+    s = s.replace(align, align.replace('BottomEnd', 'TopStart'), 1)
     open(p, 'w').write(s)
 
 # The device profile is read from the stage, not the larger window.

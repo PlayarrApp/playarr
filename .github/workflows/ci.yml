@@ -548,7 +548,7 @@ jobs:
           node-version: '22'
 
       - name: Run Sailfish JS unit tests
-        run: node --test clients/sailfish/tests/start-route.test.mjs
+        run: node --test clients/sailfish/tests/*.test.mjs
 
       - name: Check Sailfish Python helper syntax
         run: python3 -m py_compile clients/sailfish/tests/fake_server.py
@@ -755,7 +755,8 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          # The tests load .ets files through module.registerHooks, which Node 20 does not have.
+          node-version: '24'
           cache: npm
           cache-dependency-path: clients/harmony/tools/package-lock.json
 
@@ -767,6 +768,9 @@ jobs:
 
       - name: Run core logic tests
         run: node tools/run-core-tests.mjs
+
+      - name: Run the source and player session tests
+        run: node --test tests/*.test.mjs
 
   # ArkTS compile. Same steps as the release workflow (harmony-ci.yml), which proved them on a dispatch; the SDK
   # (about 4.5 GB) is cached, so a warm run is a few minutes and a cold one about six.
