@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { routeDirection, routeMotionApplies } from "./routeMotion";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { routeAnimationsEnd, routeDirection, routeMotionApplies } from "./routeMotion";
 
 describe("route motion", () => {
   it("treats browser Back and moves up the tree as Back, everything else as forward", () => {
@@ -17,5 +17,32 @@ describe("route motion", () => {
     expect(routeMotionApplies("/movies", "/movies")).toBe(false);
     expect(routeMotionApplies("/", "/settings")).toBe(true);
     expect(routeMotionApplies("/settings", "/")).toBe(true);
+  });
+});
+
+describe("the end of a route transition", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("waits for a transition that started late, and ignores other animations", async () => {
+    let finish = () => {};
+    const late = { animationName: "route-enter-back-a", playState: "running", finished: new Promise<void>((resolve) => { finish = resolve; }) };
+    const spinner = { animationName: "spin", playState: "running", finished: new Promise(() => {}) };
+    let animations: unknown[] = [late, spinner];
+    vi.stubGlobal("document", { getAnimations: () => animations });
+
+    let ended = false;
+    const end = routeAnimationsEnd().then(() => { ended = true; });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ended).toBe(false);
+
+    animations = [spinner];
+    finish();
+    await end;
+    expect(ended).toBe(true);
+  });
+
+  it("ends at once where the browser cannot list animations", async () => {
+    vi.stubGlobal("document", {});
+    await expect(routeAnimationsEnd()).resolves.toBeUndefined();
   });
 });

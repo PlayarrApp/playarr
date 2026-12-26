@@ -31,6 +31,21 @@ export function routeMotionApplies(from: string, to: string): boolean {
   return !player(from) && !player(to);
 }
 
+/**
+ * Resolves when no route transition runs any more. The animation starts at the first paint after the navigation, which a
+ * slow TV reaches late: removing the token on a timer alone cancels the transition partway and the page snaps into place.
+ */
+export async function routeAnimationsEnd(live: () => boolean = () => true): Promise<void> {
+  while (live()) {
+    const running = (document.getAnimations?.() ?? []).filter(
+      (animation) =>
+        (animation as CSSAnimation).animationName?.startsWith("route-enter") && animation.playState === "running"
+    );
+    if (running.length === 0) return;
+    await Promise.allSettled(running.map((animation) => animation.finished));
+  }
+}
+
 export function useRouteMotion(): RouteMotion | undefined {
   const { pathname, key } = useLocation();
   const [expiredKey, setExpiredKey] = useState<string | null>(null);
@@ -60,8 +75,16 @@ export function useRouteMotion(): RouteMotion | undefined {
   // a filter change) mints a new location key and must not revive an expired token, or the whole page re-animates.
   const motionKey = state.current.key;
   useEffect(() => {
-    const timer = window.setTimeout(() => setExpiredKey(motionKey), ROUTE_MOTION_MS + 80);
-    return () => window.clearTimeout(timer);
+    let live = true;
+    const timer = window.setTimeout(() => {
+      void routeAnimationsEnd(() => live).then(() => {
+        if (live) setExpiredKey(motionKey);
+      });
+    }, ROUTE_MOTION_MS + 80);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
   }, [motionKey]);
   return expiredKey === motionKey ? undefined : state.current.motion;
 }
