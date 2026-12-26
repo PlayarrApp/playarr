@@ -1,0 +1,1 @@
+- Fixed a language write counter test that failed when other database tests ran at the same time (mo-hvtvai, 17.10974).
