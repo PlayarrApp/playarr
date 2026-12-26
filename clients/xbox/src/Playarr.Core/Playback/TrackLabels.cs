@@ -110,6 +110,22 @@ namespace Playarr.Core.Playback
             };
         }
 
+        /// <summary>
+        /// The track the audio button names, as on web: the selected one, otherwise the first.
+        /// Null only when the title has no audio track, which is when the button is disabled.
+        /// </summary>
+        public static PlaybackTrackOption? ActiveAudioTrack(IEnumerable<PlaybackTrackOption> tracks, string? selectedId)
+        {
+            PlaybackTrackOption? first = null;
+            foreach (var track in tracks)
+            {
+                if (track.Id == selectedId) return track;
+                first ??= track;
+            }
+
+            return first;
+        }
+
         public static string AudioTrackLabel(PlaybackTrackOption track)
         {
             var language = LanguageName(track.Language);
