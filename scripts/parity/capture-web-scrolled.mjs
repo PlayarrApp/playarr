@@ -5,7 +5,6 @@
 //   node capture-web-scrolled.mjs --base http://127.0.0.1:18484 --out <dir> [--theme light|dark|both] [--cards 4]
 // Uses the fixture viewer (password from scripts/fixtures/catalog.mjs, default fixture-pass-0001) and the TV layout (1920x1080).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 
@@ -17,8 +16,9 @@ const themes = opt("theme", "both") === "both" ? ["light", "dark"] : [opt("theme
 const cards = Number(opt("cards", "4"));
 const layout = opt("layout", "tv"); // tv: focus moves right by <cards>; mobile: the first rail is scrolled so card <cards> is at the leading edge
 const mobile = layout === "mobile";
-const executablePath = process.env.PLAYARR_CHROMIUM ?? `${homedir()}/.cache/ms-playwright/chromium-1223/chrome-linux64/chrome`;
-const browser = await chromium.launch(process.env.PARITY_CHROME_CHANNEL ? { channel: process.env.PARITY_CHROME_CHANNEL } : { executablePath });
+// Default: the browser revision this package's playwright-core installs; a pinned revision here broke on every Playwright upgrade.
+const executablePath = process.env.PLAYARR_CHROMIUM;
+const browser = await chromium.launch(process.env.PARITY_CHROME_CHANNEL ? { channel: process.env.PARITY_CHROME_CHANNEL } : executablePath ? { executablePath } : {});
 for (const theme of themes) {
   const ctx = await browser.newContext(mobile
     ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, reducedMotion: "reduce", colorScheme: theme }
