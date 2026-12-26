@@ -127,6 +127,15 @@ export function buildFallbackRails(
 
 const EMPTY: Work[] = [];
 
+/** Where the focused title is after the rails changed; the same place when it is gone. */
+export function followFocus(before: HomeRail[], after: HomeRail[], focus: {rail: number; item: number}): {rail: number; item: number} {
+  const from = before[focus.rail];
+  const work = from?.items[focus.item];
+  const rail = from ? after.findIndex((candidate) => candidate.id === from.id) : -1;
+  const item = work && rail >= 0 ? after[rail].items.findIndex((candidate) => candidate.id === work.id) : -1;
+  return item < 0 || (rail === focus.rail && item === focus.item) ? focus : {rail, item};
+}
+
 /** Longest Home holds its first render for the On Deck detail calls (the web's `ON_DECK_WAIT_MS`). */
 const ON_DECK_WAIT_MS = 2500;
 
@@ -227,6 +236,13 @@ export function HomeScreen(): React.ReactElement {
   }, [railsState, fallbackState, siteState, onDeck, t]);
 
   const [focus, setFocus] = useState<{rail: number; item: number}>({rail: 0, item: 0});
+  // On Deck is read again after playback and can come back in another order. The cards keep the native focus, which
+  // raises no event, so the selection follows its title here.
+  const [focusedRails, setFocusedRails] = useState(rails);
+  if (focusedRails !== rails) {
+    setFocusedRails(rails);
+    setFocus(followFocus(focusedRails, rails, focus));
+  }
   // Settings > Appearance > Home screen artwork; re-read whenever Home is shown again.
   const [homeView, setHomeView] = useState(readHomeView);
   const [artworkSize, setArtworkSize] = useState<ArtworkSize>(() => readArtworkSize() ?? 'medium');
@@ -250,9 +266,6 @@ export function HomeScreen(): React.ReactElement {
   // dead. Put focus back on the selected card whenever the rails change and focus was lost (web keeps it in place).
   const selectedCardRef = useRef<View>(null);
   useDefaultFocus(selectedCardRef);
-  useEffect(() => {
-    if (!getFocusedTag()) focusNode(selectedCardRef);
-  }, [rails]);
 
   const railY = useRef(new Animated.Value(0)).current;
   // The rails scroll through their LEFT offset (JS-driven), not a transform: Vega's focus engine measures layout frames and
@@ -286,6 +299,14 @@ export function HomeScreen(): React.ReactElement {
     while (scrollXs.length <= rail) scrollXs.push(new Animated.Value(railLeft));
     Animated.timing(scrollXs[rail], {toValue: railLeft - u(target), duration: 220, easing: Easing.out(Easing.cubic), useNativeDriver: false}).start();
   }, [scrollXs, railLeft, layout.cardPitch, layout.cardW]);
+  const latest = useRef({focus, onTop, focusItem});
+  latest.current = {focus, onTop, focusItem};
+  useEffect(() => {
+    // A page above Home has the remote: Home, still mounted under it, must not take the focus.
+    if (latest.current.onTop && !getFocusedTag()) focusNode(selectedCardRef);
+    // The rail scrolls to where the selected card now is.
+    latest.current.focusItem(latest.current.focus.rail, latest.current.focus.item);
+  }, [rails]);
   const openWork = useCallback((work: Work) => navigation.navigate(ROUTES.workDetail, {workId: work.id, backTo: ROUTES.home}), [navigation]);
   const openStack = useCallback((work: Work, plan: ResumePlan) => setStackChooser({work, plan}), []);
   const playResumeOption = useCallback(

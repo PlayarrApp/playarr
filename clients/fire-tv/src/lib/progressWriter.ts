@@ -1,19 +1,24 @@
 /**
  * Delivers watch positions to the server without losing or reordering them.
  *
- *  - One request per title at a time, always the newest position next: a slow heartbeat can never land after, and
- *    overwrite, the final save of the same title.
+ *  - One request per title at a time, always the newest position next, and each says when it happened on the server's
+ *    clock: a slow or repeated heartbeat can never overwrite the final save of the same title, and a position that was
+ *    stuck here can never overwrite newer progress from another device.
  *  - A save the network dropped is retried with a backoff until the server answers. Every unsaved position is also kept
  *    in storage, so it survives the OS killing the backgrounded app and goes out on the next start.
  *  - A position belongs to the profile that watched it. It is never sent under another one.
  */
 import {ApiError, type ApiClient} from '@playarr-tv/api-client';
 import {TokenStore, decodeAccessTokenUserId} from '@playarr-tv/device-auth';
+import {clientForProfile} from '../api/client';
+import {serverClockOffsetMs} from './serverClock';
 
 const STORAGE_KEY = 'playarr.pendingWatchProgress.v1';
 const RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000] as const;
 /** A request that never settles must not block the saves behind it. */
 const REQUEST_TIMEOUT_MS = 15_000;
+/** Older than this, a position no longer happened "now". */
+const FRESH_MS = 5_000;
 
 export interface ProgressPosition {
   positionMs: number;
@@ -27,6 +32,8 @@ interface Entry extends ProgressPosition {
   scope: string | null;
   /** Device clock, epoch ms. */
   at: number;
+  /** Server clock minus device clock at that moment, when it was known. Kept with the entry: the next run starts without it. */
+  clockOffsetMs?: number | null;
   /** The session is over: screens showing this title's progress must read it again once this is saved. */
   final: boolean;
   /** An attempt to send it has failed (or an earlier run left it behind), so "now" is no longer when it happened. */
@@ -115,10 +122,27 @@ function store(key: string, entry: Entry | null): void {
   }
 }
 
-export function createProgressWriter(client: Pick<ApiClient, 'updateWatchProgress'>, scope: () => string | null = currentScope): ProgressWriter {
+export interface ProgressWriterOptions {
+  /** Sends one position as the given profile, and as no other. */
+  send: (scope: string | null, mediaFileId: string, update: Parameters<ApiClient['updateWatchProgress']>[1]) => ReturnType<ApiClient['updateWatchProgress']>;
+  /** Server clock minus device clock, or null while unknown. */
+  clockOffsetMs: () => number | null;
+  /** The signed-in profile. */
+  scope?: () => string | null;
+}
+
+export function createProgressWriter({send, clockOffsetMs, scope = currentScope}: ProgressWriterOptions): ProgressWriter {
   const slots = new Map<string, Slot>();
-  /** Server clock minus device clock, so a late save is stamped with the time it happened on the clock the server orders by. */
-  let clockOffsetMs = 0;
+  /** Server time of the last position of each title this writer stored. */
+  const storedAt = new Map<string, number>();
+
+  /** When it happened, on the clock the server orders by. Undefined lets the server say "now", which only fits a fresh position. */
+  function occurredAt(key: string, entry: Entry): string | undefined {
+    const offset = entry.clockOffsetMs ?? clockOffsetMs();
+    if (offset === null) return entry.late || Date.now() - entry.at > FRESH_MS ? new Date(entry.at).toISOString() : undefined;
+    // The offset is an estimate: it must never put a position before the one this writer stored ahead of it.
+    return new Date(Math.max(entry.at + offset, (storedAt.get(key) ?? -1) + 1)).toISOString();
+  }
 
   function slotFor(key: string): Slot {
     let slot = slots.get(key);
@@ -145,18 +169,17 @@ export function createProgressWriter(client: Pick<ApiClient, 'updateWatchProgres
     slot.timer = null;
     slot.next = null;
     slot.sending = entry;
-    // A first attempt is "now" by the server's own clock. A retry says when it happened, so it cannot undo newer progress from another device.
-    const late = entry.late === true;
     const update = {
       positionMs: entry.positionMs,
       durationMs: entry.durationMs,
       completed: entry.completed,
-      ...(late ? {occurredAt: new Date(entry.at + clockOffsetMs).toISOString()} : {}),
+      occurredAt: occurredAt(key, entry),
     };
-    withTimeout(client.updateWatchProgress(entry.mediaFileId, update), REQUEST_TIMEOUT_MS).then(
+    withTimeout(send(entry.scope, entry.mediaFileId, update), REQUEST_TIMEOUT_MS).then(
       (stored) => {
-        const serverTime = late ? NaN : Date.parse(stored?.updated_at ?? '');
-        if (Number.isFinite(serverTime)) clockOffsetMs = serverTime - Date.now();
+        const serverTime = Date.parse(stored?.updated_at ?? '');
+        // The answer is the row the server holds; it is another device's when that one is newer.
+        if (Number.isFinite(serverTime) && stored.position_ms === entry.positionMs) storedAt.set(key, serverTime);
         slot.sending = null;
         done(key, slot, entry);
         if (entry.final) for (const listener of [...savedListeners]) listener();
@@ -196,7 +219,7 @@ export function createProgressWriter(client: Pick<ApiClient, 'updateWatchProgres
 
   return {
     save(mediaFileId, position, options) {
-      const entry: Entry = {...position, mediaFileId, scope: scope(), at: Date.now(), final: options?.final ?? false};
+      const entry: Entry = {...position, mediaFileId, scope: scope(), at: Date.now(), clockOffsetMs: clockOffsetMs(), final: options?.final ?? false};
       const key = keyOf(entry.scope, mediaFileId);
       const slot = slotFor(key);
       if (slot.next) supersede(slot, slot.next, entry);
@@ -221,7 +244,10 @@ const writers = new WeakMap<object, ProgressWriter>();
 export function progressWriterFor(client: ApiClient): ProgressWriter {
   let writer = writers.get(client);
   if (!writer) {
-    writer = createProgressWriter(client);
+    writer = createProgressWriter({
+      send: (scope, mediaFileId, update) => clientForProfile(client, scope).updateWatchProgress(mediaFileId, update),
+      clockOffsetMs: () => serverClockOffsetMs(client.resolveUrl('')),
+    });
     writers.set(client, writer);
   }
   return writer;

@@ -310,7 +310,7 @@ describe('AppShellNavigator player wiring', () => {
     expect(before).toBeGreaterThan(0);
 
     await act(async () => {
-      const writer = createProgressWriter({updateWatchProgress: async () => ({}) as never});
+      const writer = createProgressWriter({send: async () => ({}) as never, clockOffsetMs: () => null});
       await writer.save('mf-1', {positionMs: 1000, durationMs: 2000, completed: false}, {final: true});
       for (let i = 0; i < 20; i += 1) await Promise.resolve();
     });

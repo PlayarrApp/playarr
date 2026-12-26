@@ -10,7 +10,8 @@
  * a plain `npx jest` run without `jest.setup.ts`'s AsyncStorage double
  * having been hydrated provides.
  */
-import {createApiClient} from './client';
+import {serverClockOffsetMs} from '../lib/serverClock';
+import {clientForProfile, createApiClient} from './client';
 import {APP_CONFIG} from '../config/appConfig';
 
 const VERSION_ENVELOPE_BODY = JSON.stringify({
@@ -86,5 +87,43 @@ describe('createApiClient', () => {
     await client.listSourceInstances();
 
     expect(requests[0]?.headers.get('Authorization')).toBe('Bearer test-access-token');
+  });
+});
+
+describe('clientForProfile', () => {
+  const tokenOf = (user: string): string => `h.${Buffer.from(JSON.stringify({sub: user})).toString('base64url')}.s`;
+  const position = {positionMs: 1000, durationMs: 2000, completed: false};
+  const realFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = realFetch;
+  });
+
+  it("never writes one profile's progress with another profile's token, not even when the first token is refused", async () => {
+    const sent: (string | null)[] = [];
+    let signedIn = 'profile-1';
+    global.fetch = (async (input: Request) => {
+      sent.push(input.headers.get('Authorization'));
+      // Another profile signs in while the request is on its way; the 401 must not be answered with its token.
+      signedIn = 'profile-2';
+      return new Response('{}', {status: 401, headers: {'Content-Type': 'application/json'}});
+    }) as typeof fetch;
+    const session = createApiClient('http://server.example.com/base', {getAccessToken: () => tokenOf(signedIn)});
+    const client = clientForProfile(session, 'profile-1');
+
+    await expect(client.updateWatchProgress('file-a', position)).rejects.toMatchObject({status: 401});
+    await expect(client.updateWatchProgress('file-a', position)).rejects.toThrow('another profile');
+    expect(new Set(sent)).toEqual(new Set([`Bearer ${tokenOf('profile-1')}`]));
+  });
+
+  it('keeps the server path and learns the server clock from the answer', async () => {
+    const urls: string[] = [];
+    global.fetch = (async (input: Request) => {
+      urls.push(input.url);
+      return new Response('{}', {status: 200, headers: {'Content-Type': 'application/json', Date: new Date(Date.now() + 600_000).toUTCString()}});
+    }) as typeof fetch;
+    const session = createApiClient('http://clock.example.com/base', {getAccessToken: () => tokenOf('profile-1')});
+    await clientForProfile(session, 'profile-1').updateWatchProgress('file-a', position);
+    expect(urls).toEqual(['http://clock.example.com/base/api/v1/playback/file-a/progress']);
+    expect(serverClockOffsetMs('http://clock.example.com/base')).toBeGreaterThan(590_000);
   });
 });

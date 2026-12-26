@@ -305,7 +305,7 @@ describe('WorkDetailScreen', () => {
   /** What the shell's player does when a title closes: its last position reaches the server. */
   async function finishPlayback(): Promise<void> {
     await act(async () => {
-      const writer = createProgressWriter({updateWatchProgress: async () => ({}) as never});
+      const writer = createProgressWriter({send: async () => ({}) as never, clockOffsetMs: () => null});
       await writer.save('mf-1', {positionMs: 125_000, durationMs: 5_400_000, completed: false}, {final: true});
       for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
     });

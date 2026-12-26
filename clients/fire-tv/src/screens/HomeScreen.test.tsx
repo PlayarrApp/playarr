@@ -1,4 +1,4 @@
-import {buildFallbackRails, homeLayout, railWindow} from './HomeScreen';
+import {buildFallbackRails, followFocus, homeLayout, railWindow} from './HomeScreen';
 
 describe('railWindow', () => {
   it('mounts a few cards past the viewport, never all of a long rail', () => {
@@ -46,5 +46,23 @@ describe('buildFallbackRails', () => {
 
   it('returns an empty list when there are no fallback items', () => {
     expect(buildFallbackRails([], {movies: 'Movies', series: 'Series', music: 'Music'})).toEqual([]);
+  });
+});
+
+describe('followFocus', () => {
+  const rail = (id: string, ...works: string[]) => ({id, title: id, items: works.map((work) => ({id: work}) as never)});
+
+  it('stays on the title when On Deck comes back in another order', () => {
+    expect(followFocus([rail('primary', 'v', 'w', 'x')], [rail('primary', 'x', 'v', 'w')], {rail: 0, item: 1})).toEqual({rail: 0, item: 2});
+  });
+
+  it('follows its rail when another one appears above it', () => {
+    expect(followFocus([rail('new', 'a')], [rail('primary', 'x'), rail('new', 'a')], {rail: 0, item: 0})).toEqual({rail: 1, item: 0});
+  });
+
+  it('keeps the place when the title is gone', () => {
+    const focus = {rail: 0, item: 1};
+    expect(followFocus([rail('primary', 'v', 'w')], [rail('primary', 'v', 'x')], focus)).toBe(focus);
+    expect(followFocus([], [rail('primary', 'v')], focus)).toBe(focus);
   });
 });

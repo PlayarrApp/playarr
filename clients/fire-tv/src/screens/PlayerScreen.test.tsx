@@ -70,6 +70,7 @@ jest.mock('../player/PlayerChrome', () => ({PlayerChrome: () => null}));
 jest.mock('../player/QualityMenu', () => ({QualityMenu: () => null, originalLabel: () => 'Original'}));
 jest.mock('../tv/Sheet', () => ({Sheet: () => null, SheetOption: () => null}));
 jest.mock('../theme/ThemeProvider', () => ({DarkSurface: ({children}: {children?: unknown}) => children}));
+jest.mock('../api/client', () => ({clientForProfile: () => mockClient}));
 jest.mock('../auth/session', () => ({ensureFireTvAccessToken: jest.fn(async () => 'token')}));
 jest.mock('../api/ApiClientProvider', () => ({useApiClient: () => mockClient}));
 jest.mock('../navigation/backPolicy', () => ({
@@ -260,5 +261,73 @@ describe('PlayerScreen watch progress', () => {
     await run(() => mockEngine.emit({state: 'ended', currentTimeSeconds: 3600}));
     await run(() => release());
     expect(mockClient.saves.map((save) => save.completed)).toEqual([false, true]);
+  });
+
+  const lastSave = () => mockClient.saves[mockClient.saves.length - 1];
+
+  it('keeps saving a title replayed after its end, and leaves it watched when it is not', async () => {
+    await playTo('file-a', 3600);
+    await run(() => mockEngine.emit({state: 'ended'}));
+    expect(lastSave()).toEqual({id: 'file-a', positionMs: 3_600_000, completed: true});
+    const saved = mockClient.saves.length;
+    await run(() => mockEngine.emit({state: 'playing', currentTimeSeconds: 500}));
+    await run(() => jest.advanceTimersByTime(10_000));
+    expect(mockClient.saves.length).toBeGreaterThan(saved);
+    await run(() => mockEngine.emit({currentTimeSeconds: 700}));
+    await pressBack();
+    expect(lastSave()).toEqual({id: 'file-a', positionMs: 700_000, completed: false});
+  });
+
+  it('does not undo "watched" when Back follows the end', async () => {
+    await playTo('file-a', 3600);
+    await run(() => mockEngine.emit({state: 'ended'}));
+    await pressBack();
+    expect(mockClient.saves).toEqual([{id: 'file-a', positionMs: 3_600_000, completed: true}]);
+  });
+
+  it('keeps saving a stream that recovers from an error', async () => {
+    await playTo('file-a', 100);
+    await run(() => mockEngine.emit({state: 'error', error: {code: 'NETWORK', message: 'lost'} as never}));
+    await run(() => mockEngine.emit({state: 'playing', error: undefined, currentTimeSeconds: 900}));
+    await pressBack();
+    expect(lastSave()).toEqual({id: 'file-a', positionMs: 900_000, completed: false});
+  });
+
+  it('starts the new title although the old stream fails while the new one is prepared', async () => {
+    await playTo('file-a', 100);
+    let answer: (value: unknown) => void = () => undefined;
+    mockClient.getWatchProgress.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await run(() => ref.current!.show('file-b'));
+    await run(() => mockEngine.emit({state: 'error', error: {code: 'VEGA_LOAD', message: 'interrupted'} as never}));
+    const plays = mockEngine.plays;
+    await run(() => answer({state: 'unseen', position_ms: 0}));
+    expect(mockEngine.plays).toBe(plays + 1);
+    await run(() => mockEngine.emit({currentTimeSeconds: 30}));
+    await pressBack();
+    expect(lastSave()).toEqual({id: 'file-b', positionMs: 30_000, completed: false});
+  });
+
+  it('ignores a skip while the next title is prepared', async () => {
+    await playTo('file-a', 3000);
+    let answer: (value: unknown) => void = () => undefined;
+    mockClient.getWatchProgress.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await run(() => ref.current!.show('file-b'));
+    await run(() => mockKey?.('skipForward'));
+    await run(() => answer({state: 'unseen', position_ms: 0}));
+    await run(() => jest.advanceTimersByTime(1000));
+    expect(mockEngine.getState().currentTimeSeconds).toBe(0);
+  });
+
+  it('does not start in the background, and starts when the viewer returns', async () => {
+    let open: () => void = () => undefined;
+    mockEngine.loadGate = new Promise((resolve) => (open = resolve));
+    await run(() => ref.current!.show('file-a'));
+    mockForeground = false;
+    await render();
+    await run(() => open());
+    expect(mockEngine.plays).toBe(0);
+    mockForeground = true;
+    await render();
+    expect(mockEngine.plays).toBe(1);
   });
 });

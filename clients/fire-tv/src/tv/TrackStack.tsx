@@ -8,7 +8,7 @@ import {Animated, Easing, Pressable, View} from 'react-native';
 import LinearGradient from '@amazon-devices/react-linear-gradient';
 import type {WatchProgress} from '@playarr-tv/api-client';
 import {ArtworkImage} from '../components/ArtworkImage';
-import {focusNode} from '../platform';
+import {focusNode, getFocusedTag} from '../platform';
 import {useTheme} from '../theme/ThemeProvider';
 import {EdgeFade, TRACK_GUTTER} from './EdgeFade';
 import {Box, T, u} from './kit';
@@ -197,8 +197,11 @@ function TrackCard({item, x, token, selected, preferred, onFocus}: {item: TrackI
   // hasTVPreferredFocus only wins while nothing else holds focus; the detail page mounts its buttons first, so the
   // next-up episode takes focus explicitly once it exists (owner rule: a series page opens on the next item to play).
   const ref = useRef<View>(null);
+  // A plan read again after playback can move "next up" to a card already on screen: the viewer's own focus then stays.
+  const mounted = useRef(false);
   useEffect(() => {
-    if (preferred) focusNode(ref);
+    if (preferred && (!mounted.current || !getFocusedTag())) focusNode(ref);
+    mounted.current = true;
   }, [preferred]);
   if (item.person) {
     return (
