@@ -1,0 +1,1 @@
+- The static parity server builds its pristine database in memory (`/dev/shm`, else the temporary directory) and then copies it, so a busy disk no longer makes the migration step time out.
