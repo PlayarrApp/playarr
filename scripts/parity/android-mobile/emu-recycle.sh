@@ -9,8 +9,20 @@ set -euo pipefail
 unit=${1:-}; serial=${2:?adb serial}; max_gib=${3:-7}
 # PARITY_EMU_SSH=<host>: the unit runs on that host (reached with ssh); the adb serial is still driven locally (tunnelled adb server).
 sh_() { if [ -n "${PARITY_EMU_SSH:-}" ]; then ssh -o BatchMode=yes "$PARITY_EMU_SSH" "$@"; else bash -c "$*"; fi; }
-# No unit means the emulator is not a systemd user unit here (for example one started by hand): nothing to recycle.
-if [ -z "$unit" ] || ! sh_ "systemctl --user cat '$unit'" >/dev/null 2>&1; then echo "emu-recycle: no systemd user unit, skipped"; exit 0; fi
+# No unit: a container or plain shell runs the emulator through android-emu.sh (its pid file is in PARITY_EMU_HOME); restart it when its own
+# resident memory is past the limit. An emulator started by hand has no pid file: nothing to recycle.
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -z "$unit" ] || ! sh_ "systemctl --user cat '$unit'" >/dev/null 2>&1; then
+  pidfile=${PARITY_EMU_HOME:-$HOME/.cache/playarr-parity-emu}/parity_phone.pid
+  [ "$serial" = emulator-5562 ] && [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null || { echo "emu-recycle: no systemd user unit or android-emu.sh emulator, skipped"; exit 0; }
+  # The launcher may fork the qemu process: count the pid and its direct children.
+  rss=$(ps -o rss= -p "$(cat "$pidfile")" --ppid "$(cat "$pidfile")" | awk '{s += $1} END {print int(s / 1024)}')
+  echo "emu-recycle: android-emu.sh emulator rss=${rss} MiB, limit $((max_gib * 1024)) MiB"
+  [ "$rss" -le $((max_gib * 1024)) ] && exit 0
+  "$here/../android-emu.sh" phone restart
+  "$here/emu-setup.sh" "$serial" "${PARITY_WM_SIZE:-}" "${PARITY_WM_DENSITY:-}"
+  exit 0
+fi
 anon=$(sh_ 'cg=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice/'"$unit"'; awk "\$1==\"anon\"{print \$2}" $cg/memory.stat')
 limit=$((max_gib * 1024 * 1024 * 1024))
 echo "emu-recycle: $unit anon=$((anon / 1048576)) MiB, limit $((max_gib * 1024)) MiB"
