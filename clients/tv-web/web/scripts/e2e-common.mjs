@@ -25,7 +25,7 @@ export const animationsEnd = (page) =>
  */
 export const focusSettled = (page) =>
   page.evaluate(() => new Promise((resolve, reject) => {
-    const until = performance.now() + 15_000;
+    const until = performance.now() + 60_000; // one 4K frame can take seconds without a GPU
     let lastEl = null;
     let last = "";
     let still = 0;
