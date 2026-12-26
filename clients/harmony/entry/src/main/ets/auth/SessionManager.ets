@@ -146,7 +146,8 @@ export class SessionManager implements AccessTokenProvider {
   }
 
   /** Runs before sign-out clears the tokens and before a new session replaces them, so work that belongs to the old session (the
-   * minimised player's last progress and stop event) is still sent with the old token. */
+   * minimised player's last progress and stop event) is still sent with the old token.
+   * The hook must bound its own wait: the old tokens stay on the device until it settles. */
   public setBeforeSessionChange(hook: () => Promise<void>): void {
     this.beforeSessionChange = hook;
   }

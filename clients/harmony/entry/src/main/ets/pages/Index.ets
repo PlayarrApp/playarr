@@ -116,7 +116,7 @@ struct Index {
       this.getUIContext().getFocusController().activate(true, false);
     }
     // The minimised player belongs to the session it was started in: stop it before the tokens change hands.
-    getSessionManager().setBeforeSessionChange((): Promise<void> => playerSessionStore.stopFromMiniPlayer());
+    getSessionManager().setBeforeSessionChange((): Promise<void> => playerSessionStore.stopForSessionChange());
     this.navPathStack.setInterception({
       didShow: (): void => {
         this.handleRouteShown();

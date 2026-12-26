@@ -343,7 +343,7 @@ struct Profiles {
     if (this.signingOut) {
       return;
     }
-    // signOut() first waits for the minimised player's last progress save (`SessionManager#setBeforeSessionChange`).
+    // signOut() first waits, for a few seconds at most, for the minimised player's last progress save (`SessionManager#setBeforeSessionChange`).
     this.signingOut = true;
     try {
       await getSessionManager().signOut();

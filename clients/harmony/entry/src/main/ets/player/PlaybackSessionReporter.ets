@@ -150,6 +150,7 @@ export class PlaybackSessionReporter {
   private coalescedNext: PlaybackEventKind | null = null;
   private sendChain: Promise<void> = Promise.resolve();
   private tornDown: boolean = false;
+  private abandoned: boolean = false;
   private playbackStarted: boolean = false;
 
   constructor(sessionId: string, sourceOffsetMs: number, mediaFileId: string, durationMs: number) {
@@ -314,6 +315,13 @@ export class PlaybackSessionReporter {
     }
   }
 
+  /** Sends nothing more, not even the rest of a running `teardown()`. For a session whose tokens are about to be replaced. */
+  public abandon(): void {
+    this.abandoned = true;
+    this.tornDown = true;
+    this.coalescedNext = null;
+  }
+
   /** Awaitable progress save for background/minimise. A no-op until
    * playback has started and while the position is 0. */
   public flushProgress(positionMs: number): Promise<void> {
@@ -360,6 +368,9 @@ export class PlaybackSessionReporter {
    * class's whole reason to exist is that telemetry must never be able to
    * break playback. */
   private async sendOne(event: PlaybackEventKind): Promise<void> {
+    if (this.abandoned) {
+      return;
+    }
     try {
       const result = await sendPlaybackSessionEvent(this.sessionId, event);
       if (result.kind !== 'ok') {
@@ -380,7 +391,7 @@ export class PlaybackSessionReporter {
    * `core/PlaybackMath.ts#resolveDurationMs`) or live (`-1`) duration has
    * no meaningful `completed` threshold to compute. */
   private putProgress(reportedPositionValue: number): Promise<void> {
-    if (this.currentDurationMs <= 0 || !shouldCheckpointProgress(this.playbackStarted, reportedPositionValue)) {
+    if (this.abandoned || this.currentDurationMs <= 0 || !shouldCheckpointProgress(this.playbackStarted, reportedPositionValue)) {
       return Promise.resolve();
     }
     return this.sendProgressCheckpoint(reportedPositionValue);

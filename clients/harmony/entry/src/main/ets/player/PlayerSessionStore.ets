@@ -45,6 +45,8 @@ const LOG_TAG: string = 'PlayerSessionStore';
 
 const MINI_TICK_INTERVAL_MS: number = 500;
 const MINI_HEARTBEAT_INTERVAL_MS: number = 10000;
+/** How long sign-out or a profile change may wait for the last progress save. */
+const SESSION_CHANGE_WAIT_MS: number = 3000;
 
 export const MINI_PLAYER_VISIBLE_KEY: string = 'miniPlayerVisible';
 export const MINI_PLAYER_TITLE_KEY: string = 'miniPlayerTitle';
@@ -192,6 +194,28 @@ class PlayerSessionStoreImpl {
 
     if (session !== null) {
       await this.teardownLiveSession(session, { kind: 'stop', reason: 'user_stopped' });
+    }
+  }
+
+  /**
+   * Stops the minimised player before the tokens change hands. An unreachable server must not hold the old session on the
+   * device, so the wait is bounded. Whatever is still unsent afterwards is dropped: the reporters read the token when they
+   * send, so a late save would be recorded for the next profile.
+   */
+  public async stopForSessionChange(): Promise<void> {
+    let timer: number = -1;
+    const deadline: Promise<void> = new Promise<void>((resolve: () => void): void => {
+      timer = setTimeout(resolve, SESSION_CHANGE_WAIT_MS);
+    });
+    try {
+      await Promise.race([this.stopFromMiniPlayer(), deadline]);
+    } finally {
+      clearTimeout(timer);
+      this.tearingDown.forEach((session: LivePlayerSession): void => {
+        if (session.reporter !== null) {
+          session.reporter.abandon();
+        }
+      });
     }
   }
 

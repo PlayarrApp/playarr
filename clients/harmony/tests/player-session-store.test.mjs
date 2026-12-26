@@ -38,6 +38,7 @@ function makeSession(mediaFileId, overrides = {}) {
     reportResume: (ms) => log.push(`resume@${ms}`),
     reportPause: (ms) => log.push(`pause@${ms}`),
     reportHeartbeat() {},
+    abandon: () => log.push("abandon"),
     async teardown(outcome, ms) {
       log.push(`${outcome.kind}@${ms}`);
       await network;
@@ -97,4 +98,30 @@ test("playback that begins while minimised reports start once, then resume", asy
   assert.equal(a.session.hasStartedOnce, true);
   a.releaseNetwork();
   await store.stopFromMiniPlayer();
+});
+
+test("a session change stops waiting for an unreachable server and silences the old reporter", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const a = makeSession("file-a");
+  store.enterMinimised(a.session);
+  let done = false;
+  const change = store.stopForSessionChange().then(() => {
+    done = true;
+  });
+  await settle();
+  assert.deepEqual(a.log, ["release", "stop@42000"]);
+  assert.equal(done, false);
+  t.mock.timers.tick(3000);
+  await change;
+  assert.deepEqual(a.log, ["release", "stop@42000", "abandon"]);
+  a.releaseNetwork();
+  await settle();
+});
+
+test("a session change waits for a reachable server and abandons nothing", async () => {
+  const a = makeSession("file-a");
+  store.enterMinimised(a.session);
+  a.releaseNetwork();
+  await store.stopForSessionChange();
+  assert.deepEqual(a.log, ["release", "stop@42000"]);
 });

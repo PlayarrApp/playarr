@@ -24,7 +24,7 @@ test("Index polls the household status from the start and never covers the profi
   assert.match(boot, /this\.startHouseholdPolling\(\)/);
   assert.match(index, /this\.householdBlocked && householdAppliesToRoute\(this\.topRoute\)/);
   assert.match(index, /this\.householdRemainingMin >= 0 && householdAppliesToRoute\(this\.topRoute\)/);
-  assert.match(index, /setBeforeSessionChange\(\(\): Promise<void> => playerSessionStore\.stopFromMiniPlayer\(\)\)/);
+  assert.match(index, /setBeforeSessionChange\(\(\): Promise<void> => playerSessionStore\.stopForSessionChange\(\)\)/);
   const routes = read("navigation/Routes.ets");
   for (const name of ["Profiles", "Pairing", "ServerSetup"]) {
     assert.match(routes, new RegExp(`: string = '${name}';`));
