@@ -17,6 +17,8 @@ public final class HouseholdViewModel {
 
     public private(set) var status: HouseholdStatusSnapshot?
     public private(set) var requestState: RequestState = .idle
+    /// True once the first status request has finished, whatever its result.
+    public private(set) var hasChecked = false
     public private(set) var now = Date()
 
     private let client: HouseholdClient
@@ -32,6 +34,7 @@ public final class HouseholdViewModel {
     }
 
     public func refresh() async {
+        defer { hasChecked = true }
         do {
             status = try await client.status()
             now = Date()

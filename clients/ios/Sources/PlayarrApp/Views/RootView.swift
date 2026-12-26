@@ -17,11 +17,16 @@ enum ParityScreenLoad: String {
 /// The capture-ready flag derives from both inputs (verified identity and the screen's load state), so whichever
 /// arrives last sets it; an input seen early is never dropped.
 struct ParityReadiness: Equatable {
+    /// Whether the household page covers the screen. The server refuses the catalogue to a blocked profile, so the screen
+    /// behind that page always fails; until the household status is known, a failure may still turn out to be such a block.
+    enum Household { case unknown, open, blocked }
+
     var identityVerified = false
     var screen: ParityScreenLoad?
+    var household = Household.open
 
-    var contentReady: Bool { identityVerified && screen == .ready }
-    var failed: Bool { identityVerified && screen == .failed }
+    var contentReady: Bool { identityVerified && (screen == .ready || household == .blocked) }
+    var failed: Bool { identityVerified && screen == .failed && household == .open }
 
     /// A title route first shows a placeholder title, which cannot load, until the catalogue lookup swaps in the real one. The
     /// placeholder's failure can arrive after that swap, so only the title page now shown (`title`, nil on other routes) can fail it.
@@ -389,7 +394,13 @@ private struct AuthenticatedPlayarrShell: View {
     private static let parityPlaceholderWorkID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
     @State private var parityScreen: ParityScreenLoad?
     private let parityIdentityVerified: Bool
-    private var parityReadiness: ParityReadiness { ParityReadiness(identityVerified: parityIdentityVerified, screen: parityScreen) }
+    private var parityReadiness: ParityReadiness {
+        ParityReadiness(identityVerified: parityIdentityVerified, screen: parityScreen, household: parityHousehold)
+    }
+    private var parityHousehold: ParityReadiness.Household {
+        if household.block != nil, selected != .profiles { return .blocked }
+        return household.hasChecked ? .open : .unknown
+    }
     private var parityTitleLoad: ParityScreenLoad? {
         guard ParityLaunch.screen?.hasPrefix("detail-") == true else { return nil }
         guard demoDetailViewModel.workID != Self.parityPlaceholderWorkID, case .failed = demoDetailViewModel.loadState else { return .loading }

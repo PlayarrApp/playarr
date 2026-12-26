@@ -35,4 +35,21 @@ final class ParityReadinessTests: XCTestCase {
         XCTAssertTrue(failed.reportsFailure(title: nil))
         XCTAssertFalse(ParityReadiness(identityVerified: true, screen: .loading).reportsFailure(title: .failed))
     }
+
+    /// A blocked profile sees the household page; the refused catalogue behind it is not a failed capture.
+    func testABlockedProfileIsReadyAlthoughItsScreenFailed() {
+        let blocked = ParityReadiness(identityVerified: true, screen: .failed, household: .blocked)
+        XCTAssertTrue(blocked.contentReady)
+        XCTAssertFalse(blocked.reportsFailure(title: nil))
+        XCTAssertFalse(ParityReadiness(identityVerified: false, screen: .failed, household: .blocked).contentReady)
+    }
+
+    /// The refusal can arrive before the household status, so the failure waits for that status and is then still reported.
+    func testAFailureWaitsForTheHouseholdStatus() {
+        var readiness = ParityReadiness(identityVerified: true, screen: .failed, household: .unknown)
+        XCTAssertFalse(readiness.reportsFailure(title: nil))
+        XCTAssertFalse(readiness.contentReady)
+        readiness.household = .open
+        XCTAssertTrue(readiness.reportsFailure(title: nil))
+    }
 }
