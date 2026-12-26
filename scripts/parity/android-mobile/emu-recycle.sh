@@ -14,7 +14,7 @@ sh_() { if [ -n "${PARITY_EMU_SSH:-}" ]; then ssh -o BatchMode=yes "$PARITY_EMU_
 here=$(cd "$(dirname "$0")" && pwd)
 if [ -z "$unit" ] || ! sh_ "systemctl --user cat '$unit'" >/dev/null 2>&1; then
   pidfile=${PARITY_EMU_HOME:-$HOME/.cache/playarr-parity-emu}/parity_phone.pid
-  [ "$serial" = emulator-5562 ] && [ -f "$pidfile" ] && tr '\0' ' ' <"/proc/$(cat "$pidfile")/cmdline" 2>/dev/null | grep -q -- '-avd parity_phone ' || { echo "emu-recycle: no systemd user unit or android-emu.sh emulator, skipped"; exit 0; }
+  [ "$serial" = emulator-5562 ] && [ -f "$pidfile" ] && tr '\0' ' ' 2>/dev/null <"/proc/$(cat "$pidfile")/cmdline" | grep -q -- '-avd parity_phone ' || { echo "emu-recycle: no systemd user unit or android-emu.sh emulator, skipped"; exit 0; }
   # The launcher may fork the qemu process: count the pid and its direct children.
   rss=$(ps -o rss= -p "$(cat "$pidfile")" --ppid "$(cat "$pidfile")" | awk '{s += $1} END {print int(s / 1024)}')
   echo "emu-recycle: android-emu.sh emulator rss=${rss} MiB, limit $((max_gib * 1024)) MiB"

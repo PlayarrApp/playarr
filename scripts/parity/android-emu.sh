@@ -19,7 +19,7 @@ home=${PARITY_EMU_HOME:-$HOME/.cache/playarr-parity-emu}; avd=$home/avd/$name.av
 export ANDROID_AVD_HOME=$home/avd ANDROID_SERIAL=$serial
 
 # The pid file outlives a killed container and its pid can be reused: the process must still be this AVD's emulator.
-running() { [ -f "$pidfile" ] && tr '\0' ' ' <"/proc/$(cat "$pidfile")/cmdline" 2>/dev/null | grep -q -- "-avd $name "; }
+running() { [ -f "$pidfile" ] && tr '\0' ' ' 2>/dev/null <"/proc/$(cat "$pidfile")/cmdline" | grep -q -- "-avd $name "; }
 stop() {
   running || { rm -f "$pidfile"; return 0; }
   timeout 20 adb shell sync >/dev/null 2>&1 || true # a kill right after an install loses the installed app
