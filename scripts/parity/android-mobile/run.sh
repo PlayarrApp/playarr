@@ -23,8 +23,10 @@ adb -s "$ANDROID_SERIAL" shell pm list packages io.playarr.mobile 2>/dev/null | 
 eval "$(node "$here/../parity-config.mjs" --shell)"
 export PARITY_CLOCK
 failed=0
+# Clear both themes, also for a one-theme run: the checks and scores below read both directories.
+rm -rf "$out/dark" "$out/light"
 for t in ${PARITY_THEMES:-Dark Light}; do
-  d=$out/$(echo "$t" | tr A-Z a-z); rm -rf "$d"; mkdir -p "$d"
+  d=$out/$(echo "$t" | tr A-Z a-z); mkdir -p "$d"
   # The swiftshader emulator leaks host memory per launch (emu-recycle.sh): capture in chunks of 5 screens and recycle in between.
   for ((i = 0; i < ${#screens[@]}; i += 5)); do
     "$here/emu-recycle.sh" "${PARITY_EMU_UNIT:-}" "$ANDROID_SERIAL" "${PARITY_EMU_MAX_GIB:-5}" || echo "emu-recycle failed, continuing"
