@@ -20,6 +20,7 @@ import androidx.activity.compose.BackHandler
 import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -1217,7 +1219,14 @@ internal fun PlayarrTelevisionControlBar(
         }
         Spacer(Modifier.height(if (tabletPlayer) 9.5.dp else 0.dp))
         Row(
-            Modifier.fillMaxWidth(),
+            // Web: LEFT and RIGHT at the ends of the row stay on the last control. Without this, focus escapes to the close button above and
+            // the next press clears it.
+            Modifier
+                .fillMaxWidth()
+                .focusProperties {
+                    onExit = { if (requestedFocusDirection == FocusDirection.Left || requestedFocusDirection == FocusDirection.Right) cancelFocusChange() }
+                }
+                .focusGroup(),
             horizontalArrangement = io.playarr.shared.designsystem.page.FractionalSpacedArrangement(13.6.dp, flushEnd = true),
             verticalAlignment = Alignment.CenterVertically,
         ) {

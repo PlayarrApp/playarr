@@ -1,17 +1,29 @@
 package io.playarr.mobile.ui
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.unit.dp
 import io.playarr.shared.player.PlaybackState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -77,5 +89,46 @@ class PlayarrScrubberFocusUiTest {
         assertEquals(1, toggles)
         assertEquals(before, position)
         scrubber.assertIsFocused()
+    }
+
+    /** Extra LEFT and RIGHT presses stay on the row's last control, as on web, though the close button sits above and further right. */
+    @Test
+    fun controlRowKeepsFocusAtBothEnds() {
+        compose.setContent {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.align(Alignment.TopEnd).size(48.dp).testTag("close").focusable())
+                Box(Modifier.align(Alignment.BottomCenter)) {
+                    PlayarrTelevisionControlBar(
+                        playbackState = PlaybackState(playWhenReady = false),
+                        controls = PlayarrPlaybackControls(),
+                        displayedPositionMs = 2_000L,
+                        durationMs = 60_000L,
+                        bufferedProgress = 0.3f,
+                        seekDescription = "scrubber",
+                        seekFocusRequester = remember { FocusRequester() },
+                        canPrevious = false,
+                        canNext = false,
+                        queue = PlayarrPlaybackQueue(),
+                        playlistOpen = false,
+                        onScrub = {},
+                        onScrubFinished = {},
+                        onTogglePlayback = {},
+                        onPrevious = {},
+                        onNext = {},
+                        onMenu = {},
+                        onTogglePlaylist = {},
+                        trailing = { Box(Modifier.size(64.dp).testTag("last").focusable()) },
+                    )
+                }
+            }
+        }
+        val last = compose.onNodeWithTag("last")
+        last.requestFocus()
+        repeat(4) {
+            compose.onRoot().performKeyInput { pressKey(Key.DirectionRight) }
+            last.assertIsFocused()
+        }
+        repeat(8) { compose.onRoot().performKeyInput { pressKey(Key.DirectionLeft) } }
+        compose.onNodeWithContentDescription("Play").assertIsFocused()
     }
 }
