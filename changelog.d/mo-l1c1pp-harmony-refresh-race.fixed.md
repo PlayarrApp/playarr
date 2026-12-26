@@ -1,0 +1,1 @@
+- HarmonyOS: a token refresh or progress save that is still in flight during sign-out or a profile switch no longer signs the old profile back in, replaces the new profile's tokens or records the save for the new profile.
