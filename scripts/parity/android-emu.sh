@@ -67,6 +67,8 @@ showDeviceFrame=no
 tag.id=$tag
 vm.heapSize=384
 INI
+  # Keep the previous log: it is the only evidence of why an emulator process exited.
+  [ ! -s "$home/$name.log" ] || mv "$home/$name.log" "$home/$name.previous.log"
   nohup emulator -avd "$name" -port "$port" -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
     -cores "${PARITY_EMU_CORES:-4}" -memory "${PARITY_EMU_RAM_MB:-3072}" >"$home/$name.log" 2>&1 </dev/null &
   echo $! >"$pidfile"
