@@ -8,10 +8,9 @@ implements in its own source tree. It is written against the code, not
 against a plan: earlier drafts of this document described a more elaborate
 integer `apiVersion`/`apiVersionFloor` scheme with an N-2 backward-compatibility
 promise and a CI-enforced fixture matrix. None of that exists in the codebase.
-What exists instead is real, wired, tested plumbing whose enforcement half is
-an intentional stub — that distinction matters, and this document tries to be
-explicit about it everywhere below rather than describing the stub as if it
-were live.
+What exists instead is a version gate that enforces per-platform floors, and a
+version envelope whose compatibility list is still empty. This document says
+which half is live wherever it matters.
 
 ## `GET /api/system/version`
 
@@ -85,13 +84,13 @@ served by `GET /api/system/version`.** `backend/src/main.rs` builds the
 envelope with `compatibility: Vec::new()` and says so explicitly in a
 comment: the mapping from the TOML's mixed version-code/SemVer shape into the
 wire's flat, all-string `CompatibilityEntry` shape hasn't been written yet,
-because it's waiting on the same version-comparison logic the middleware
-itself is stubbed on (see below). **Practical consequence: no client can
+even though the middleware now enforces the same floors (see below).
+**Practical consequence: no client can
 currently learn its own floor from a real running server.** Every client-side
 evaluator described further down gets an empty list back and treats its own
 platform as having no row to enforce against.
 
-## Version-gate middleware: real plumbing, stubbed comparison
+## Version-gate middleware
 
 [`version_gate.rs`](https://github.com/ThomasMcFarlane/playarr/blob/main/backend/crates/playarr-api/src/version_gate.rs)
 implements a genuine `tower::Layer`/`tower::Service` pair, and it is really
@@ -122,11 +121,10 @@ this pass, but be aware the same kind of drift exists there.)
 ## Real per-platform update mechanisms
 
 Two of the headers above (`X-Playarr-Client-Platform` /
-`X-Playarr-Client-Version`) are genuinely sent on every request by the
-Android and iOS clients today; the Web/TV-web client has the plumbing to send
-them (`@playarr-tv/api-client`'s `defaultHeaders`) but no call site
-currently populates them. Since the gate is a stub regardless, this has no
-behavioural effect yet — it's noted here for accuracy, not as a bug report.
+`X-Playarr-Client-Version`) are sent on every request by the Android and iOS
+clients, and by the packaged builds of the Web app (`ApiClientProvider.tsx`,
+for example webOS and Tizen). The gate enforces their floors. A hosted Web
+page sends neither header, so the gate lets it pass.
 
 ### Android — `clients/android/`
 
@@ -304,15 +302,10 @@ not a backward-compatibility promise across old client builds.
 
 ## What this adds up to today
 
-No version number is enforced server-side yet. Every "you're out of date"
-signal a user could see today is produced entirely client-side, by each
-platform independently polling `GET /api/system/version` and comparing
-locally against its own copy of the compatibility rules — and even that
-can't fire against a real deployment yet, because the compatibility array the
-server actually serves is always empty. What is real: the version-gate
-middleware's request plumbing, the `CompatibilityEntry` wire schema, the
-`client-compatibility.toml` config format, and every platform's own
-evaluator/UI. What is not real yet: the TOML-to-wire-envelope mapping, the
-middleware's actual floor comparison, and any backward-compatibility promise
-enforced in CI. Update this document in the same change that removes any one
-of these stubs, rather than letting it drift the way its previous draft did.
+The server enforces the per-platform floors: a build below its floor gets
+`426 Upgrade Required`. The gentler "you're out of date" prompts come from each
+client, which polls `GET /api/system/version` and compares locally. Those
+prompts can't appear against a real deployment yet, because the compatibility
+array the server sends is always empty. Still missing: the TOML-to-wire-envelope
+mapping, and any backward-compatibility promise enforced in CI. Update this
+document in the same change that adds either one.

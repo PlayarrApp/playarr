@@ -15,13 +15,10 @@ import Foundation
 public enum InstalledAppVersion {
     /// Matches `APIClientConfiguration`'s own default `clientVersion`
     /// ("0.1.0") for consistency between the `X-Playarr-Client-Version`
-    /// header and what the auto-update module compares. Note this reads as
-    /// `.blocked` against `backend/config/client-compatibility.toml`'s
-    /// current `[ios] minSupported = "0.8.0"` — that's expected for an
-    /// un-updated fresh scaffold checkout (see
-    /// `AppUpdateEvaluatorTests.testRealSampleConfigFromClientCompatibilityToml`
-    /// in `PlayarrKitTests`), not a bug in this constant; bump it
-    /// alongside real release tags once this client actually ships builds.
+    /// header and what the auto-update module compares. It meets the
+    /// `[ios] minSupported` floor in `backend/config/client-compatibility.toml`.
+    /// If that floor rises above it, builds that use this fallback are
+    /// rejected, so raise both together.
     public static let fallback = "0.1.0"
 
     /// Reads `CFBundleShortVersionString` from the Xcode-built app bundle,
