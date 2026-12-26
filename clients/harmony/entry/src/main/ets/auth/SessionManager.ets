@@ -26,6 +26,14 @@
  * `refreshAccessToken()` only resumes after that promise resolves, so no
  * waiter can ever observe a half-updated store.
  *
+ * SESSION GENERATION: `sessionGeneration` moves on every sign-out and every
+ * newly established session. A refresh or PIN unlock captures it at the
+ * start, and its result is dropped when the generation has moved since, so
+ * a late reply can never undo a sign-out or replace the next profile's
+ * tokens. Every read and write of the stored pair runs through
+ * `withTokenStore`, one at a time, so the generation check and the writes it
+ * guards cannot interleave with a session change.
+ *
  * On a definitive 401 refresh failure, all session material is cleared via
  * `SecretStore.clearAllSecrets()` (the server list in `SettingsStore` is
  * left untouched) and `needsRePairing()` starts reporting `true` -- a later
@@ -120,6 +128,8 @@ export class SessionManager implements AccessTokenProvider {
   private accessTokenIssuedAtMs: number | null = null;
   private expiresInSeconds: number = 0;
   private refreshInFlight: Promise<boolean> | null = null;
+  private sessionGeneration: number = 0;
+  private tokenStoreQueue: Promise<void> = Promise.resolve();
   private needsRePairingFlag: boolean = false;
   private pinRequiredFlag: boolean = false;
   private proactiveRefreshTimerHandle: number | null = null;
@@ -180,6 +190,34 @@ export class SessionManager implements AccessTokenProvider {
     return this.accessTokenValue;
   }
 
+  /** `AccessTokenProvider`: moves on sign-out and on a new session, never on token rotation. */
+  public getSessionGeneration(): number {
+    return this.sessionGeneration;
+  }
+
+  /** Starts a new generation. The old session's refresh must not be joined by callers of the new one. */
+  private advanceSessionGeneration(): void {
+    this.sessionGeneration = this.sessionGeneration + 1;
+    this.refreshInFlight = null;
+  }
+
+  /** Runs `work` after every earlier token-store operation has settled. `work` must not call `withTokenStore` itself. */
+  private withTokenStore<T>(work: () => Promise<T>): Promise<T> {
+    const result: Promise<T> = this.tokenStoreQueue.then((): Promise<T> => work());
+    this.tokenStoreQueue = result.then((): void => {}, (): void => {});
+    return result;
+  }
+
+  /** The stored refresh token, or `null` when there is none or `generation` is no longer the live session. */
+  private loadRefreshTokenFor(generation: number): Promise<string | null> {
+    return this.withTokenStore<string | null>(async (): Promise<string | null> => {
+      if (generation !== this.sessionGeneration) {
+        return null;
+      }
+      return await loadStoredRefreshToken();
+    });
+  }
+
   /**
    * `AccessTokenProvider`: refreshes the access token, single-flight -- see
    * this file's header comment for exactly why concurrent callers are safe.
@@ -188,12 +226,14 @@ export class SessionManager implements AccessTokenProvider {
     if (this.refreshInFlight !== null) {
       return this.refreshInFlight;
     }
-    const inFlight = this.performRefresh();
+    const inFlight = this.performRefresh(this.sessionGeneration);
     this.refreshInFlight = inFlight;
     try {
       return await inFlight;
     } finally {
-      this.refreshInFlight = null;
+      if (this.refreshInFlight === inFlight) {
+        this.refreshInFlight = null;
+      }
     }
   }
 
@@ -218,11 +258,17 @@ export class SessionManager implements AccessTokenProvider {
   }
 
   public async unlockWithPin(pin: string): Promise<UnlockSessionResult> {
+    const generation = this.sessionGeneration;
     try {
-      const refreshTokenValue = await loadStoredRefreshToken();
+      const refreshTokenValue = await this.loadRefreshTokenFor(generation);
       const deviceId = await getDeviceId();
       const baseUrl = this.serverDirectory.getActiveBaseUrl();
-      if (refreshTokenValue === null || deviceId === null || baseUrl === null) {
+      if (
+        generation !== this.sessionGeneration ||
+        refreshTokenValue === null ||
+        deviceId === null ||
+        baseUrl === null
+      ) {
         return 'unauthorized';
       }
 
@@ -253,8 +299,8 @@ export class SessionManager implements AccessTokenProvider {
         ) {
           return 'network_failure';
         }
-        await this.applyRefreshSuccess(parsed);
-        return 'ok';
+        // A dropped result means the session this PIN belonged to has ended.
+        return (await this.applyRefreshSuccess(parsed, generation)) ? 'ok' : 'unauthorized';
       }
       if (response.status === 429) {
         return 'pin_locked';
@@ -268,7 +314,7 @@ export class SessionManager implements AccessTokenProvider {
         } catch (_parseErr) {
           // Treat unparseable 401 as session rejection below.
         }
-        await this.applyRefreshFailure();
+        await this.applyRefreshFailure(generation);
         return 'unauthorized';
       }
       return 'network_failure';
@@ -291,14 +337,18 @@ export class SessionManager implements AccessTokenProvider {
    */
   public async establishSession(accessToken: string, refreshToken: string, expiresInSeconds: number): Promise<void> {
     await this.runBeforeSessionChange();
-    await persistAccessToken(accessToken);
-    await persistRefreshToken(refreshToken);
-    this.accessTokenValue = accessToken;
-    this.accessTokenIssuedAtMs = Date.now();
-    this.expiresInSeconds = expiresInSeconds;
-    this.needsRePairingFlag = false;
-    this.pinRequiredFlag = false;
-    this.notifySessionChanged();
+    await this.withTokenStore<void>(async (): Promise<void> => {
+      await persistAccessToken(accessToken);
+      await persistRefreshToken(refreshToken);
+      // The generation moves together with the token it describes: until here a request still carries the old token.
+      this.advanceSessionGeneration();
+      this.accessTokenValue = accessToken;
+      this.accessTokenIssuedAtMs = Date.now();
+      this.expiresInSeconds = expiresInSeconds;
+      this.needsRePairingFlag = false;
+      this.pinRequiredFlag = false;
+      this.notifySessionChanged();
+    });
   }
 
   /**
@@ -311,13 +361,16 @@ export class SessionManager implements AccessTokenProvider {
    */
   public async signOut(): Promise<void> {
     await this.runBeforeSessionChange();
-    await clearAllSecrets();
-    await clearSelectedProfile();
-    this.accessTokenValue = null;
-    this.accessTokenIssuedAtMs = null;
-    this.expiresInSeconds = 0;
-    this.pinRequiredFlag = false;
-    this.notifySessionChanged();
+    await this.withTokenStore<void>(async (): Promise<void> => {
+      this.advanceSessionGeneration();
+      this.accessTokenValue = null;
+      this.accessTokenIssuedAtMs = null;
+      this.expiresInSeconds = 0;
+      this.pinRequiredFlag = false;
+      await clearAllSecrets();
+      await clearSelectedProfile();
+      this.notifySessionChanged();
+    });
   }
 
   /**
@@ -365,12 +418,16 @@ export class SessionManager implements AccessTokenProvider {
    * SAME issuing peer node (brief section 4.5's node-scoping rule; see
    * `ServerDirectory#getFailoverCandidates`). A 401 is a definitive
    * rejection of the refresh token itself, so trying another route to the
-   * same node would never help and is skipped. Never throws.
+   * same node would never help and is skipped. Stops, and drops any reply,
+   * once `generation` is no longer the live session. Never throws.
    */
-  private async performRefresh(): Promise<boolean> {
+  private async performRefresh(generation: number): Promise<boolean> {
     try {
-      const refreshTokenValue = await loadStoredRefreshToken();
+      const refreshTokenValue = await this.loadRefreshTokenFor(generation);
       const deviceId = await getDeviceId();
+      if (generation !== this.sessionGeneration) {
+        return false;
+      }
       if (refreshTokenValue === null || deviceId === null) {
         // Nothing to refresh -- no session was ever established.
         return false;
@@ -393,12 +450,14 @@ export class SessionManager implements AccessTokenProvider {
 
       for (const baseUrl of baseUrls) {
         const attempt = await this.attemptRefreshAgainst(baseUrl, deviceId, refreshTokenValue);
+        if (generation !== this.sessionGeneration) {
+          return false;
+        }
         if (attempt.kind === 'ok') {
-          await this.applyRefreshSuccess(attempt.response);
-          return true;
+          return await this.applyRefreshSuccess(attempt.response, generation);
         }
         if (attempt.kind === 'unauthorized') {
-          await this.applyRefreshFailure();
+          await this.applyRefreshFailure(generation);
           return false;
         }
         if (attempt.kind === 'pin_required') {
@@ -488,31 +547,44 @@ export class SessionManager implements AccessTokenProvider {
     return other;
   }
 
-  private async applyRefreshSuccess(response: RefreshResponse): Promise<void> {
-    // Persist the rotated refresh token before the access token so a process kill
-    // between the two keystore writes never leaves a new access token paired with
-    // an older refresh token. Adopt in memory only after both writes succeed.
-    await persistRefreshToken(response.refresh_token);
-    await persistAccessToken(response.access_token);
-    this.accessTokenValue = response.access_token;
-    this.accessTokenIssuedAtMs = Date.now();
-    this.expiresInSeconds = response.expires_in;
-    this.needsRePairingFlag = false;
-    this.pinRequiredFlag = false;
+  /** Adopts a rotated pair. Returns `false`, and changes nothing, when `generation` is no longer the live session. */
+  private applyRefreshSuccess(response: RefreshResponse, generation: number): Promise<boolean> {
+    return this.withTokenStore<boolean>(async (): Promise<boolean> => {
+      if (generation !== this.sessionGeneration) {
+        return false;
+      }
+      // Persist the rotated refresh token before the access token so a process kill
+      // between the two keystore writes never leaves a new access token paired with
+      // an older refresh token. Adopt in memory only after both writes succeed.
+      await persistRefreshToken(response.refresh_token);
+      await persistAccessToken(response.access_token);
+      this.accessTokenValue = response.access_token;
+      this.accessTokenIssuedAtMs = Date.now();
+      this.expiresInSeconds = response.expires_in;
+      this.needsRePairingFlag = false;
+      this.pinRequiredFlag = false;
 
-    if (response.peer_addresses !== null) {
-      const decoded = decodePeerAddressBundle(response.peer_addresses);
-      this.serverDirectory.setPeerAddressBundle(decoded);
-    }
+      if (response.peer_addresses !== null) {
+        const decoded = decodePeerAddressBundle(response.peer_addresses);
+        this.serverDirectory.setPeerAddressBundle(decoded);
+      }
+      return true;
+    });
   }
 
-  private async applyRefreshFailure(): Promise<void> {
-    await clearAllSecrets();
-    this.accessTokenValue = null;
-    this.accessTokenIssuedAtMs = null;
-    this.expiresInSeconds = 0;
-    this.needsRePairingFlag = true;
-    this.pinRequiredFlag = false;
-    this.notifySessionChanged();
+  /** Clears a definitively rejected session. Changes nothing when `generation` is no longer the live session. */
+  private applyRefreshFailure(generation: number): Promise<void> {
+    return this.withTokenStore<void>(async (): Promise<void> => {
+      if (generation !== this.sessionGeneration) {
+        return;
+      }
+      await clearAllSecrets();
+      this.accessTokenValue = null;
+      this.accessTokenIssuedAtMs = null;
+      this.expiresInSeconds = 0;
+      this.needsRePairingFlag = true;
+      this.pinRequiredFlag = false;
+      this.notifySessionChanged();
+    });
   }
 }

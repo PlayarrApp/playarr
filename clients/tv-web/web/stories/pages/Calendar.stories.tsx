@@ -55,6 +55,7 @@ function Page({ mode, entries, view }: { mode: "default" | "loading" | "empty" |
 const meta = {
   title: "Pages/Calendar",
   component: Page,
+  parameters: { ownRouter: true },
   args: { mode: "default", entries: 14, view: "week" },
   argTypes: {
     mode: { control: "inline-radio", options: ["default", "loading", "empty", "error"] },

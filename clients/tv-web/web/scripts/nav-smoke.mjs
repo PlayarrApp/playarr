@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { focusSettled } from "./e2e-common.mjs";
 import { startServer } from "./nav-perf/server.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -170,15 +171,26 @@ try {
     await context.close();
   }
 
-  // 4. Alphabet jump lands on the first title of the letter and focuses it.
+  // 4. Alphabet jump puts the first title of the letter at the top of the grid; focus stays on the pressed letter.
   {
     const { context, page } = await newPage("/movies");
     await page.waitForSelector("[data-library-index]");
     await page.waitForTimeout(1200);
     await page.locator(".tv-alphabet button", { hasText: /^M$/ }).click();
-    await page.waitForTimeout(2500);
-    const letter = await page.evaluate(() => document.activeElement?.getAttribute("data-library-letter") ?? null);
-    check("alphabet: jump focuses a title starting with the letter", letter === "M", `letter ${letter}`);
+    // The jump pages the list until it holds the letter; the key shows a dot while it does.
+    await page.waitForFunction(() => {
+      const top = document.querySelector(".tv-library-grid-panel").getBoundingClientRect().top;
+      const el = document.querySelector('[data-library-letter="M"]');
+      return el && Math.abs(el.getBoundingClientRect().top - top) < 400;
+    }, null, { timeout: 15_000 }).catch(() => {});
+    await page.waitForTimeout(500);
+    const jump = await page.evaluate(() => {
+      const top = document.querySelector(".tv-library-grid-panel").getBoundingClientRect().top;
+      const first = [...document.querySelectorAll("[data-library-letter]")].find((el) => el.getBoundingClientRect().top >= top - 1);
+      return { letter: first?.dataset.libraryLetter ?? null, focused: document.activeElement?.getAttribute("data-letter") ?? null };
+    });
+    check("alphabet: jump puts the letter's first title at the top of the grid", jump.letter === "M", JSON.stringify(jump));
+    check("alphabet: focus stays on the pressed letter", jump.focused === "M", JSON.stringify(jump));
     await context.close();
   }
 
@@ -348,6 +360,7 @@ try {
       const shadow = art ? getComputedStyle(art).boxShadow : "";
       return { href: el.getAttribute("href"), connected: el.isConnected, lifted: shadow.includes("52px"), focused: document.activeElement === el, active: el.hasAttribute("data-remote-active") };
     });
+    await focusSettled(page);
     const before = await marked();
     await page.waitForTimeout(3500); // detail calls (1.8 s) land and the hero text arrives
     const after = await marked();
@@ -385,6 +398,7 @@ try {
       if (!el || el === document.body) return null;
       return { key: el.getAttribute("data-library-index") ?? el.getAttribute("data-search-key"), connected: el.isConnected, focused: document.activeElement === el, active: el.hasAttribute("data-remote-active") };
     });
+    await focusSettled(page);
     const before = await marked();
     await page.waitForTimeout(3000);
     const after = await marked();

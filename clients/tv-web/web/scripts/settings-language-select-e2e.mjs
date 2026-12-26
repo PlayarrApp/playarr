@@ -45,6 +45,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
   await page.keyboard.press("Enter");
   await page.waitForTimeout(500);
   check(`${tag}: list closed after choosing`, (await page.locator(".ui-select-list").count()) === 0);
+  for (let i = 0; i < 50 && audio !== "es"; i += 1) await page.waitForTimeout(100); // the save request follows the choice
   check(`${tag}: audio saved as Spanish`, audio === "es", audio);
   await page.reload();
   await page.waitForTimeout(1000);
@@ -59,6 +60,7 @@ for (const [width, height] of [[1920, 1080], [1280, 720]]) {
   const { context, page } = await open("/playlists?panel=filters", { width, height, theme: "dark" });
   await page.waitForTimeout(600);
   const drawer = page.locator("#playlist-filter-drawer");
+  await drawer.locator('[role="group"] button[aria-pressed]').first().waitFor({ timeout: 10_000 }).catch(() => {});
   check(`${tag} playlists: no legacy choice grid`, (await drawer.locator(".tv-filter-choice-grid:not(.tv-segmented)").count()) === 0);
   const seg = drawer.locator('[role="group"] button[aria-pressed]');
   check(`${tag} playlists: 3 + 2 segmented buttons, no text input`, (await seg.count()) === 5 && (await drawer.locator("input").count()) === 0, String(await seg.count()));

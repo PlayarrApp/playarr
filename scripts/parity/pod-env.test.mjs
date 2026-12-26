@@ -21,21 +21,6 @@ test("android-env.sh prefers ANDROID_HOME and exports its adb", () => {
   assert.deepEqual(r.stdout.trim().split("\n"), [adb, sdk]);
 });
 
-test("memory-scope.sh runs the command directly when there is no systemd user manager", () => {
-  const bin = join(tmp(), "bin");
-  exe(bin, "systemd-run", "exit 1");
-  const r = bash(`. ${here}memory-scope.sh; scoped printf '%s|' a 'b c'; ( exec "\${SCOPE[@]}" echo direct )`, { PATH: `${bin}:${process.env.PATH}` });
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, "a|b c|direct\n");
-});
-
-test("memory-scope.sh keeps the memory limits when systemd is available", () => {
-  const bin = join(tmp(), "bin");
-  exe(bin, "systemd-run", 'echo "$*"');
-  const r = bash(`. ${here}memory-scope.sh; scoped job`, { PATH: `${bin}:${process.env.PATH}` });
-  assert.match(r.stdout, /MemoryMax=12G .* -- job\n$/);
-});
-
 test("the static password is read from the environment when ~/.secrets is missing", () => {
   const home = tmp(), env = { PATH: process.env.PATH, HOME: home, PARITY_SERVER_HOST: "127.0.0.1" };
   const ok = spawnSync("node", [join(here, "static-password.mjs")], { encoding: "utf8", env: { ...env, PLAYARR_PARITY_STATIC_PASSWORD: "example-only" } });

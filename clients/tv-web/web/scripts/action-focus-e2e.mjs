@@ -2,7 +2,7 @@
 // Detail action buttons (Playback, Play, Download, Watchlist ...): keyboard focus must look like hover and its ring
 // must not be cropped by the left nav rail. Layouts: TV 1920x1080 and desktop 1440x900 and 1280x720 (the rail shadow dims the ring at the desktop widths), dark and light.
 //   node scripts/action-focus-e2e.mjs [--no-build] [--dist dir]
-import { boot } from "./e2e-common.mjs";
+import { animationsEnd, boot } from "./e2e-common.mjs";
 
 const { open, check, finish } = await boot({});
 const seed = await open("/series");
@@ -30,6 +30,7 @@ for (const theme of ["dark", "light"]) {
         await page.keyboard.press("Shift");
         await el.focus();
         await page.waitForTimeout(600);
+        await animationsEnd(page);
         const focused = await look();
         // The ring is the 3px outline at a 2px offset: its middle sits 3.5px left of the (scaled) box. Hit-testing cannot see an outline, so read the painted pixel: it must be the ring colour, not the rail.
         const box = await el.boundingBox();
@@ -49,6 +50,7 @@ for (const theme of ["dark", "light"]) {
           await el.evaluate((node) => node.blur());
           await page.mouse.move(rest.x + rest.width / 2, rest.y + rest.height / 2);
           await page.waitForTimeout(600);
+          await animationsEnd(page);
           const hovered = await look();
           check(`${label}: focused look equals hovered look`, JSON.stringify(focused) === JSON.stringify(hovered), JSON.stringify({ focused, hovered }));
         }

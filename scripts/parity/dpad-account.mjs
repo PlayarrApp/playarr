@@ -23,8 +23,13 @@ const clientSlug = (value) => {
 export function readSecrets(file = FILE, relevantKeys) {
   const out = {};
   const wanted = relevantKeys ? new Set(relevantKeys) : null;
-  // A container has no ~/.secrets: the static server's password then comes from the environment alone.
-  const text = file === FILE && !fs.existsSync(file) ? "" : fs.readFileSync(file, "utf8");
+  let text;
+  try { text = fs.readFileSync(file, "utf8"); }
+  catch (error) {
+    // An agent pod has no ~/.secrets: the static server's account then comes from the environment alone.
+    if (error.code !== "ENOENT" || file !== FILE || !staticAccount({})) throw error;
+    text = "";
+  }
   for (const line of text.split("\n")) {
     const i = line.indexOf("=");
     const key = i > 0 && !line.startsWith("#") ? line.slice(0, i) : null;
@@ -35,9 +40,15 @@ export function readSecrets(file = FILE, relevantKeys) {
 
 // With the static parity server configured (PARITY_SERVER_URL, from parity.env), every script that reads the Device Test or per-client
 // parity account out of ~/.secrets gets the static server and its seeded account instead, so no capture reaches the live server.
-function staticOverlay(out, env = process.env) {
+function staticAccount(out, env = process.env) {
   const url = env.PARITY_SERVER_URL, user = env.PARITY_ACCOUNT_NAME, password = out.PLAYARR_PARITY_STATIC_PASSWORD ?? env.PLAYARR_PARITY_STATIC_PASSWORD;
-  if (!url || !user || !password) return out;
+  return url && user && password ? { url, user, password } : null;
+}
+
+function staticOverlay(out) {
+  const account = staticAccount(out);
+  if (!account) return out;
+  const { url, user, password } = account;
   const set = { PLAYARR_PARITY_STATIC_PASSWORD: password, PLAYARR_SERVER_URL: url, PLAYARR_TEST_SERVER_URL: url, PLAYARR_DEVICE_TEST_SERVER_URL: url };
   for (const suffix of ["", "_DPAD"]) Object.assign(set, { [`PLAYARR_DEVICE_TEST${suffix}_USERNAME`]: user, [`PLAYARR_DEVICE_TEST${suffix}_PASSWORD`]: password });
   for (const key of Object.keys(out)) if (/^PLAYARR_PARITY_[A-Z0-9_]+_USERNAME$/.test(key)) { set[key] = user; set[key.replace(/_USERNAME$/, "_PASSWORD")] = password; }

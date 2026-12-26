@@ -56,7 +56,10 @@ export function trackTitle(
   const title = label.trim();
   if (!title) return undefined;
   const normalised = title.toLowerCase();
-  if (normalised === languageCode?.trim().toLowerCase()) return undefined;
+  const code = languageCode?.trim().toLowerCase();
+  if (normalised === code) return undefined;
+  // An untitled track's server label is "<code> · <codec> <layout>" ("eng · AAC 1.0"), and every part of it is shown already.
+  if (code && normalised.startsWith(`${code}${SEPARATOR}`)) return undefined;
   if (languageName && normalised.includes(languageName.toLowerCase())) return undefined;
   // The server's own fallbacks ("Audio 2", "Subtitles 3") say nothing.
   if (/^(audio|subtitles?)\s*\d+$/.test(normalised)) return undefined;

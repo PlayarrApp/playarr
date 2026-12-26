@@ -14,6 +14,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
+import { animationsEnd } from "./e2e-common.mjs";
 import { startServer } from "./nav-perf/server.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -60,6 +61,7 @@ const key = async (page, k, n = 1) => {
     await page.waitForTimeout(120);
   }
   await page.waitForTimeout(450); // edge fades re-measure once a remote hold settles
+  await animationsEnd(page);
 };
 const focusInfo = (page) =>
   page.evaluate(() => {
@@ -82,6 +84,7 @@ const focusInfo = (page) =>
 const focusFirst = async (page, selector) => {
   await page.evaluate((s) => document.querySelector(s)?.focus(), selector);
   await page.waitForTimeout(150);
+  await animationsEnd(page);
   return focusInfo(page);
 };
 
@@ -92,6 +95,7 @@ try {
     // Focus the first entry of the second day column (it has two entries in the mock).
     await page.evaluate(() => document.querySelectorAll(".calendar-day")[1].querySelector(".calendar-entry").focus());
     await page.waitForTimeout(150);
+    await animationsEnd(page); // the focused card lifts
     const a = await focusInfo(page);
     await key(page, "ArrowDown");
     const down = await focusInfo(page);
@@ -144,6 +148,7 @@ try {
     const { context, page } = await open("month", { width: 1920, height: 1080 });
     await page.evaluate(() => document.querySelectorAll(".calendar-month-row")[1].querySelectorAll(".calendar-month-cell")[2].querySelector(".calendar-line").focus());
     await page.waitForTimeout(150);
+    await animationsEnd(page); // the focused card lifts
     const a = await focusInfo(page);
     await key(page, "ArrowRight");
     const r = await focusInfo(page);

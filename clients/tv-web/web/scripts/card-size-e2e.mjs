@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Guard: every poster/title card (Home rails, Library, Search, Playlists, detail "more like this", music) renders at
 // exactly the Library grid card's size at every stage size and in both themes. Library's default grid card
-// (`.tv-title-grid .tv-title-card`, screen view, medium size) is the canonical card.
+// (`.tv-title-grid .tv-title-card`, screen view, medium size) is the canonical card. On phones a page with the letter rail keeps a
+// 52px pad for it and every other page only the 16px gutter (#198), so a card without the rail is wider by the freed space over
+// the columns, with the same art ratio and caption.
 //   node scripts/card-size-e2e.mjs [--no-build] [--dist dir] [--table] [--shots dir]
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -70,10 +72,12 @@ for (const theme of THEMES_ALL) {
     await page.waitForTimeout(1200);
     ids.movie = await page.evaluate(() => document.querySelector(".tv-title-grid .tv-title-card")?.getAttribute("href")?.split("/").pop() ?? "");
     let canon = null;
+    let columns = 1;
     for (const s of [...SURFACES(ids), ...COVER_SURFACES]) {
       if (s.canonical && s.name.includes("cover")) canon = null;
       await page.evaluate((cover) => { try { localStorage.setItem("playarr-home-view", cover ? "cover" : "thumbnail"); } catch {} }, Boolean(s.homeCover));
       await page.goto(new URL(s.path, page.url()).href);
+      await page.locator(s.sel).first().waitFor({ timeout: 10_000 }).catch(() => {});
       await page.waitForTimeout(1100);
       const m = await measure(page, s.sel);
       const label = `${theme} ${width}x${height} ${s.name}`;
@@ -92,6 +96,7 @@ for (const theme of THEMES_ALL) {
           return { cols: cols.length, used: cols.reduce((a, b) => a + b, 0) + gap * (cols.length - 1) + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), width: g.clientWidth, minCard: Math.min(...cols), railW: rail?.width };
         });
         const want = width < 300 ? 1 : width < 540 ? 2 : 3;
+        columns = fit.cols;
         check(`${label}: ${want} column(s) fill the width beside the rail exactly (${fit.cols} cols, ${fit.used.toFixed(1)} of ${fit.width})`, fit.cols === want && Math.abs(fit.used - fit.width) <= 1 && fit.minCard >= 110 - 1, JSON.stringify(fit));
         check(`${label}: the rail target is 44px wide (${fit.railW})`, fit.railW >= 44);
       }
@@ -100,9 +105,16 @@ for (const theme of THEMES_ALL) {
       if (!m) { check(`${label}: card present`, false, "no card rendered"); continue; }
       if (!canon) continue;
       const near = (a, b) => Math.abs(a - b) <= TOL;
-      check(`${label}: card ${m.card.w.toFixed(1)}x${m.card.h.toFixed(1)} = Library ${canon.card.w.toFixed(1)}x${canon.card.h.toFixed(1)}`,
-        near(m.card.w, canon.card.w) && near(m.card.h, canon.card.h));
-      check(`${label}: art ${m.art?.w.toFixed(1)}x${m.art?.h.toFixed(1)} = Library`, Boolean(m.art) && near(m.art.w, canon.art.w) && near(m.art.h, canon.art.h));
+      const hasRail = await page.evaluate(() => Boolean(document.querySelector(".tv-alphabet")));
+      const wider = width <= 760 && !hasRail ? (52 - 16) / columns : 0;
+      const artW = canon.art.w + wider;
+      const artH = (canon.art.h * artW) / canon.art.w;
+      const cardW = canon.card.w + wider;
+      const cardH = canon.card.h + artH - canon.art.h;
+      const canonical = wider ? `Library without the letter rail` : "Library";
+      check(`${label}: card ${m.card.w.toFixed(1)}x${m.card.h.toFixed(1)} = ${canonical} ${cardW.toFixed(1)}x${cardH.toFixed(1)}`,
+        near(m.card.w, cardW) && near(m.card.h, cardH));
+      check(`${label}: art ${m.art?.w.toFixed(1)}x${m.art?.h.toFixed(1)} = ${canonical}`, Boolean(m.art) && near(m.art.w, artW) && near(m.art.h, artH));
       check(`${label}: caption size ${m.font}px and gap ${m.gap?.toFixed(1)} = Library`, m.font === canon.font && m.gap !== null && near(m.gap, canon.gap));
     }
     await context.close();

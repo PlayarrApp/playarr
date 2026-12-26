@@ -23,6 +23,7 @@ const ROOT = "00000000-0000-4000-8000-000000000200";
   await page.keyboard.press("Enter");
   await page.waitForURL(/\/movies\/[0-9a-f-]+/, { timeout: 10_000 });
   await settle(page, 1200);
+  await page.waitForFunction(() => document.activeElement?.classList.contains("tv-detail-play"), null, { timeout: 10_000 }).catch(() => {});
   const info = await focusInfo(page);
   check("movie detail opened with OK: focus starts on Play", /tv-detail-play/.test(info?.cls ?? ""), JSON.stringify(info));
   // A1: a long wait (the shell re-renders every minute) must not yank focus back from where the user put it.
@@ -36,10 +37,13 @@ const ROOT = "00000000-0000-4000-8000-000000000200";
   const href = await page.evaluate(() => document.querySelector("[data-library-index]").getAttribute("href"));
   await page.goto(`${base}${href}`);
   await settle(page, 1200);
+  await page.waitForFunction(() => document.activeElement?.classList.contains("tv-detail-play"), null, { timeout: 10_000 }).catch(() => {});
   const info = await focusInfo(page);
   check("movie detail loaded directly: focus starts on Play", /tv-detail-play/.test(info?.cls ?? ""), JSON.stringify(info));
   await page.keyboard.press("ArrowDown");
-  await settle(page, 900);
+  // One press only: a lost key still fails, a slow renderer only takes longer to move focus.
+  await page.waitForFunction(() => !document.activeElement?.classList.contains("tv-detail-play"), null, { timeout: 10_000 }).catch(() => {});
+  await settle(page, 300);
   const after = await focusInfo(page);
   check("movie detail: the first Down leaves Play for the content below", after !== null && !/tv-detail-play/.test(after.cls) && !after.inNav, JSON.stringify(after));
   await context.close();
@@ -90,12 +94,14 @@ for (const [route, label] of starts) {
 {
   const { context, page } = await open(`/folders?root=${ROOT}&path=Sub%20A`);
   await settle(page, 1000);
+  // The level just left renders after its listing arrives; a restore that never comes still fails.
+  const focusOn = (name) => page.waitForFunction((n) => { const el = document.activeElement; return el !== document.body && (el?.getAttribute("aria-label") ?? el?.textContent ?? "").includes(n); }, name, { timeout: 10_000 }).catch(() => {});
   await page.keyboard.press("Escape");
-  await settle(page, 1000);
+  await focusOn("Sub A");
   let info = await focusInfo(page);
   check("Folders: going up lands on the folder just left", /Sub A/.test(info?.label ?? ""), JSON.stringify(info));
   await page.keyboard.press("Escape");
-  await settle(page, 1000);
+  await focusOn("Root A");
   info = await focusInfo(page);
   check("Folders: leaving the source lands on that source", /Root A/.test(info?.label ?? ""), JSON.stringify(info));
   await context.close();
