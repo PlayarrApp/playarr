@@ -32,29 +32,27 @@ export function routeMotionApplies(from: string, to: string): boolean {
 }
 
 /**
- * Resolves when no route transition runs any more. The animation starts at the first paint after the navigation, which a
- * slow TV reaches late: removing the token on a timer alone cancels the transition partway and the page snaps into place.
+ * Resolves when the route transitions that run now have ended. The animation starts at the first paint after the
+ * navigation, which a slow TV reaches late: removing the token on a timer alone cancels the transition partway and the
+ * page snaps into place. Content that mounts later is not waited for, or a skeleton swap would play the transition again.
  */
-export async function routeAnimationsEnd(live: () => boolean = () => true): Promise<void> {
-  while (live()) {
-    const running = (document.getAnimations?.() ?? []).filter(
-      (animation) =>
-        (animation as CSSAnimation).animationName?.startsWith("route-enter") && animation.playState === "running"
-    );
-    if (running.length === 0) return;
-    await Promise.allSettled(running.map((animation) => animation.finished));
-  }
+export async function routeAnimationsEnd(): Promise<void> {
+  const running = (document.getAnimations?.() ?? []).filter(
+    (animation) =>
+      (animation as CSSAnimation).animationName?.startsWith("route-enter") && animation.playState === "running"
+  );
+  await Promise.allSettled(running.map((animation) => animation.finished));
 }
 
 export function useRouteMotion(): RouteMotion | undefined {
-  const { pathname, key } = useLocation();
-  const [expiredKey, setExpiredKey] = useState<string | null>(null);
+  const { pathname } = useLocation();
+  const [expired, setExpired] = useState<number | null>(null);
   const navigationType = useNavigationType();
-  const state = useRef<{ path: string; flip: boolean; motion: RouteMotion | undefined; key: string }>({
+  const state = useRef<{ path: string; flip: boolean; motion: RouteMotion | undefined; id: number }>({
     path: pathname,
     flip: false,
     motion: undefined,
-    key,
+    id: 0,
   });
   if (state.current.path !== pathname) {
     const from = state.current.path;
@@ -64,27 +62,27 @@ export function useRouteMotion(): RouteMotion | undefined {
         path: pathname,
         flip,
         motion: `${routeDirection(from, pathname, navigationType)}-${flip ? "a" : "b"}`,
-        key,
+        id: state.current.id + 1,
       };
     } else {
       state.current = { ...state.current, path: pathname };
     }
   }
-  // The token only lives for the transition: a later skeleton-to-content swap must not replay it. It is keyed to
-  // the navigation that started it, not to the current location: a same-path replace (opening or closing a panel,
-  // a filter change) mints a new location key and must not revive an expired token, or the whole page re-animates.
-  const motionKey = state.current.key;
+  // The token only lives for the transition: a later skeleton-to-content swap must not replay it. It is numbered per
+  // transition, not keyed to the location: a same-path replace (opening or closing a panel, a filter change) mints a new
+  // location key and must not revive an expired token, and Back returns to an entry whose old key may have expired before.
+  const id = state.current.id;
   useEffect(() => {
     let live = true;
     const timer = window.setTimeout(() => {
-      void routeAnimationsEnd(() => live).then(() => {
-        if (live) setExpiredKey(motionKey);
+      void routeAnimationsEnd().then(() => {
+        if (live) setExpired(id);
       });
     }, ROUTE_MOTION_MS + 80);
     return () => {
       live = false;
       window.clearTimeout(timer);
     };
-  }, [motionKey]);
-  return expiredKey === motionKey ? undefined : state.current.motion;
+  }, [id]);
+  return expired === id ? undefined : state.current.motion;
 }

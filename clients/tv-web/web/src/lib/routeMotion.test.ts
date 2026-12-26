@@ -41,6 +41,19 @@ describe("the end of a route transition", () => {
     expect(ended).toBe(true);
   });
 
+  it("does not wait for content that mounts during the transition", async () => {
+    let finish = () => {};
+    const first = { animationName: "route-enter-forward-a", playState: "running", finished: new Promise<void>((resolve) => { finish = resolve; }) };
+    const swapped = { animationName: "route-enter-forward-a", playState: "running", finished: new Promise(() => {}) };
+    let animations: unknown[] = [first];
+    vi.stubGlobal("document", { getAnimations: () => animations });
+
+    const end = routeAnimationsEnd();
+    animations = [swapped];
+    finish();
+    await expect(end).resolves.toBeUndefined();
+  });
+
   it("ends at once where the browser cannot list animations", async () => {
     vi.stubGlobal("document", {});
     await expect(routeAnimationsEnd()).resolves.toBeUndefined();

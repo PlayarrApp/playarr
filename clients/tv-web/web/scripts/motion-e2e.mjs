@@ -184,6 +184,29 @@ const verdict = (label, r) => check(label, r?.ok === true, r ? `${r.hit.name} ${
   check("route: Back also eases (>= 4 distinct opacity steps)", new Set(bo.map((v) => v.toFixed(2))).size >= 4, JSON.stringify(bo.map((v) => +v.toFixed(2))));
   await context.close();
 }
+{ // Back pressed while the forward transition still plays: the list's own history entry must not count as already played.
+  const { context, page } = await open("/movies");
+  await page.waitForSelector("[data-library-index]");
+  await page.waitForTimeout(1500);
+  await page.keyboard.press("ArrowRight");
+  await page.waitForTimeout(500);
+  await page.evaluate(() => {
+    const names = (window.__quick = []);
+    let gone = false;
+    const tick = () => {
+      const name = document.getAnimations().find((a) => a.animationName?.startsWith("route-enter"))?.animationName;
+      if (name && !gone) { gone = true; history.back(); }
+      if (name && names.at(-1) !== name) names.push(name);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.__quick.some((n) => n.includes("back")), null, { timeout: 5000 }).catch(() => {});
+  const names = await page.evaluate(() => window.__quick);
+  check("route: Back during the forward transition still animates", names[0]?.includes("forward") === true && names.some((n) => n.includes("back")), JSON.stringify(names));
+  await context.close();
+}
 { // Reduced motion: route change is instant.
   const { context, page } = await open("/movies", { reducedMotion: "reduce" });
   await page.waitForSelector("[data-library-index]");
