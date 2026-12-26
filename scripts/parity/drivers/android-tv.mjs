@@ -477,6 +477,32 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
       if (LIBRARIES.has(route)) return `/${route}${panel === "filters" ? "?panel=filters" : ""}`;
       return `/${route}`;
     },
+    // Known state for the player checks, as the web's playerReady: the controls are up and Play holds the focus. The clip stays paused at the
+    // debug position, so the controls stay up (a playing clip hides them after 5 s), except for player-ok-toggle, which pauses a playing clip.
+    async playerReady(id) {
+      for (let i = 0; i < 10; i++) {
+        const label = (await this.focused())?.label ?? "";
+        if (/^(play|pause)$/i.test(label)) {
+          if (id !== "player-ok-toggle") return;
+          // No layout dump from here on: one can take longer than the controls stay up.
+          await adb("logcat", "-c");
+          await shell("input", "keyevent", `KEYCODE_${KEYS.select}`);
+          for (let n = 0; n < 8 && /^play$/i.test(label); n++) {
+            const positions = (await parityLines()).map((l) => Number(l.match(/^player positionMs=(\d+)/)?.[1] ?? NaN)).filter(Number.isFinite);
+            if (positions.length > 1 && positions.at(-1) > positions[0]) return;
+            await sleep(250);
+          }
+        } else if (id !== "player-initial-focus") await this.key("left"); // that check judges the focus the app chose itself
+        await sleep(1000);
+      }
+      throw new Error("the player did not focus play/pause");
+    },
+    // Whether the quality, audio or subtitles panel is open (the web's .player-quality-menu): its heading is a text node, while the
+    // control bar names its buttons in descriptions only.
+    async panelOpen() {
+      const nodes = (await tree()).match(/<node [^>]*>/g) ?? [];
+      return nodes.some((n) => /^(quality|audio|subtitles)$/i.test(attr(n, "text").trim()));
+    },
     // { label, position } of the focused node; label: its own description or text, else the visible text inside it (web's textContent; badges are descriptions only).
     async focused() {
       const nodes = (await tree()).match(/<node [^>]*>/g) ?? [];

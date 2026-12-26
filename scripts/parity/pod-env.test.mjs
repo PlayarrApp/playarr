@@ -50,7 +50,7 @@ test("no Android script hardcodes the SDK path or the artwork port", () => {
   assert.ok(files.length > 10);
   for (const f of files) {
     const text = readFileSync(join(here, f), "utf8");
-    assert.doesNotMatch(text, /(~|\$HOME)\/Android\/Sdk\/platform-tools/, f);
+    assert.doesNotMatch(text, /(~|\$HOME)\/Android\/Sdk/, f);
     assert.doesNotMatch(text, /tcp:18495/, f);
   }
 });

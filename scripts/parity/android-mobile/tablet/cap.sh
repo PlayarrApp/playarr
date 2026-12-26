@@ -74,6 +74,9 @@ run() { case $1 in
   settings-list) open settings 20; adb shell input keyevent 59; sleep 2; kseq down*2; shot $1 ;;
   filters-bottom) open home 20; adb shell input keyevent 59; kseq left down*12 up*6 select right*12 up select; kseq down*40; shot $1 ;;
   player-focus) open movies; python3 -I $HERE/uiexpect.py '[0-9,]+ titles' || { echo "wrong screen movies grid"; return 1; }; tap ${CARD_X:-1254} ${CARD_Y:-371} 6; tap_text "Resume.*|Play" 25; kseq right*3; shot $1 1 ;;
-  *) echo "unknown $1";;
+  *) echo "unknown $1"; return 1 ;;
 esac; }
-for s in "$@"; do for attempt in 1 2 3; do run "$s" && break; done; done
+# Exit 1 when any screen failed every attempt, so that run.sh never scores or publishes an incomplete set.
+failed=0
+for s in "$@"; do ok_=0; for attempt in 1 2 3; do run "$s" && { ok_=1; break; }; done; [ $ok_ = 1 ] || { echo "FAIL $s"; failed=1; }; done
+exit $failed

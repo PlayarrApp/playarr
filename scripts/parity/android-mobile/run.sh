@@ -41,6 +41,9 @@ for t in dark light; do for f in "$out/$t/layout/"*.json; do
   node "$here/../layout-score.mjs" --ref "$legend/web/layout/$t/$id.json" --device "$f" --role-alias link=button --role-alias img=image --json | python3 -I -c "import json,sys; d=json.load(sys.stdin); print('$t', '$id', d['score'], d['equal'], '/', d['total'])" || true
 done; done | tee "$out/layout-scores.txt"
 [ "${PARITY_PUBLISH:-1}" = 1 ] || exit 0
+# Publishing replaces both theme sets, so a one-theme run never publishes.
+case " ${PARITY_THEMES:-Dark Light} " in *" Dark "*) ;; *) echo "PARITY_THEMES has one theme: not published" >&2; exit 0;; esac
+case " ${PARITY_THEMES:-Dark Light} " in *" Light "*) ;; *) echo "PARITY_THEMES has one theme: not published" >&2; exit 0;; esac
 sha=$(git -C "$here" rev-parse HEAD); branch=$(git -C "$here" rev-parse --abbrev-ref HEAD)
 pr=${PARITY_PR:-$(gh pr list --repo PlayarrApp/playarr --head "$branch" --state all --json number --jq '.[0].number' 2>/dev/null)}
 case "$pr" in ''|*[!0-9]*) pr=null;; esac
