@@ -1,0 +1,2 @@
+- Web: the player's audio menu no longer repeats the language, codec and channels of an untitled track ("English · AAC · Mono" instead of "English · eng · AAC 1.0 · AAC · Mono").
+- Web: on phones, the loading cards of Movies, Series and Music keep the size and place of the loaded cards beside the letter rail.
