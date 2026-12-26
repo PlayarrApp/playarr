@@ -6,7 +6,7 @@
 #
 # - The pristine DB is built from scratch by static/build-db.mjs (never a copy of a live DB) and kept untouched.
 # - Every start copies it to a fresh working directory, which is deleted on exit: a run's writes never persist.
-# - The backend runs from this repo, inside a memory cgroup, on the LAN address and port of parity.env, with
+# - The backend runs from this repo, inside a memory cgroup (memory-scope.sh; a container's own limit otherwise), on the LAN address and port of parity.env, with
 #   PLAYARR_STATIC=1: no arr or peer sync, relay, ACME, backups, metadata refresh or other upstream job.
 # - Web client: the server-hosted build (clients/tv-web, build:server) at <url>/tv.
 # Env: PARITY_WEB_DIST (serve this web bundle instead of dist-server), PARITY_STATIC_HOME (default ~/.cache/playarr-parity-static), PLAYARR_SERVER_BIN (skip the cargo build).
@@ -17,7 +17,7 @@ cd "$ROOT"
 eval "$(node scripts/parity/parity-config.mjs --shell)"
 
 HOME_DIR="${PARITY_STATIC_HOME:-$HOME/.cache/playarr-parity-static}"
-scoped() { systemd-run --user --scope --quiet -p MemoryHigh=8G -p MemoryMax=12G -p MemorySwapMax=512M -- "$@"; }
+. "$ROOT/scripts/parity/memory-scope.sh"
 [[ -n "${PARITY_SERVER_HOST:-}" ]] && ip -4 -o addr show | grep -q " ${PARITY_SERVER_HOST}/" || { echo "static-server: ${PARITY_SERVER_HOST:-no LAN address} is not an address of this host (set PARITY_SERVER_HOST)" >&2; exit 1; }
 mkdir -p "$HOME_DIR"
 . "$ROOT/scripts/parity/static/port-free.sh"
@@ -68,7 +68,7 @@ port_free "$PARITY_ART_PORT" && { echo "static-server: art-server.mjs did not st
 
 echo "static-server: serving $PARITY_SERVER_URL (web: $PARITY_SERVER_URL/tv, account: $PARITY_ACCOUNT_NAME, clock $PARITY_CLOCK)" >&2
 # exec: $! is then the backend itself (systemd-run --scope execs the command), so cleanup stops it.
-( exec systemd-run --user --scope --quiet -p MemoryHigh=8G -p MemoryMax=12G -p MemorySwapMax=512M -- env -i PATH="$PATH" HOME="$HOME" \
+( exec "${SCOPE[@]}" env -i PATH="$PATH" HOME="$HOME" \
   DATABASE_URL="sqlite://$WORK/playarr.db?mode=rwc" \
   PLAYARR_HTTP_BIND_ADDR="$PARITY_SERVER_HOST:$PARITY_SERVER_PORT" \
   PLAYARR_METRICS_BIND_ADDR="127.0.0.1:$((PARITY_BUILD_PORT + 1))" \

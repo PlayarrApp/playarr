@@ -1,0 +1,1 @@
+- The Android parity scripts run in a container: no systemd user manager or `~/.secrets` needed, the SDK comes from `ANDROID_HOME`, and `scripts/parity/android-emu.sh` boots headless TV and phone emulators.

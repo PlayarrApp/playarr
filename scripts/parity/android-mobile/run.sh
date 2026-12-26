@@ -6,9 +6,10 @@
 # PARITY_EMU_UNIT: the emulator's systemd user unit (phone: playarr-android-phone.service); the unit is restarted when its memory is high.
 # $PARITY_OUT/<device>/{dark,light}, are scored against <legend>/android-<device>/web, and replace <legend>/android-<device>/dev
 # (old PNGs removed, JSON kept) with a build.json. PARITY_PUBLISH=0 scores only.
+# PARITY_THEMES="Dark" (or "Light") runs one theme, so two emulators can share a run (each with its own PARITY_OUT and PARITY_PUBLISH=0).
 set -euo pipefail
-export PATH=$HOME/Android/Sdk/platform-tools:$PATH
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../android-env.sh"
 dev=${1:?phone or tablet}; shift
 case $dev in
   phone) cap=$here/phone/cap.sh; export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5562} ;;
@@ -21,7 +22,7 @@ screens=("$@"); [ ${#screens[@]} -gt 0 ] || screens=(home movies series music ca
 adb -s "$ANDROID_SERIAL" shell pm list packages io.playarr.mobile 2>/dev/null | grep -q 'package:io.playarr.mobile$' || { echo "io.playarr.mobile is not installed on $ANDROID_SERIAL: install the sideload debug APK and run signin.sh" >&2; exit 2; }
 eval "$(node "$here/../parity-config.mjs" --shell)"
 export PARITY_CLOCK
-for t in Dark Light; do
+for t in ${PARITY_THEMES:-Dark Light}; do
   d=$out/$(echo "$t" | tr A-Z a-z); rm -rf "$d"; mkdir -p "$d"
   # The swiftshader emulator leaks host memory per launch (emu-recycle.sh): capture in chunks of 5 screens and recycle in between.
   for ((i = 0; i < ${#screens[@]}; i += 5)); do

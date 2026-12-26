@@ -2,7 +2,8 @@
 # One-off settings for a parity emulator: emu-setup.sh <serial> [<width>x<height> <density>]
 # English (UK) locale, UTC, animations off, optional window size. Idempotent; run after every emulator boot.
 set -euo pipefail
-export PATH=$HOME/Android/Sdk/platform-tools:$PATH ANDROID_SERIAL=${1:?adb serial}
+. "$(dirname "$0")/../android-env.sh"
+export ANDROID_SERIAL=${1:?adb serial}
 adb root >/dev/null 2>&1 || true; sleep 2
 adb shell "setprop persist.sys.locale en-GB; setprop persist.sys.timezone UTC; cmd alarm set-timezone UTC" >/dev/null
 for k in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global "$k" 0; done

@@ -2,7 +2,7 @@
 # Seed the design fixture playlist on the static parity server (throw-away DB copy): seed-playlist.sh. Skips when a playlist exists.
 set -euo pipefail
 eval "$(node "$(dirname "$0")/../parity-config.mjs" --shell)"
-export PW=$(grep -E '^(export )?PLAYARR_PARITY_STATIC_PASSWORD=' ~/.secrets | head -1 | sed -E 's/^(export )?[^=]*=//; s/^["'"'"']//; s/["'"'"']$//')
+PW=$(node "$(dirname "$0")/../static-password.mjs"); export PW
 node --input-type=module -e '
 const srv = process.env.PARITY_SERVER_URL.replace(/\/$/, "");
 const lr = await fetch(`${srv}/api/v1/auth/login`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_platform: "web", client_version: "parity", device_id: crypto.randomUUID(), device_name: "parity-design", username: process.env.PARITY_ACCOUNT_NAME, password: process.env.PW }) });

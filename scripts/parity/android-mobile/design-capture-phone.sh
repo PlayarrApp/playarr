@@ -3,14 +3,15 @@
 # design-capture-phone.sh <outroot> <Dark|Light> <screen...>   writes <outroot>/<dark|light>/<screen>.png
 # Signed in as the static server's account, pinned fixture clock, debug launch extras as the parity driver.
 HERE=$(cd "$(dirname "$0")" && pwd)
-export PATH=$HOME/Android/Sdk/platform-tools:$PATH ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5562}
-adb() { local rc n; for n in 1 2; do timeout 30 "$HOME/Android/Sdk/platform-tools/adb" "$@"; rc=$?; [ $rc -ne 124 ] && return $rc; done; return 124; }
+. "$HERE/../android-env.sh"
+export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5562}
+adb() { local rc n; for n in 1 2; do timeout 30 adb "$@"; rc=$?; [ $rc -ne 124 ] && return $rc; done; return 124; }
 adb shell service call alarm 3 s16 UTC >/dev/null 2>&1
 ROOT=$1; T=$2; shift 2; TL=$(echo "$T" | tr A-Z a-z); O=$ROOT/$TL; mkdir -p "$O"
 adb shell settings put global sysui_demo_allowed 1 >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200 >/dev/null 2>&1
 pkg=io.playarr.mobile
 CLOCK=${PARITY_CLOCK:-2026-10-07T12:00:00Z}
-adb reverse tcp:18495 tcp:18495 >/dev/null 2>&1
+adb reverse "tcp:${PARITY_ART_PORT:-18495}" "tcp:${PARITY_ART_PORT:-18495}" >/dev/null 2>&1
 adb shell am force-stop $pkg
 adb shell cmd locale set-app-locales $pkg --locales en-GB >/dev/null 2>&1
 setTheme() { adb shell "run-as $pkg sh -c 'mkdir -p shared_prefs; echo \"<?xml version=\\\"1.0\\\" encoding=\\\"utf-8\\\" standalone=\\\"yes\\\" ?><map><string name=\\\"theme\\\">$T</string></map>\" > shared_prefs/playarr_display.xml'"; }

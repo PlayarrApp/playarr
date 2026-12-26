@@ -2,9 +2,10 @@
 # Sign an Android parity emulator in to the static parity server: signin.sh <serial>
 # Clears the app's data first. The password comes from ~/.secrets (PLAYARR_PARITY_STATIC_PASSWORD) and is never printed.
 set -euo pipefail
-export PATH=$HOME/Android/Sdk/platform-tools:$PATH ANDROID_SERIAL=${1:?adb serial}
+. "$(dirname "$0")/../android-env.sh"
+export ANDROID_SERIAL=${1:?adb serial}
 eval "$(node "$(dirname "$0")/../parity-config.mjs" --shell)"
-PW=$(grep -E '^(export )?PLAYARR_PARITY_STATIC_PASSWORD=' ~/.secrets | head -1 | sed -E 's/^(export )?[^=]*=//; s/^["'"'"']//; s/["'"'"']$//')
+PW=$(node "$(dirname "$0")/../static-password.mjs")
 pkg=io.playarr.mobile
 adb shell pm clear $pkg >/dev/null
 adb shell am start -n $pkg/.MainActivity >/dev/null; sleep 10

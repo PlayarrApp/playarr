@@ -2,15 +2,16 @@
 # Android phone parity capture (719x1558 at 295 dpi = 390x845 css at 1.8436), signed in as the static server's account, pinned clock.
 # cap.sh <outdir> <Dark|Light> <screen...>
 HERE=$(cd "$(dirname "$0")" && pwd)
-export PATH=$HOME/Android/Sdk/platform-tools:$PATH ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5562}
+. "$HERE/../../android-env.sh"
+export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5562}
 # A hung emulator must not stall the run: every adb call is bounded (30 s, one retry) and then fails like any other failed command.
-adb() { local rc n; for n in 1 2; do timeout 30 "$HOME/Android/Sdk/platform-tools/adb" "$@"; rc=$?; [ $rc -ne 124 ] && return $rc; done; return 124; }
+adb() { local rc n; for n in 1 2; do timeout 30 adb "$@"; rc=$?; [ $rc -ne 124 ] && return $rc; done; return 124; }
 # Agenda times and the clock depend on UTC: pin the emulator zone on every run (a restarted emulator comes back in the host zone).
 adb shell service call alarm 3 s16 UTC >/dev/null 2>&1
 O=$1; T=$2; shift 2; adb shell settings put global sysui_demo_allowed 1 >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200 >/dev/null 2>&1; pkg=io.playarr.mobile; mkdir -p "$O"
 CLOCK=${PARITY_CLOCK:-$(sed -n 's/.*"clock": *"\([^"]*\)".*/\1/p' "$HERE/../../screens.json" | head -1)}
-# Calendar posters are loopback art URLs on the static server (art port 18495): let the emulator reach the host's.
-adb reverse tcp:18495 tcp:18495 >/dev/null 2>&1
+# Calendar posters are loopback art URLs on the static server (PARITY_ART_PORT): let the emulator reach the host's.
+adb reverse "tcp:${PARITY_ART_PORT:-18495}" "tcp:${PARITY_ART_PORT:-18495}" >/dev/null 2>&1
 adb shell am force-stop $pkg
 adb shell cmd locale set-app-locales $pkg --locales en-GB >/dev/null 2>&1
 adb shell "run-as $pkg sh -c 'mkdir -p shared_prefs; echo \"<?xml version=\\\"1.0\\\" encoding=\\\"utf-8\\\" standalone=\\\"yes\\\" ?><map><string name=\\\"theme\\\">$T</string></map>\" > shared_prefs/playarr_display.xml'"

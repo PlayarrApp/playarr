@@ -23,7 +23,9 @@ const clientSlug = (value) => {
 export function readSecrets(file = FILE, relevantKeys) {
   const out = {};
   const wanted = relevantKeys ? new Set(relevantKeys) : null;
-  for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+  // A container has no ~/.secrets: the static server's password then comes from the environment alone.
+  const text = file === FILE && !fs.existsSync(file) ? "" : fs.readFileSync(file, "utf8");
+  for (const line of text.split("\n")) {
     const i = line.indexOf("=");
     const key = i > 0 && !line.startsWith("#") ? line.slice(0, i) : null;
     if (key && (!wanted || wanted.has(key))) out[key] = line.slice(i + 1).replace(/^['"]|['"]$/g, "");
@@ -36,7 +38,7 @@ export function readSecrets(file = FILE, relevantKeys) {
 function staticOverlay(out, env = process.env) {
   const url = env.PARITY_SERVER_URL, user = env.PARITY_ACCOUNT_NAME, password = out.PLAYARR_PARITY_STATIC_PASSWORD ?? env.PLAYARR_PARITY_STATIC_PASSWORD;
   if (!url || !user || !password) return out;
-  const set = { PLAYARR_SERVER_URL: url, PLAYARR_TEST_SERVER_URL: url, PLAYARR_DEVICE_TEST_SERVER_URL: url };
+  const set = { PLAYARR_PARITY_STATIC_PASSWORD: password, PLAYARR_SERVER_URL: url, PLAYARR_TEST_SERVER_URL: url, PLAYARR_DEVICE_TEST_SERVER_URL: url };
   for (const suffix of ["", "_DPAD"]) Object.assign(set, { [`PLAYARR_DEVICE_TEST${suffix}_USERNAME`]: user, [`PLAYARR_DEVICE_TEST${suffix}_PASSWORD`]: password });
   for (const key of Object.keys(out)) if (/^PLAYARR_PARITY_[A-Z0-9_]+_USERNAME$/.test(key)) { set[key] = user; set[key.replace(/_USERNAME$/, "_PASSWORD")] = password; }
   return { ...out, ...set };
