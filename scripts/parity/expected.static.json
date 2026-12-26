@@ -37,7 +37,7 @@
     "detail-back": "open 7 distant harbour 30",
     "long-press-actions": "\u25b6play",
     "player-initial-focus": "play-pause",
-    "player-right": "audio: english \u00b7 eng \u00b7 aac",
+    "player-right": "audio: english \u00b7 aac \u00b7 mono",
     "player-right-3": "playlist: 1 item",
     "player-right-end": "play on another device",
     "player-left-edge": "play-pause",

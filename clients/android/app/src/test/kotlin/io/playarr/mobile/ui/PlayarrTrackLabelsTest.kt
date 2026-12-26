@@ -33,6 +33,16 @@ class PlayarrTrackLabelsTest {
         )
     }
 
+    /** The server composes "<code> · <codec> <layout>", or "<codec> <layout>" without a language, for an untitled track. */
+    @Test
+    fun theServersComposedLabelOfAnUntitledTrackIsNotRepeated() {
+        assertEquals("English · AAC · Mono", playarrAudioTrackLabel(audio("eng · AAC 1.0", "eng", "aac", 1, codecLabel = "AAC"), en))
+        assertEquals("French · DTS-HD MA · 7.1", playarrAudioTrackLabel(audio("fra · DTS-HD MA 7.1", "fra", "dts", 8, codecLabel = "DTS-HD MA"), en))
+        assertEquals("AAC · Mono", playarrAudioTrackLabel(audio("AAC 1.0", null, "aac", 1, codecLabel = "AAC"), en))
+        assertEquals("English · eng · Commentary · AAC · Stereo", playarrAudioTrackLabel(audio("eng · Commentary", "eng", "aac", 2), en))
+        assertEquals("English · Engineer commentary · AAC · Stereo", playarrAudioTrackLabel(audio("Engineer commentary", "eng", "aac", 2), en))
+    }
+
     @Test
     fun localisedChannelWordsAreUsed() {
         assertEquals(

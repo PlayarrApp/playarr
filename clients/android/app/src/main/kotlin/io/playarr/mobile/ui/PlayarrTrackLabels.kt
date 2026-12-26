@@ -21,7 +21,7 @@ internal fun playarrAudioTrackLabel(
     val language = playarrLanguageName(track.language, displayLocale)
     val parts = buildList {
         language?.let(::add)
-        playarrTrackTitle(track.label, track.language, language)?.let(::add)
+        if (!playarrIsComposedAudioLabel(track)) playarrTrackTitle(track.label, track.language, language)?.let(::add)
         (track.codecLabel?.trim()?.takeIf { it.isNotEmpty() } ?: playarrAudioCodecName(track.codec))?.let(::add)
         playarrChannelLayout(track.channels, monoLabel, stereoLabel)?.let(::add)
     }
@@ -42,12 +42,24 @@ internal fun playarrSubtitleTrackLabel(
     return parts.joinToString(" · ").ifBlank { track.label }
 }
 
+/**
+ * An untitled audio track's label is composed by the server: "eng · AAC 1.0", or "AAC 1.0" without a language. Every part of it is
+ * shown already. Only that exact shape counts, so a real title such as "eng · Commentary" is kept.
+ */
+internal fun playarrIsComposedAudioLabel(track: PlaybackAudioTrackOption): Boolean {
+    val codec = track.codecLabel?.trim()?.takeIf { it.isNotEmpty() } ?: playarrAudioCodecName(track.codec) ?: return false
+    val code = track.language?.trim().orEmpty()
+    val detail = track.label.trim().let { if (code.isNotEmpty() && it.startsWith("$code · ", ignoreCase = true)) it.drop(code.length + 3) else it }
+    return Regex(Regex.escape(codec) + "( \\d+(\\.\\d+)+)?", RegexOption.IGNORE_CASE).matches(detail)
+}
+
 /** The track's own title when it adds something beyond the language ("Commentary", "SDH"). */
 internal fun playarrTrackTitle(label: String, languageCode: String?, languageName: String?): String? {
     val title = label.trim()
     if (title.isEmpty()) return null
     val normalised = title.lowercase(Locale.ROOT)
-    if (normalised == languageCode?.trim()?.lowercase(Locale.ROOT)) return null
+    val code = languageCode?.trim()?.lowercase(Locale.ROOT)
+    if (normalised == code) return null
     if (languageName != null && normalised.contains(languageName.lowercase(Locale.ROOT))) return null
     // The server's own fallbacks ("Audio 2", "Subtitles 3") say nothing.
     if (Regex("^(audio|subtitles?)\\s*\\d+$").matches(normalised)) return null
