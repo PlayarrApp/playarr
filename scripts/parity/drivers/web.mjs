@@ -762,7 +762,8 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
         await r.start(); await r.waitFor(ready, limit);
         try {
           await ctx.setOffline(true);
-          await page.evaluate((f) => { history.pushState({}, "", "/player/" + f); window.dispatchEvent(new PopStateEvent("popstate")); }, m.file); // in-app route change: a reload offline has no app shell
+          // In-app route change: a reload offline has no app shell. The path keeps the app's own base (the server hosts it under /tv).
+          await page.evaluate((path) => { history.pushState({}, "", path); window.dispatchEvent(new PopStateEvent("popstate")); }, new URL(`${web}/player/${m.file}`).pathname);
           // The local copy loads asynchronously and the first negotiation can run before it: "Try again" is the user's retry.
           const retry = page.getByRole("button", { name: /try again/i });
           await retry.waitFor({ timeout: 6000 }).then(() => retry.click(), () => {});
@@ -771,7 +772,9 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
           await page.evaluate(() => document.querySelector("video")?.play().catch(() => {}));
           const f = await frames({ startWithinSeconds: 30, advanceSeconds: 3 }, { offline: true });
           if (f.state !== "playing" && env.PARITY_DEBUG) { await page.screenshot({ path: `${env.PARITY_DEBUG}/${c.id}.png` }); }
-          return f.state === "playing" ? ok(`offline frames advanced ${f.advancedSeconds.toFixed(1)}s`) : bad(JSON.stringify(f));
+          if (f.state === "playing") return ok(`offline frames advanced ${f.advancedSeconds.toFixed(1)}s`);
+          const seen = await page.evaluate(() => { const v = document.querySelector("video"); return { path: location.pathname, video: v && { source: v.currentSrc.split(":")[0], readyState: v.readyState, networkState: v.networkState, paused: v.paused, time: v.currentTime, error: v.error?.message ?? null }, text: document.body.innerText.replace(/\s+/g, " ").slice(0, 200) }; });
+          return bad(JSON.stringify({ ...f, ...seen }));
         } finally { await ctx.setOffline(false); }
       }
       case "notification": {
