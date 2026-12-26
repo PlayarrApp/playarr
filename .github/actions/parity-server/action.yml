@@ -1,0 +1,36 @@
+name: Start the static parity server
+description: Starts the seeded parity server built by parity-server.yml on this runner's loopback. Nothing leaves the job and no secret is used.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      with:
+        node-version: "22" # node:sqlite
+
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: parity-server-data
+        path: ${{ runner.temp }}/parity-server/data
+
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      with:
+        name: parity-server-${{ runner.os }}
+        path: ${{ runner.temp }}/parity-server/bin
+
+    # The server draws the chapter thumbnails of the title pages with ffmpeg.
+    - name: Install ffmpeg
+      shell: bash
+      run: |
+        command -v ffmpeg >/dev/null && exit 0
+        if [[ "$RUNNER_OS" == Windows ]]; then choco install ffmpeg -y --no-progress; else HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet ffmpeg; fi
+
+    - name: Start the server on loopback
+      shell: bash
+      env:
+        SCRIPTS: ${{ github.action_path }}/../../../scripts/parity/static
+      run: |
+        dir="$RUNNER_TEMP/parity-server"
+        bin="$dir/bin/playarr-server"; [[ "$RUNNER_OS" == Windows ]] && bin="$bin.exe"
+        chmod +x "$bin"
+        node "$SCRIPTS/serve-ci.mjs" --data "$dir/data" --server-bin "$bin" --work "$dir/run"
