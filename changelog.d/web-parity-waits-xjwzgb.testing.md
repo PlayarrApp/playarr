@@ -1,1 +1,0 @@
-- Web: the filters panel and action focus behaviour scripts wait for loaded links and the closed language list, so a slow machine does not fail them.
