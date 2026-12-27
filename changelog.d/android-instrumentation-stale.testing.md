@@ -1,1 +1,0 @@
-- Android instrumentation tests cover the current download database schema, display preferences, player seek labels and rail fades again; they had gone stale while they did not compile.

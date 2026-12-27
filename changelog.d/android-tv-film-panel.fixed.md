@@ -1,1 +1,0 @@
-- Android TV: the film page draws the frosted panel behind its chapters and similar titles, as the series page and the web do.

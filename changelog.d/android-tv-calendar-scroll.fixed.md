@@ -1,1 +1,0 @@
-- On Android TV, moving through the calendar's week and agenda views no longer leaves the view scrolling without end. The view now scrolls only as far as needed to show the focused entry, as on the web (`mo-nxf15g`).

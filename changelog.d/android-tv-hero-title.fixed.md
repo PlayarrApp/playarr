@@ -1,1 +1,0 @@
-- Android TV: a long title on Home, library, detail and calendar pages now wraps over as many lines as it needs, as on the web, instead of being cut in the middle of a word.

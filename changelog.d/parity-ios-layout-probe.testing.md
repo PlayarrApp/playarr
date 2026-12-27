@@ -1,1 +1,0 @@
-- iOS simulator parity captures wait until the layout probe has shown every view again, so a screenshot no longer misses labels, avatars or buttons.

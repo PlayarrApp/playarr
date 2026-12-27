@@ -1,1 +1,0 @@
-- iOS parity captures no longer fail a film or series page because its placeholder title could not load (mo-jzux2e, 17.10973).

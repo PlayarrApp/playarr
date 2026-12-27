@@ -1,1 +1,0 @@
-- Android phone: the Preferences list no longer scrolls through the page title, and the Cast and Similar titles rows on detail pages scroll to the screen edge, as on the web.

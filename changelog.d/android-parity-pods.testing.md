@@ -1,2 +1,0 @@
-- The Android parity scripts run in a container: no systemd user manager or `~/.secrets` needed, the SDK comes from `ANDROID_HOME`, and `scripts/parity/android-emu.sh` boots headless TV and phone emulators at the exact reference size.
-- The Android TV and phone parity suites report an app crash with its exception instead of a readiness timeout. The phone suite also names the reason for a failed layout export, stops early when Pillow is missing and never scores an incomplete capture set. The Android TV suite can repair an emulator that booted without a network route.

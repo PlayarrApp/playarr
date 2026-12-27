@@ -1,1 +1,0 @@
-- Android phone: the status bar clock and icons stay readable on the "Add to playlist" and other full-screen panels in the light theme, and the end of the Filters and Calendar link panels scrolls clear of the bottom menu.

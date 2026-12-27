@@ -13,6 +13,40 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Android: the artist page no longer draws album details over the page header, on TV or phone.
+- Android phone: "Other sources" no longer touches the search field when a search has no library results.
+- Android: the player no longer repeats the language and codec in the name of an untitled audio track.
+- Android: calendar edges fade the same way as the rest of the app in both themes, without the grey band in the light theme.
+- The Android instrumentation tests compile again (the TV calendar agenda and film detail tests missed newly required parameters).
+- Android TV: the library list view opens with its first title focused, and Up and Down move through the list instead of the side menu.
+- Android phone: the status bar clock and icons stay readable on the "Add to playlist" and other full-screen panels in the light theme, and the end of the Filters and Calendar link panels scrolls clear of the bottom menu.
+- Android phone: the player's quality button announces the selected quality in the app language to screen readers, as on the web, instead of the fixed English word "Quality".
+- Android phone: the Preferences list no longer scrolls through the page title, and the Cast and Similar titles rows on detail pages scroll to the screen edge, as on the web.
+- Android: the player queue panel and the end card stay readable in the light theme, and the end card shows its focus ring on TV.
+- Android: shared buttons, menus, text fields and the player time use the Playarr font instead of the system font, as on the web.
+- Android phone and tablet: the status bar clock and icons are dark in the light theme. They were white on the light page.
+- On Android TV, moving through the calendar's week and agenda views no longer leaves the view scrolling without end. The view now scrolls only as far as needed to show the focused entry, as on the web (`mo-nxf15g`).
+- Android TV: the film page draws the frosted panel behind its chapters and similar titles, as the series page and the web do.
+- Android TV: a long title on Home, library, detail and calendar pages now wraps over as many lines as it needs, as on the web, instead of being cut in the middle of a word.
+- Android TV: opening Movies, Series or Music no longer closes the app on a television with the standard 320 dpi setting or a 720p screen. Every television, 720p and 4K included, now draws the same 1920 px wide layout scaled to its panel.
+- Android TV: the caption under a focused card is readable in the light theme. It was white on the light page.
+- Android TV: pressing Left or Right past the end of the player controls keeps the focus on the last control, as on the web, instead of losing it.
+- Android TV: Down and Up on Home and detail rails land on the closest card when the next rail is only partly on screen, instead of its first card.
+- Android TV: Preferences draws the same line between its title and section name as the web and the other pages, and filter choices are capitalised as on the web.
+- The sign-in page of the packaged Web apps asks for a newer package when the server refuses the app version, instead of
+  reporting a wrong username or password.
+- HarmonyOS phone: the player quality button keeps "Original" on one line instead of breaking the word.
+- HarmonyOS: the Play arrow is drawn as a plain arrow instead of an emoji tile, and the player's audio button names the active track and opens the tracks panel, also for a title with one audio track. The player's buttons now also refresh when the play state or the track list changes.
+- HarmonyOS parity captures: the preview build works again after the mini-player, household and Start/Resume changes; the preview patches match the current sources and the fixed stage holds the root overlays (mo-jzux2e, 17.10973).
+- HarmonyOS parity captures move between pages again: the preview build keeps the live event stream closed, because the Previewer sends no route request once it is open.
+- iPhone: the empty Watchlist, Requests and Downloads pages no longer draw over the page title. The message is centred in the page, as on Web.
+- The server builds on Windows again: pausing a download for live playback uses process signals only where they exist, and the Dolby Vision profile list names its number type, which a Windows-only dependency had made ambiguous.
+- The server no longer crashes at start on Windows: it runs on a thread with an 8 MiB stack on every platform, where Windows gives a main thread only 1 MiB (mo-jzux2e, 17.10973).
+- Apple TV: the Play button on a title page shows the plain play arrow again, not a coloured emoji tile.
+- Apple TV: "Other sources" on the Search page now lines up with the results above it.
+- Xbox: the selected profile avatar is no longer cut off, a side panel title no longer runs under the close button, and the month calendar no longer draws a title over its day names.
+- Xbox: the Filters panel now shows its view choices as "List", "Screen" and "Cover", as on web (mo-jzux2e, 17.10973).
+- Xbox: the player's audio button works for a title with one audio track and names that track, as on web. The D-pad now stops on it, between Next and Subtitles.
 - Web: the player's audio menu no longer repeats the language, codec and channels of an untitled track ("English · AAC · Mono" instead of "English · eng · AAC 1.0 · AAC · Mono").
 - Web and TV: a held Left or Right key on a slow device no longer leaves the focused card off screen when the key repeats run past the end of a Home rail.
 - Web and TV: page transitions play to the end on a slow device instead of a jump to the finished page partway. Back also animates when you press it while the forward transition still plays.
@@ -3869,6 +3903,21 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Testing
 
+- Android instrumentation tests cover the current download database schema, display preferences, player seek labels and rail fades again; they had gone stale while they did not compile.
+- The Android parity scripts run in a container: no systemd user manager or `~/.secrets` needed, the SDK comes from `ANDROID_HOME`, and `scripts/parity/android-emu.sh` boots headless TV and phone emulators at the exact reference size.
+- The Android TV and phone parity suites report an app crash with its exception instead of a readiness timeout. The phone suite also names the reason for a failed layout export, stops early when Pillow is missing and never scores an incomplete capture set. The Android TV suite can repair an emulator that booted without a network route.
+- Pull requests that change the HarmonyOS or Sailfish client sources now run the parity tool tests, including the whole HarmonyOS preview patch stage for TV and phone (mo-jzux2e, 17.10973).
+- The static parity server builds its pristine database in memory (`/dev/shm`, else the temporary directory) and then copies it, so a busy disk no longer makes the migration step time out.
+- iOS parity captures record the household blocked page instead of failing because the catalogue behind it is refused (mo-jzux2e, 17.10973).
+- iOS simulator parity captures wait until the layout probe has shown every view again, so a screenshot no longer misses labels, avatars or buttons.
+- iOS parity captures no longer fail a film or series page because its placeholder title could not load (mo-jzux2e, 17.10973).
+- The iOS simulator parity workflow captures the app's real screens again: it tells the app which account to confirm, and it fails with the app's
+  reason when that check does not pass, instead of comparing pictures of the sign-in spinner (mo-jzux2e, 17.10973).
+- The hosted HarmonyOS, Xbox, tvOS, macOS, iPhone and iPad parity workflows start their own seeded parity server inside every
+  capture job, so they need no outside server and no repository secret (mo-jzux2e, 17.10973).
+- The Apple simulator parity workflow captures the native screens again: a web reference screen whose layout cannot be exported
+  keeps its screenshot and names the reason in the manifest, instead of stopping the run (mo-jzux2e, 17.10973).
+- The Tizen workload download in CI and release builds now retries when the host returns a temporary error.
 - Web: the filters panel and action focus behaviour scripts wait for loaded links and the closed language list, so a slow machine does not fail them.
 - Parity: `static-server.sh` runs in a container without a systemd user session (the container's memory limit applies), and the static account works without `~/.secrets`.
 - Parity: the web driver can score offline playback and finds the Downloads notifications switch; the scrolled capture uses the installed Chromium instead of a pinned revision.

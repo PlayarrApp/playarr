@@ -1,1 +1,0 @@
-- HarmonyOS phone: the player quality button keeps "Original" on one line instead of breaking the word.

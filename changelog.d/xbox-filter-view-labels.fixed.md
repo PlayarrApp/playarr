@@ -1,1 +1,0 @@
-- Xbox: the Filters panel now shows its view choices as "List", "Screen" and "Cover", as on web (mo-jzux2e, 17.10973).

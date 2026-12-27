@@ -1,1 +1,0 @@
-- iOS parity captures record the household blocked page instead of failing because the catalogue behind it is refused (mo-jzux2e, 17.10973).

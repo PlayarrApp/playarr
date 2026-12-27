@@ -1,1 +1,0 @@
-- Xbox: the player's audio button works for a title with one audio track and names that track, as on web. The D-pad now stops on it, between Next and Subtitles.

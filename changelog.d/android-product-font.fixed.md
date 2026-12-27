@@ -1,1 +1,0 @@
-- Android: shared buttons, menus, text fields and the player time use the Playarr font instead of the system font, as on the web.

@@ -1,1 +1,0 @@
-- Apple TV: the Play button on a title page shows the plain play arrow again, not a coloured emoji tile.

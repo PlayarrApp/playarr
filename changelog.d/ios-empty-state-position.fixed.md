@@ -1,1 +1,0 @@
-- iPhone: the empty Watchlist, Requests and Downloads pages no longer draw over the page title. The message is centred in the page, as on Web.

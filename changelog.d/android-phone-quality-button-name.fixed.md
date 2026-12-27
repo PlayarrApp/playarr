@@ -1,1 +1,0 @@
-- Android phone: the player's quality button announces the selected quality in the app language to screen readers, as on the web, instead of the fixed English word "Quality".

@@ -1,1 +1,0 @@
-- Android TV: the caption under a focused card is readable in the light theme. It was white on the light page.

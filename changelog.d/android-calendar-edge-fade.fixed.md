@@ -1,1 +1,0 @@
-- Android: calendar edges fade the same way as the rest of the app in both themes, without the grey band in the light theme.

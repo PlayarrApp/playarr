@@ -1,1 +1,0 @@
-- HarmonyOS: the Play arrow is drawn as a plain arrow instead of an emoji tile, and the player's audio button names the active track and opens the tracks panel, also for a title with one audio track. The player's buttons now also refresh when the play state or the track list changes.
