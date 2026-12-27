@@ -87,7 +87,7 @@
     "route": "store",
     "asset": null,
     "store_url": "https://play.google.com/store/apps/details?id=app.playarr.mobile",
-    "note": "Closed testing track; join the test group first."
+    "note": "Internal testing track; join the test group first."
   },
   {
     "id": "ios",
