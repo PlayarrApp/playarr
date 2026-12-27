@@ -1,0 +1,1 @@
+- Android TV: opening Movies, Series or Music no longer closes the app on a television with the standard 320 dpi setting or a 720p screen. Every television, 720p and 4K included, now draws the same 1920 px wide layout scaled to its panel.

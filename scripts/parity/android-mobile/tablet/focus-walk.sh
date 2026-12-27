@@ -1,4 +1,4 @@
-cd ~/build-host-tablet; export PATH=$HOME/Android/Sdk/platform-tools:$PATH ANDROID_SERIAL=emulator-5568
+. "$(cd "$(dirname "$0")/../.." && pwd)/android-env.sh"; cd ~/build-host-tablet; export ANDROID_SERIAL=emulator-5568
 pkg=io.playarr.mobile; mkdir -p out/foc
 adb shell cmd locale set-app-locales $pkg --locales en-GB >/dev/null 2>&1
 foc() { adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml | python3 -c "

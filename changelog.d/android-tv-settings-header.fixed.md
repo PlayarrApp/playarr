@@ -1,0 +1,1 @@
+- Android TV: Preferences draws the same line between its title and section name as the web and the other pages, and filter choices are capitalised as on the web.

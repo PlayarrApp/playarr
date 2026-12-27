@@ -2,14 +2,14 @@
 # Sign the Android TV app in to the static parity server as the `parity` account (QR sign-in screen, then "Sign in manually").
 #   ANDROID_SERIAL=emulator-5560 scripts/parity/android-tv/sign-in.sh
 # Clears the app data first, sets en-GB and UTC (the web refs are captured in both), and leaves the app signed in on Home.
-# The password comes from ~/.secrets (PLAYARR_PARITY_STATIC_PASSWORD) and is never printed.
+# The password comes from the environment or ~/.secrets (PLAYARR_PARITY_STATIC_PASSWORD) and is never printed.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+. "$here/../android-env.sh"
 eval "$(node "$here/../parity-config.mjs" --shell)"
 # Reachable from the emulator's NAT: the LAN address of the host works as on a real TV.
 server=$PARITY_SERVER_URL; user=$PARITY_ACCOUNT_NAME
-password=$(node -e 'import(process.argv[1]).then((m) => process.stdout.write(m.readSecrets().PLAYARR_PARITY_STATIC_PASSWORD ?? ""))' "$here/../dpad-account.mjs")
-[ -n "$password" ] || { echo "PLAYARR_PARITY_STATIC_PASSWORD missing" >&2; exit 2; }
+password=$(node "$here/../static-password.mjs")
 # Never act on another lane's device: every adb call below goes to this one serial.
 export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5560}
 pkg=${PARITY_PACKAGE:-io.playarr.mobile}

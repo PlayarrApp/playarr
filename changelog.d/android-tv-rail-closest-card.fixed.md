@@ -1,0 +1,1 @@
+- Android TV: Down and Up on Home and detail rails land on the closest card when the next rail is only partly on screen, instead of its first card.

@@ -8,7 +8,7 @@ from PIL import Image
 
 screen, theme, dev, out = sys.argv[1:5]
 serial = os.environ.get("ANDROID_SERIAL", "emulator-5562" if dev == "phone" else "emulator-5568")
-adb = [os.path.expanduser("~/Android/Sdk/platform-tools/adb"), "-s", serial]
+adb = ["adb", "-s", serial]
 pkg = "io.playarr.mobile"
 r2 = lambda v: round(v, 2)
 

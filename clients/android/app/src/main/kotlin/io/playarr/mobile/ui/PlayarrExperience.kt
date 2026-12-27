@@ -335,6 +335,9 @@ private data class PlayarrSessionClosure(
 /** Whether the active Playarr palette is the dark one (drives the key-art filter and glass border tokens). */
 internal val webIsDark: Boolean get() = PlayarrWebTheme.palette.dark
 
+/** Web `--ink-max`: the selected card's caption keeps 7:1 contrast over the lifted card's shadow in both themes. */
+internal val WebInkMax: Color get() = if (webIsDark) Color.White else Color.Black
+
 /**
  * The web client's own fonts (`--font` Nunito Sans, `--mono` JetBrains Mono, SIL OFL, licences in clients/android/licenses),
  * embedded as the same variable files the web bundles (`docs/parity/fonts`): every weight the web CSS asks for (200 to 1000
@@ -3400,13 +3403,39 @@ internal fun WebClampedText(
     }
 }
 
+/** [text] cut at every place a line may break (Unicode line breaking), each piece with its trailing space. */
+internal fun webLineBreakPieces(text: String, locale: java.util.Locale = java.util.Locale.ROOT): List<String> {
+    val breaks = java.text.BreakIterator.getLineInstance(locale).apply { setText(text) }
+    val pieces = ArrayList<String>()
+    var from = breaks.first()
+    while (true) {
+        val to = breaks.next()
+        if (to == java.text.BreakIterator.DONE) return pieces
+        pieces += text.substring(from, to)
+        from = to
+    }
+}
+
+/** Lines that greedy wrapping of [count] pieces needs when [fits] (from, to) tells whether a run fits; one piece always takes a line. */
+internal fun greedyLineCount(count: Int, fits: (Int, Int) -> Boolean): Int {
+    var lines = 0
+    var at = 0
+    while (at < count) {
+        var end = at + 1
+        while (end < count && fits(at, end + 1)) end++
+        at = end
+        lines++
+    }
+    return lines
+}
+
 /**
- * Web hero title (`h2`: 69.12 px / 560, tracking -0.072em, line-height 0.9, max-width 9ch, at most two lines).
+ * Web hero title (`h2`: 69.12 px / 560, tracking -0.072em, line-height 0.9, max-width 9ch, as many lines as the title needs).
  * Compose will not compress a line box below the font's own metrics, so each wrapped line is drawn in its own
  * 62.208 dp box with the glyphs centred, which is where CSS puts them.
  */
 @Composable
-internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines: Int = 2, exportRole: String = "heading") {
+internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, exportRole: String = "heading") {
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val density = LocalDensity.current
     val style = androidx.compose.ui.text.TextStyle(
@@ -3418,7 +3447,7 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
         fontFamily = webFontFamily,
         textMotion = if (webFontFamily != null) androidx.compose.ui.text.style.TextMotion.Animated else null,
     )
-    val lines = remember(title, density, webFontFamily, maxLines) {
+    val lines = remember(title, density, webFontFamily) {
         // CSS `max-width: 9ch`: nine advances of the "0" glyph in the title font, without the letter spacing.
         // Exact (float) advance, floored once: nine rounded-up single advances made the box ~4 px wider than web's.
         val nineCh = measurer.measure("0".repeat(9), style.copy(letterSpacing = 0.sp)).getLineRight(0).toInt()
@@ -3426,22 +3455,26 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
             text = title,
             style = style,
             constraints = androidx.compose.ui.unit.Constraints(maxWidth = width),
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
         )
         // CSS `text-wrap: balance` as Chrome does it: keep the greedy line count, then choose the break set with the smallest
         // sum of squared line widths plus a one-word-last-line penalty (checked against Chrome on 400 random titles: 97% of titles). Breaks fall after spaces and hyphens.
         val greedy = measureAt(nineCh)
-        val tokens = title.split(Regex("(?<=\\s)|(?<=-)")).filter { it.isNotEmpty() }
+        var tokens = title.split(Regex("(?<=\\s)|(?<=-)")).filter { it.isNotEmpty() }
         fun lineText(from: Int, to: Int) = tokens.subList(from, to).joinToString("").trimEnd()
         val widthMemo = HashMap<Long, Float>()
         fun lineWidth(from: Int, to: Int) = widthMemo.getOrPut(from.toLong() * 1000 + to) {
             measurer.measure(lineText(from, to), style, softWrap = false, maxLines = 1).size.width.toFloat()
         }
-        if (greedy.lineCount < 2 || greedy.multiParagraph.didExceedMaxLines || tokens.size < 2) {
+        // Compose breaks a word wider than the box between letters; CSS keeps it whole and lets it overflow. ICU gives the real break
+        // opportunities (Thai and CJK have some without a space), and each over-wide piece takes a line of its own.
+        val pieces = webLineBreakPieces(title)
+        val overWide = pieces.any { measurer.measure(it.trimEnd(), style, softWrap = false, maxLines = 1).size.width > nineCh }
+        if (overWide) tokens = pieces
+        if (overWide && tokens.size < 2) return@remember listOf(title)
+        if (greedy.lineCount < 2 || tokens.size < 2) {
             return@remember (0 until greedy.lineCount).map { title.substring(greedy.getLineStart(it), greedy.getLineEnd(it, visibleEnd = true)).trimEnd() }
         }
-        val lineCount = greedy.lineCount
+        val lineCount = if (overWide) greedyLineCount(tokens.size) { from, to -> lineWidth(from, to) <= nineCh } else greedy.lineCount
         // best[k][i]: least sum of squared widths for tokens i.. in exactly k lines (each line fits, or is one token).
         val best = HashMap<Long, Pair<Float, Int>?>()
         fun solve(i: Int, k: Int): Pair<Float, Int>? = best.getOrPut(i.toLong() * 100 + k) {
@@ -3479,6 +3512,7 @@ internal fun WebHeroTitle(title: String, modifier: Modifier = Modifier, maxLines
                     style = style,
                     maxLines = 1,
                     softWrap = false,
+                    overflow = TextOverflow.Visible,
                     modifier = Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true).then(if (exportRole == "heading") Modifier.semantics { heading() } else Modifier),
                 )
             }
@@ -3949,10 +3983,10 @@ internal fun ExperienceLandscapeCard(
             // A tablet takes the viewport's own clamp: title clamp(8.8, 0.62 vw, 12.48) and the fixed 0.72 rem (11.52 px) gap, in stage units.
             val tabletCard = LocalStageScale.current != 1f
             val titleSize = if (tabletCard) webVw(8.8f, 0.62f, 12.48f).value.sp else 11.904.sp
-            Text(displayTitle, color = if (focused || selected) Color.White else WebInk, fontSize = titleSize, fontWeight = FontWeight(610), letterSpacing = if (tabletCard) (-0.015f * titleSize.value).sp else (-0.17856).sp, lineHeight = if (tabletCard) titleSize * 1.504f else 17.9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletCard) (11.52f / LocalStageScale.current).dp else 10.5.dp, start = 1.9.dp, bottom = if (tabletCard) 0.dp else 0.4.dp))
+            Text(displayTitle, color = if (focused || selected) WebInkMax else WebInk, fontSize = titleSize, fontWeight = FontWeight(610), letterSpacing = if (tabletCard) (-0.015f * titleSize.value).sp else (-0.17856).sp, lineHeight = if (tabletCard) titleSize * 1.504f else 17.9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletCard) (11.52f / LocalStageScale.current).dp else 10.5.dp, start = 1.9.dp, bottom = if (tabletCard) 0.dp else 0.4.dp))
         } else if (webTvStyle) {
             // Web `.tv-home-card` copy: strong 11.328 px / 630, small 8.64 px, 9.9 px under the art.
-            // Static web refs: strong 11.904 px / 610 with -0.18 px tracking, small 8.832 px / 400 (both white under the focused card).
+            // Static web refs: strong 11.904 px / 610 with -0.18 px tracking, small 8.832 px / 400 (both `--ink-max` under the focused card).
             // Web's card box ends 29.36 px under the art: the small line hangs out of it, so the link's box is that tall, not the copy's.
             // A tablet takes the viewport's own clamps (title 0.55 rem min 8.8 css px, meta 6.88 css px, 0.72 rem and 0.16 rem gaps), in stage units.
             val tabletHome = LocalStageScale.current != 1f
@@ -3960,22 +3994,21 @@ internal fun ExperienceLandscapeCard(
             val homeTitle = if (tabletHome) webVw(8.8f, 0.62f, 12.48f).value else 11.904f
             val homeMeta = if (tabletHome) webVw(6.88f, 0.46f, 8.96f).value else 8.832f
             Column(Modifier.height(if (tabletHome) ((11.52f + homeTitle * homeScale * 1.504f) / homeScale).dp else 29.36.dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
-            Text(displayTitle, color = if (focused) Color.White else WebInk, fontSize = homeTitle.sp, fontWeight = FontWeight(610), letterSpacing = (if (tabletHome) -0.015f * homeTitle else -0.17856f).sp, lineHeight = (if (tabletHome) homeTitle * 1.504f else 17.856f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (11.52f / homeScale).dp else 9.9.dp, start = 1.9.dp))
-            Text(resolvedSubtitle, color = if (focused) Color.White else WebInkMuted, fontSize = homeMeta.sp, lineHeight = (if (tabletHome) homeMeta * 1.3f else 13.248f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (2.56f / homeScale).dp else 2.6.dp, start = 1.9.dp))
+            Text(displayTitle, color = if (focused) WebInkMax else WebInk, fontSize = homeTitle.sp, fontWeight = FontWeight(610), letterSpacing = (if (tabletHome) -0.015f * homeTitle else -0.17856f).sp, lineHeight = (if (tabletHome) homeTitle * 1.504f else 17.856f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (11.52f / homeScale).dp else 9.9.dp, start = 1.9.dp))
+            Text(resolvedSubtitle, color = if (focused) WebInkMax else WebInkMuted, fontSize = homeMeta.sp, lineHeight = (if (tabletHome) homeMeta * 1.3f else 13.248f).sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = if (tabletHome) (2.56f / homeScale).dp else 2.6.dp, start = 1.9.dp))
             }
         } else if (webPhone && webHome) {
             // Web `.tv-home-card`: the card box ends under the one title line (padding-top --card-copy-gap 0.72rem, 8.8 px / 610 at line-height 1.5, inline padding
             // --card-copy-inset 0.12rem); the `small` (6.88 px, 2.56 px below) hangs out of that box, so the box is that tall and the small line overflows it.
-            val strongInk = if (webIsDark) Color.White else Color.Black
             val copyInset = webLayoutUnit(0.12f * 16f).dp
             Column(Modifier.height(phoneLibraryCopyCss(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.toFloat()).dp).wrapContentHeight(Alignment.Top, unbounded = true)) {
                 Text(
-                    displayTitle, color = if (strongCaption) strongInk else WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
+                    displayTitle, color = if (strongCaption) WebInkMax else WebInk, fontSize = 8.8.sp, lineHeight = 13.2.sp, fontWeight = FontWeight(610),
                     letterSpacing = (-0.132).sp, style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = copyInset, top = webLayoutUnit(0.72f * 16f).dp),
                 )
                 Text(
-                    resolvedSubtitle, color = if (strongCaption) strongInk else PlayarrWebTheme.palette.phoneInkMuted, fontSize = 6.88.sp, lineHeight = 10.32.sp,
+                    resolvedSubtitle, color = if (strongCaption) WebInkMax else PlayarrWebTheme.palette.phoneInkMuted, fontSize = 6.88.sp, lineHeight = 10.32.sp,
                     style = WebTextStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = copyInset, top = 2.56.dp),
                 )
@@ -4114,7 +4147,7 @@ internal fun LibraryResults(
     if (grid != null) {
         grid.gridState = gridState
         grid.count = works.size
-        grid.fixedColumns = fixedColumns?.takeIf { viewMode == LibraryViewMode.Screen || viewMode == LibraryViewMode.Cover }
+        grid.fixedColumns = if (viewMode == LibraryViewMode.List) 1 else fixedColumns?.takeIf { viewMode == LibraryViewMode.Screen || viewMode == LibraryViewMode.Cover }
     }
     val landscapeWidth = when (artworkSize) {
         LibraryArtworkSize.Small -> if (isTelevision) 150.dp else 132.dp
@@ -4126,7 +4159,7 @@ internal fun LibraryResults(
     // Web `.tv-title-grid-content` at 1920: 51.3 px start, 105.7 px end, 162 px first row, 25.92 x 27 gaps.
     // Television: web's first column starts at x 783.4 (measured on the live grid).
     // Web `--library-rail-top` clamp(128, 15 vu, 174) less the 140 dp the header already takes, and the row gap clamp(22, 2.5 vu, 36).
-    val tvGridTop = webVu(128f, 15f, 174f) - 140.dp
+    val tvGridTop = tvLibraryGridTop(webVu(128f, 15f, 174f))
     // Web's rows sit 240.33 px apart at 1080p (213.33 block + 27 gap); the grid rounds whole pixels, so the rows are trimmed below.
     val tvRowGap = webVu(22f, 2.5f, 36f)
     val tvRowPitchPx = if (isTelevision && artworkSize == LibraryArtworkSize.Medium && LocalStageScale.current == 1f) with(LocalDensity.current) { (213.33.dp + tvRowGap).toPx() } else 0f
@@ -4193,24 +4226,16 @@ internal fun LibraryResults(
             }
         }
         }
-        LibraryViewMode.List -> LazyColumn(
+        // Web's list is the title grid with one column, so it shares the grid's scroll state and D-pad rules.
+        LibraryViewMode.List -> LazyVerticalGrid(
+            columns = GridCells.Fixed(1),
+            state = gridState,
             modifier = Modifier.fillMaxSize().then(if (isTelevision) Modifier.playarrEdgeFades(gridState.canScrollBackward, gridState.canScrollForward, androidx.compose.foundation.gestures.Orientation.Vertical) else Modifier),
             contentPadding = padding,
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(works, key = Work::id) { work ->
-                Row(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(WebSurfaceSoft.copy(alpha = 0.72f))
-                        .combinedClickable(onClick = { onSelected(work); onOpen(work) }, onLongClick = { onContext(work) }).padding(9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AuthenticatedArtwork(work, listOf(ImageKind.Backdrop, ImageKind.Poster), serverUrl, accessToken, ContentScale.Crop, Modifier.width(126.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        Text(work.title, color = WebInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(work.genres.take(2).joinToString(" · "), color = WebInkMuted, fontSize = 10.sp)
-                    }
-                    Text("›", color = WebInkMuted, fontSize = 22.sp)
-                }
+            itemsIndexed(works, key = { _, work -> work.id }) { index, work ->
+                LibraryListRow(work, serverUrl, accessToken, onSelected, onOpen, onContext, suppressFocusVisuals = suppressFocusedCardVisuals, modifier = if (grid != null) Modifier.tvGridItem(grid, index) else Modifier)
             }
         }
         LibraryViewMode.Cover -> LazyVerticalGrid(
@@ -4240,6 +4265,47 @@ internal fun LibraryResults(
                     LibraryCoverCard(work, serverUrl, accessToken, landscapeWidth * 0.84f, work.id == selectedId, onSelected, onOpen, onContext, showUnwatched = progressLoaded && shouldShowPlayarrUnwatchedDot(progressByWork[work.id], true), suppressFocusVisuals = suppressFocusedCardVisuals)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LibraryListRow(
+    work: Work,
+    serverUrl: String,
+    accessToken: String?,
+    onSelected: (Work) -> Unit,
+    onOpen: (Work) -> Unit,
+    onContext: (Work) -> Unit,
+    suppressFocusVisuals: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val visualFocus = focused && !suppressFocusVisuals
+    Box(
+        modifier.fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onSelected(work) }
+            .combinedClickable(onClick = { onSelected(work); onOpen(work) }, onLongClick = { onContext(work) }),
+    ) {
+        // Focused media card: the grid's lift and art shadow, no ring and no fill (web `.is-list .tv-title-card:focus-visible`).
+        Row(
+            modifier = Modifier.fillMaxWidth().mediaCardLift(visualFocus, PlayarrCardMotions.Library)
+                .clip(RoundedCornerShape(12.dp)).background(WebSurfaceSoft.copy(alpha = 0.72f)).padding(9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WebShadowedBox(
+                shadows = if (visualFocus) webCardFocusShadows else emptyList(),
+                shape = RoundedCornerShape(8.dp),
+                focusGlow = visualFocus,
+                modifier = Modifier.width(126.dp).aspectRatio(16f / 9f),
+            ) {
+                AuthenticatedArtwork(work, listOf(ImageKind.Backdrop, ImageKind.Poster), serverUrl, accessToken, ContentScale.Crop, Modifier.fillMaxSize())
+            }
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text(work.title, color = WebInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(work.genres.take(2).joinToString(" · "), color = WebInkMuted, fontSize = 10.sp)
+            }
+            Text("›", color = WebInkMuted, fontSize = 22.sp)
         }
     }
 }
@@ -4634,6 +4700,10 @@ private fun PhoneLanguageMultiSelect(title: String, entries: List<LanguageFacetE
     }
 }
 
+/** CSS `text-transform: capitalize`, which the web sets on every filter choice: the first letter of each word, the rest unchanged. */
+internal fun cssCapitalize(text: String, locale: java.util.Locale): String =
+    text.split(' ').joinToString(" ") { word -> word.replaceFirstChar { it.titlecase(locale) } }
+
 @Composable
 private fun <T> LibraryFilterChoices(
     title: String,
@@ -4650,7 +4720,7 @@ private fun <T> LibraryFilterChoices(
         Column(verticalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 12.dp else 12.dp)) {
             PlayarrTvDrawerHeading(title)
             Row(horizontalArrangement = Arrangement.spacedBy(if (LocalTabletDrawerCssPx.current) 6.dp else 8.dp)) {
-                values.forEach { value -> PlayarrChoice(label(value), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) } }
+                values.forEach { value -> PlayarrChoice(cssCapitalize(label(value), language.locale), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) } }
             }
         }
         return
@@ -4661,7 +4731,7 @@ private fun <T> LibraryFilterChoices(
             LibraryFilterLabel(title)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 values.forEach { value ->
-                    PlayarrChoice(label(value), value == selected, Modifier.weight(1f).fillMaxHeight(), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
+                    PlayarrChoice(cssCapitalize(label(value), language.locale), value == selected, Modifier.weight(1f).fillMaxHeight(), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
                 }
             }
         }
@@ -4671,7 +4741,7 @@ private fun <T> LibraryFilterChoices(
         LibraryFilterLabel(title)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             values.forEach { value ->
-                PlayarrChoice(label(value), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
+                PlayarrChoice(cssCapitalize(label(value), language.locale), value == selected, Modifier.weight(1f), icon = icon?.let { draw -> { colour -> draw(value, colour) } }) { onSelected(value) }
             }
         }
     }
@@ -5385,7 +5455,8 @@ private fun PhoneSearchContent(
                                         query = query_.trim(),
                                         gamesOnly = false,
                                         navController = navController,
-                                        modifier = Modifier.padding(top = 0.dp).graphicsLayer { translationY = -15.dp.toPx() },
+                                        // Under results the section closes up to the last row; alone it starts where the Games section does.
+                                        modifier = Modifier.graphicsLayer { translationY = phoneSearchExtrasShift(hasResults = current.value.works.isNotEmpty() || current.value.playlists.isNotEmpty()).toPx() },
                                         webPhone = true,
                                     )
                                 }
@@ -5522,7 +5593,7 @@ private fun TelevisionSearchBody(
                 value = query,
                 onValueChange = onQuery,
                 singleLine = true,
-                textStyle = androidx.compose.ui.text.TextStyle(color = WebInk, fontSize = 17.664.sp),
+                textStyle = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(color = WebInk, fontSize = 17.664.sp)),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Transparent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
@@ -6717,7 +6788,9 @@ private fun ExperienceVideoDetailContent(
                 Modifier
                     .width(455.dp + playarrPageMetrics(true).start + 28.dp)
                     .fillMaxHeight()
-                    .padding(start = playarrPageMetrics(true).start, top = tvHeroTop(), end = 28.dp, bottom = 64.dp),
+                    .padding(start = playarrPageMetrics(true).start, top = tvHeroTop(), end = 28.dp)
+                    // Web `.tv-detail-copy` has no height limit: a long title moves the pills down, it never squeezes them.
+                    .wrapContentHeight(Alignment.Top, unbounded = true),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
                 VideoDetailCopy(
@@ -6776,10 +6849,15 @@ private fun ExperienceVideoDetailContent(
                         .align(Alignment.CenterEnd),
                 )
             } else if (mediaFileId != null) {
+                val chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L)
+                // Web `.tv-rail-surface`: the frosted panel (62% of the stage) behind the tracks, drawn only when there is a track.
+                if (chapters.isNotEmpty() || credits.cast.isNotEmpty() || similarWorks.isNotEmpty()) {
+                    Box(Modifier.width(1190.4.dp).fillMaxHeight().align(Alignment.CenterEnd).parityBox("container").background(webRailSurfaceBrush()))
+                }
                 MovieDetailBrowser(
                     workTitle = detail.work.title,
                     mediaFileId = mediaFileId,
-                    chapters = playarrDisplayedMovieChapters(movieChapters, movieMetadata?.durationMs ?: 0L),
+                    chapters = chapters,
                     credits = credits,
                     similarWorks = similarWorks,
                     serverUrl = serverUrl,
@@ -7035,8 +7113,8 @@ private fun PhoneVideoDetailBody(
                         }
                     }
                 }
-                if (credits.cast.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) { DetailCreditsRail(credits.cast) }
-                if (similarWorks.isNotEmpty()) Box(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) { SimilarWorksRail(similarWorks, serverUrl, accessToken, onOpenWork) }
+                if (credits.cast.isNotEmpty()) Box(Modifier.padding(vertical = 16.dp)) { DetailCreditsRail(credits.cast, pageInset = 16.dp) }
+                if (similarWorks.isNotEmpty()) Box(Modifier.padding(vertical = 16.dp)) { SimilarWorksRail(similarWorks, serverUrl, accessToken, onOpenWork, pageInset = 16.dp) }
             }
         }
     }
@@ -8145,7 +8223,7 @@ internal fun MovieDetailBrowser(
     tvRails.onLeftEdge = { playFocus?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false }
     tvRails.onUpEdge = { _ -> playFocus?.let { runCatching { it.requestFocus() }.getOrDefault(false) } ?: false }
     if (isTelevision) {
-        // Web `.tv-media-track` stack: no panel, sections start at y = 540 and repeat every 314.3 dp.
+        // Web `.tv-media-track` stack: the caller draws the panel; sections start at y = 540 and repeat every 314.3 dp.
         Column(
             // Web's track stack starts at half the viewport height; a tablet's rails are 28 css px further apart than the 1080 gap gives.
             modifier.run { val trackScroll = rememberScrollState(); this.playarrEdgeFades(trackScroll.canScrollBackward, trackScroll.canScrollForward, androidx.compose.foundation.gestures.Orientation.Vertical,
@@ -8399,18 +8477,19 @@ private fun WebEpisodeCard(
         }
         Row(Modifier.padding(top = copyTopInset).height(28.8.dp).offset(y = if (copyTopInset == 0.dp) 4.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
             if (lead != null) {
-                Text(lead, color = if (focused) Color.White else WebInkMuted, fontSize = 8.832.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.5.dp).offset(y = if (copyTopInset == 0.dp) 1.dp else 0.dp))
+                Text(lead, color = if (focused) WebInkMax else WebInkMuted, fontSize = 8.832.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(26.5.dp).offset(y = if (copyTopInset == 0.dp) 1.dp else 0.dp))
             } else {
                 Spacer(Modifier.width(33.dp))
             }
-            Text(title, color = if (focused) Color.White else WebInk, fontSize = 11.52.sp, fontWeight = FontWeight(610), letterSpacing = (-0.17).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (focused) WebInkMax else WebInk, fontSize = 11.52.sp, fontWeight = FontWeight(610), letterSpacing = (-0.17).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
     }
 }
 
+/** [pageInset]: the phone page gutter; the row then scrolls to the screen edges, as web's `.tv-media-track-scroll` does. */
 @Composable
-private fun DetailCreditsRail(credits: List<CreditResponse>, television: Boolean = false) {
+private fun DetailCreditsRail(credits: List<CreditResponse>, television: Boolean = false, pageInset: Dp = 0.dp) {
     if (television) {
         // Web `.tv-cast-track`: 152 dp cards 25 dp apart under the track heading, 103 dp headshots, 36 dp further below the chapters track.
         Box(Modifier.padding(top = 36.dp)) {
@@ -8421,8 +8500,8 @@ private fun DetailCreditsRail(credits: List<CreditResponse>, television: Boolean
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(playarrString(PlayarrString.DetailCast), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+        Text(playarrString(PlayarrString.DetailCast), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = pageInset))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = pageInset, vertical = 4.dp)) {
             items(credits, key = CreditResponse::id) { credit ->
                 DetailCreditCard(credit, 104.dp, 78.dp)
             }
@@ -8479,13 +8558,15 @@ private fun SimilarWorksRail(
     /** Television: the detail page's D-pad rails, with this rail at [railIndex]. */
     rails: TvRails? = null,
     railIndex: Int = 0,
+    /** The phone page gutter; the row then scrolls to the screen edges, as web's `.tv-media-track-scroll` does. */
+    pageInset: Dp = 0.dp,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(playarrString(PlayarrString.DetailSimilarTitles), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text(playarrString(PlayarrString.DetailSimilarTitles), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = pageInset))
         LazyRow(
             state = rails?.rowState(railIndex) ?: androidx.compose.foundation.lazy.rememberLazyListState(),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(start = 4.dp, top = 4.dp, end = 4.dp, bottom = 4.dp),
+            contentPadding = PaddingValues(start = maxOf(pageInset, 4.dp), top = 4.dp, end = maxOf(pageInset, 4.dp), bottom = 4.dp),
         ) {
             itemsIndexed(works, key = { _, work -> work.id }) { index, work ->
                 var tileFocused by remember { mutableStateOf(false) }
@@ -8529,6 +8610,7 @@ private fun SimilarWorksRail(
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ExperienceMusicDetailContent(
     detail: WorkDetail,
@@ -8601,12 +8683,29 @@ private fun ExperienceMusicDetailContent(
             Modifier.fillMaxSize().heroScrim(isTelevision),
         )
         }
+        // The page scrolls under the fixed header: rows stay hidden there, and focus never settles behind it.
+        val headerClear = if (isTelevision) 138.dp else webPhoneInsets().asPaddingValues().calculateTopPadding() + 46.dp
+        val contentTop = if (isTelevision) headerClear + 16.dp else 92.dp
+        val density = LocalDensity.current
+        val pageSpec = remember(density, contentTop) { MinimalBringIntoViewSpec(with(density) { contentTop.toPx() }, with(density) { 118.dp.toPx() }) }
+        val albumSpec = remember { MinimalBringIntoViewSpec(0f) }
+        val pageState = androidx.compose.foundation.lazy.rememberLazyListState()
+        var albumsFocused by remember { mutableStateOf(false) }
+        // Back on the albums, the page returns to its top so the album details above them show again.
+        LaunchedEffect(albumsFocused) {
+            if (isTelevision && albumsFocused) {
+                withFrameNanos { }
+                pageState.animateScrollToItem(0)
+            }
+        }
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pageSpec) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            state = pageState,
+            modifier = Modifier.fillMaxSize().maskedUnderHeader(pageState, headerClear),
             contentPadding = PaddingValues(
                 start = playarrPageMetrics(isTelevision).start,
                 end = if (isTelevision) 64.dp else 16.dp,
-                top = if (isTelevision) 130.dp else 92.dp,
+                top = contentTop,
                 bottom = if (isTelevision) 118.dp else 110.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(if (isTelevision) 24.dp else 16.dp),
@@ -8684,9 +8783,10 @@ private fun ExperienceMusicDetailContent(
             } else {
                 item {
                     Text(playarrString(PlayarrString.MusicAlbums), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides albumSpec) {
                     LazyRow(
                         state = albumRowState,
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).onFocusChanged { albumsFocused = it.hasFocus },
                         horizontalArrangement = Arrangement.spacedBy(if (isTelevision) 22.dp else 12.dp),
                     ) {
                         items(albums, key = { it.album.id }) { album ->
@@ -8710,6 +8810,7 @@ private fun ExperienceMusicDetailContent(
                                 },
                             )
                         }
+                    }
                     }
                 }
                 selectedAlbum?.let { album ->
@@ -8771,8 +8872,12 @@ private fun ExperienceMusicDetailContent(
                 }
             }
         }
+        }
     }
 }
+
+/** Phone search: how far "Other sources" moves from its grid row, under the results or as the only section. */
+internal fun phoneSearchExtrasShift(hasResults: Boolean): Dp = if (hasResults) (-15).dp else 6.dp
 
 @Composable
 private fun MusicAlbumCard(
@@ -10202,6 +10307,7 @@ private fun ExperiencePlayerScreen(
         }
     }
     var timeline by remember(activeMediaFileId) { mutableStateOf(PlayarrPlayerTimeline()) }
+    if (!isTelevision) PhonePlayerSystemBars()
     DisposableEffect(Unit) {
         viewModel.startCastSession()
         onDispose { viewModel.stopCastSession() }

@@ -4,7 +4,8 @@
 #        tap:X,Y and hold:X,Y (touch). One screenshot is written per key as <out-prefix>-<n>-<key>.png, and the
 #        focused node bounds are printed (uiautomator `focused="true"`), so a missing ring can be told from a missing focus.
 set -euo pipefail
-export PATH="$HOME/Android/Sdk/platform-tools:$PATH" ANDROID_SERIAL="$1"; route=$2; prefix=$3; shift 3
+. "$(dirname "$0")/../android-env.sh"
+export ANDROID_SERIAL="$1"; route=$2; prefix=$3; shift 3
 pkg=io.playarr.mobile
 adb shell am force-stop "$pkg"
 adb shell am start -n "$pkg/.MainActivity" --ez parity_no_insets true --es parity_route "$route" >/dev/null

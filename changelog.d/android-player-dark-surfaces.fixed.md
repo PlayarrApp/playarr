@@ -1,0 +1,1 @@
+- Android: the player queue panel and the end card stay readable in the light theme, and the end card shows its focus ring on TV.

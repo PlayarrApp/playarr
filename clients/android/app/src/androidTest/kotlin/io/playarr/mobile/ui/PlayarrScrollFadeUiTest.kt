@@ -39,8 +39,9 @@ class PlayarrScrollFadeUiTest {
         val state = LazyListState()
         compose.setContent {
             CompositionLocalProvider(LocalPlayarrDarkTheme provides dark, LocalPlayarrFadeBackground provides Color(0xFF151315)) {
+                // The fade is an alpha mask, so what shows through is the page behind the rail.
                 PlayarrLazyRow(
-                    modifier = Modifier.testTag("rail").width(600.dp).height(120.dp),
+                    modifier = Modifier.testTag("rail").background(Color(0xFF151315)).width(600.dp).height(120.dp),
                     state = state,
                 ) {
                     items(30) { Box(Modifier.width(100.dp).fillMaxHeight().background(Color(0xFFE8E8E8))) }

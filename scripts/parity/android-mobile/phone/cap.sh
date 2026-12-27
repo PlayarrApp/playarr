@@ -2,15 +2,17 @@
 # Android phone parity capture (719x1558 at 295 dpi = 390x845 css at 1.8436), signed in as the static server's account, pinned clock.
 # cap.sh <outdir> <Dark|Light> <screen...>
 HERE=$(cd "$(dirname "$0")" && pwd)
-export PATH=$HOME/Android/Sdk/platform-tools:$PATH ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5562}
+. "$HERE/../../android-env.sh"
+export ANDROID_SERIAL=${ANDROID_SERIAL:-emulator-5562}
 # A hung emulator must not stall the run: every adb call is bounded (30 s, one retry) and then fails like any other failed command.
-adb() { local rc n; for n in 1 2; do timeout 30 "$HOME/Android/Sdk/platform-tools/adb" "$@"; rc=$?; [ $rc -ne 124 ] && return $rc; done; return 124; }
+adb() { local rc n; for n in 1 2; do timeout 30 adb "$@"; rc=$?; [ $rc -ne 124 ] && return $rc; done; return 124; }
 # Agenda times and the clock depend on UTC: pin the emulator zone on every run (a restarted emulator comes back in the host zone).
 adb shell service call alarm 3 s16 UTC >/dev/null 2>&1
-O=$1; T=$2; shift 2; adb shell settings put global sysui_demo_allowed 1 >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200 >/dev/null 2>&1; pkg=io.playarr.mobile; mkdir -p "$O"
+python3 -I -c 'import PIL' 2>/dev/null || { echo "cap.sh: python3 needs Pillow (the layout export reads screenshots)" >&2; exit 2; }
+O=$1; T=$2; shift 2; adb shell settings put global sysui_demo_allowed 1 >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null 2>&1; adb shell am broadcast -a com.android.systemui.demo -e command clock -e hhmm 1200 >/dev/null 2>&1; pkg=io.playarr.mobile; mkdir -p "$O/layout"
 CLOCK=${PARITY_CLOCK:-$(sed -n 's/.*"clock": *"\([^"]*\)".*/\1/p' "$HERE/../../screens.json" | head -1)}
-# Calendar posters are loopback art URLs on the static server (art port 18495): let the emulator reach the host's.
-adb reverse tcp:18495 tcp:18495 >/dev/null 2>&1
+# Calendar posters are loopback art URLs on the static server (PARITY_ART_PORT): let the emulator reach the host's.
+adb reverse "tcp:${PARITY_ART_PORT:-18495}" "tcp:${PARITY_ART_PORT:-18495}" >/dev/null 2>&1
 adb shell am force-stop $pkg
 adb shell cmd locale set-app-locales $pkg --locales en-GB >/dev/null 2>&1
 adb shell "run-as $pkg sh -c 'mkdir -p shared_prefs; echo \"<?xml version=\\\"1.0\\\" encoding=\\\"utf-8\\\" standalone=\\\"yes\\\" ?><map><string name=\\\"theme\\\">$T</string></map>\" > shared_prefs/playarr_display.xml'"
@@ -25,7 +27,9 @@ for m in re.finditer(r'content-desc=\"([^\"]*)\"[^>]*bounds=\"\[(\d+),(\d+)\]\[(
 shot() { sleep "${2:-5}"; adb shell dumpsys input_method | grep -q "mInputShown=true" && { adb shell input keyevent 4; sleep 1.5; }; for i in 1 2 3; do adb shell dumpsys activity activities | grep -m1 topResumed | grep -q $pkg || { echo "not foreground"; sleep 4; continue; }
   adb exec-out screencap -p > "$O/$1.png"; if [ "$(stat -c%s "$O/$1.png")" -gt 20000 ]; then
     if adb shell "rm -f /sdcard/ui.xml; uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml" | grep -qiE "try again|reach the playarr|couldn.t|could not be loaded|sign in to playarr|isn.t responding|keeps stopping|has stopped|not responding"; then sleep 4; continue; fi
-    rm -f "$O/layout/$1.json"; PARITY_PNG_OUT="$O/$1.png" python3 -I "$HERE/../layout.py" "$1" "$(echo "$T" | tr A-Z a-z)" phone "$O/layout/$1.json" >/dev/null 2>&1 || { echo "layout export failed $1"; rm -f "$O/layout/$1.json"; sleep 2; continue; }; echo "ok $1"; return 0; fi; sleep 2; done; rm -f "$O/$1.png"; echo "FAIL $1"; return 1; }
+    rm -f "$O/layout/$1.json"; PARITY_PNG_OUT="$O/$1.png" python3 -I "$HERE/../layout.py" "$1" "$(echo "$T" | tr A-Z a-z)" phone "$O/layout/$1.json" >/dev/null 2>"$O/layout-error.txt" || { echo "layout export failed $1: $(tail -n 1 "$O/layout-error.txt")"; rm -f "$O/layout/$1.json"; sleep 2; continue; }; echo "ok $1"; return 0; fi; sleep 2; done; rm -f "$O/$1.png"; echo "FAIL $1"; return 1; }
+# A crashed app looks like a wrong or unfinished screen: name the exception.
+crashed() { adb logcat -d -b crash 2>/dev/null | grep -A2 'FATAL EXCEPTION' | grep -A1 "Process: $pkg" | sed -n '2s/.*AndroidRuntime: //p'; }
 run() { case $1 in
   home) open home 16; shot $1 ;;
   movies) open movies 16; python3 -I $HERE/uiexpect.py 'Amber Thicket 3' || { echo "wrong screen movies"; return 1; }; shot $1 ;;
@@ -53,6 +57,9 @@ run() { case $1 in
   actions) open movies 16; python3 -I $HERE/uiexpect.py 'Amber Thicket 3' || { echo "wrong screen movies"; return 1; }; python3 -I $HERE/uitap.py 'Open 7 Distant Harbour 30' long || { echo 'actions card not found'; return 1; }; sleep 2; python3 -I $HERE/uiexpect.py 'Title actions|Mark as Watched' || { echo 'wrong screen actions'; return 1; }; shot $1 ;;
   calendar-link) NOKEY=1 open "calendar?query=view%3Dagenda" 18; python3 -I $HERE/uiexpect.py 'Calendar' || { echo "wrong screen calendar"; return 1; }; tapdesc '^Calendar link' 2; python3 -I $HERE/uiexpect.py 'Add your releases' || { echo "calendar-link drawer not open"; return 1; }; sleep 3; shot $1 ;;
   filters) open movies 16; tapdesc '^Filters' 2; python3 -I $HERE/uiexpect.py 'Sort by|Library controls|Filters' || { echo "wrong screen filters"; return 1; }; shot $1 ;;
-  *) echo "unknown $1" ;;
+  *) echo "unknown $1"; return 1 ;;
 esac; }
-for s in "$@"; do for attempt in 1 2; do run "$s" && break; done; done
+# Exit 1 when any screen failed both attempts, so that run.sh never scores or publishes an incomplete set.
+failed=0
+for s in "$@"; do ok_=0; for attempt in 1 2; do adb logcat -b crash -c 2>/dev/null; run "$s" && { ok_=1; break; }; c=$(crashed); [ -z "$c" ] || echo "app crashed on $s: $c"; done; [ $ok_ = 1 ] || failed=1; done
+exit $failed

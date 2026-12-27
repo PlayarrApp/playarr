@@ -1,0 +1,2 @@
+- Android: the artist page no longer draws album details over the page header, on TV or phone.
+- Android phone: "Other sources" no longer touches the search field when a search has no library results.

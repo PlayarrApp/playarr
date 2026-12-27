@@ -2,7 +2,8 @@
 # One-shot tablet capture: cap-guarded.sh <outdir> <Light|Dark> <series-detail|calendar-week>.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-ADB=${PLAYARR_TABLET_ADB:-${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb}
+. "$HERE/../../android-env.sh"
+ADB=${PLAYARR_TABLET_ADB:-$(command -v adb)}
 export ANDROID_SERIAL=emulator-5568 PLAYARR_TABLET_ADB="$ADB"
 pkg=io.playarr.mobile
 O=${1:?output directory required}; T=${2:?theme required}; screen=${3:?screen required}

@@ -276,7 +276,7 @@ internal fun PlayarrEndOfPlaybackOverlay(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     playarrString(PlayarrString.EndCardFinished).uppercase(language.locale),
-                    color = WebAccent,
+                    color = PlayerSurfacePalette.accent,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -393,7 +393,7 @@ private fun PlayarrUpNextCard(
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     playarrString(PlayarrString.PlayerUpNext).uppercase(language.locale),
-                    color = WebAccent,
+                    color = PlayerSurfacePalette.accent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
                 )
@@ -445,7 +445,7 @@ private fun PlayarrUpNextCard(
                         ) {
                             CircularProgressIndicator(
                                 progress = { state.progress },
-                                color = WebAccent,
+                                color = PlayerSurfacePalette.accent,
                                 trackColor = Color.White.copy(alpha = 0.16f),
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -491,7 +491,7 @@ private fun PlayarrEndCardButton(
         color = if (emphasised) Color.White else Color.White.copy(alpha = 0.14f),
         contentColor = if (emphasised) Color.Black else Color.White,
         shape = CircleShape,
-        border = if (focused) BorderStroke(3.dp, WebAccent) else BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+        border = if (focused) BorderStroke(3.dp, PlayerSurfacePalette.accent) else BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
         modifier = modifier
             .height(if (isTelevision) 48.dp else 44.dp)
             .semantics { contentDescription = accessibilityLabel ?: label },
@@ -521,12 +521,12 @@ private fun PlayarrSuggestionTile(
         Surface(
             onClick = onClick,
             interactionSource = source,
-            color = WebSurfaceSoft,
+            color = PlayerSurfacePalette.surfaceSoft,
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .border(if (focused) 3.dp else 0.dp, WebAccent, RoundedCornerShape(10.dp))
+                .border(if (focused) 3.dp else 0.dp, PlayerSurfacePalette.accent, RoundedCornerShape(10.dp))
                 .semantics { contentDescription = work.title },
         ) {
             PlayarrSuggestionArtwork(
@@ -570,7 +570,7 @@ private fun PlayarrSuggestionArtwork(
     var failed by remember(candidates) { mutableStateOf(0) }
     val url = candidates.getOrNull(failed)
     if (access == null || url == null) {
-        Box(modifier.background(WebSurfaceSoft), contentAlignment = Alignment.Center) {
+        Box(modifier.background(PlayerSurfacePalette.surfaceSoft), contentAlignment = Alignment.Center) {
             Text(
                 work.title,
                 color = Color.White.copy(alpha = 0.85f),

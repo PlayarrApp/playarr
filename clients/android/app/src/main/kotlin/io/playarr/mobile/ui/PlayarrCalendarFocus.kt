@@ -1,6 +1,7 @@
 package io.playarr.mobile.ui
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.LazyListState
@@ -19,18 +20,15 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.semantics
@@ -38,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.playarr.shared.data.model.CalendarAction
 import io.playarr.shared.data.model.CalendarEntry
+import io.playarr.shared.designsystem.page.playarrEdgeFades
 import kotlinx.coroutines.launch
 
 /*
@@ -160,136 +159,32 @@ internal data class CalendarEdges(val top: Boolean = false, val bottom: Boolean 
 internal val CalendarEdgesKey = SemanticsPropertyKey<CalendarEdges>("CalendarEdges")
 internal var SemanticsPropertyReceiver.calendarEdges by CalendarEdgesKey
 
-private val FadeInk = Color(0xFF1F0E14)
-
 /**
- * The web rail edge fade (`.tv-scroll-edge-window`, `Calendar.css`), drawn on each side of a scroll viewport where
- * content continues: a radial shade clamp(28, 4 vh, 54) tall on the top and bottom edges (clamp(32, 3.6 vw, 58) wide
- * on the sides) at 0.58 opacity, with the same stops as web (0.42, 0.12 at 48%, clear at 78%; 0.5, 0.18 at 46% on
- * the sides). Apply it to the viewport, outside the scrolling modifier. The state is also published in semantics.
+ * The shared edge fade (web's one `[data-fade-axis]` mask, both themes) on each side of a calendar viewport where content
+ * continues. Apply it to the viewport, outside the scrolling modifier. [panel] is the colour behind the viewport; null is
+ * the library panel. The state is also published in semantics.
  */
 @Composable
-internal fun Modifier.calendarEdgeFades(edges: CalendarEdges, startBand: androidx.compose.ui.unit.Dp? = null): Modifier {
-    val config = LocalConfiguration.current
-    val vertical = (config.screenHeightDp * 0.04f).coerceIn(28f, 54f).dp
-    val horizontal = (config.screenWidthDp * 0.036f).coerceIn(32f, 58f).dp
-    val scrimBand = (config.screenHeightDp * 0.08f).coerceIn(56f, 104f).dp
-    return this
-        .semantics { calendarEdges = edges }
-        .drawWithContent {
-            drawContent()
-            if (webIsDark) {
-                // Dark: the radial shade would be near-black on near-black, so draw the page background fading over
-                // the content (web `--edge-scrim-size`, clamp(56, 8 vh, 104), at 0.96).
-                val size = scrimBand.toPx()
-                if (edges.top) drawScrim(Offset(0f, 0f), Offset(0f, size), size.coerceAtMost(this.size.height), horizontalBand = true)
-                if (edges.bottom) drawScrim(Offset(0f, this.size.height), Offset(0f, this.size.height - size), size.coerceAtMost(this.size.height), horizontalBand = true)
-                if (edges.start) {
-                    val band = startBand?.toPx() ?: size
-                    drawScrim(Offset(0f, 0f), Offset(band, 0f), band.coerceAtMost(this.size.width), horizontalBand = false)
-                }
-                if (edges.end) drawScrim(Offset(this.size.width, 0f), Offset(this.size.width - size, 0f), size.coerceAtMost(this.size.width), horizontalBand = false)
-            } else {
-                val v = vertical.toPx()
-                val h = horizontal.toPx()
-                if (edges.top) drawVerticalFade(top = true, v)
-                if (edges.bottom) drawVerticalFade(top = false, v)
-                if (edges.start) {
-                    // Phone Week: light web draws the same short page-background scrim as dark, not the radial shade.
-                    if (startBand != null) drawScrim(Offset(0f, 0f), Offset(startBand.toPx(), 0f), startBand.toPx().coerceAtMost(size.width), horizontalBand = false)
-                    else drawHorizontalFade(start = true, h)
-                }
-                if (edges.end) drawHorizontalFade(start = false, h)
-            }
-        }
-}
-
-/** Page background fading to clear from [from] (opaque) towards [to] over [length]; web dark `--edge-scrim-*`. */
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawScrim(from: Offset, to: Offset, length: Float, horizontalBand: Boolean) {
-    val bg = WebBackground
-    val brush = Brush.linearGradient(
-        0f to bg.copy(alpha = 0.96f), 0.4f to bg.copy(alpha = 0.96f * 0.6f), 1f to Color.Transparent,
-        start = from, end = to,
+internal fun Modifier.calendarEdgeFades(edges: CalendarEdges, panel: Color? = WebBackground): Modifier =
+    semantics { calendarEdges = edges }.playarrEdgeFades(
+        canScrollBackward = edges.top || edges.start,
+        canScrollForward = edges.bottom || edges.end,
+        axis = if (edges.start || edges.end) Orientation.Horizontal else Orientation.Vertical,
+        panel = panel,
     )
-    if (horizontalBand) {
-        val top = minOf(from.y, to.y)
-        drawRect(brush, topLeft = Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, length))
-    } else {
-        val left = minOf(from.x, to.x)
-        drawRect(brush, topLeft = Offset(left, 0f), size = androidx.compose.ui.geometry.Size(length, size.height))
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawVerticalFade(top: Boolean, band: Float) {
-    val w = size.width
-    val shape = Path().apply {
-        val round = CornerRadius(0.5f * w, 0.5f * band)
-        addRoundRect(
-            if (top) {
-                RoundRect(0f, 0f, w, band, CornerRadius.Zero, CornerRadius.Zero, round, round)
-            } else {
-                RoundRect(0f, size.height - band, w, size.height, round, round, CornerRadius.Zero, CornerRadius.Zero)
-            },
-        )
-    }
-    val top0 = if (top) 0f else size.height - band
-    // ellipse 82% 100% at 50% -25% (top) / 50% 125% (bottom)
-    val centre = Offset(0.5f * w, top0 + band * if (top) -0.25f else 1.25f)
-    val rx = 0.82f * w
-    val ry = band
-    clipPath(shape) {
-        withTransform({ scale(1f, ry / rx, pivot = centre) }) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to FadeInk.copy(alpha = 0.42f * FADE_OPACITY),
-                    0.48f to FadeInk.copy(alpha = 0.12f * FADE_OPACITY),
-                    0.78f to Color.Transparent,
-                    center = centre, radius = rx,
-                ),
-                radius = rx, center = centre,
-            )
-        }
-    }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawHorizontalFade(start: Boolean, band: Float) {
-    val h = size.height
-    val left = if (start) 0f else size.width - band
-    val round = CornerRadius(0.48f * band, 0.48f * h)
-    val shape = Path().apply {
-        addRoundRect(
-            if (start) {
-                RoundRect(left, 0f, left + band, h, CornerRadius.Zero, round, round, CornerRadius.Zero)
-            } else {
-                RoundRect(left, 0f, left + band, h, round, CornerRadius.Zero, CornerRadius.Zero, round)
-            },
-        )
-    }
-    // ellipse 100% 88% at -28% 50% (start) / 128% 50% (end)
-    val centre = Offset(left + band * if (start) -0.28f else 1.28f, h / 2f)
-    val ry = 0.88f * h
-    clipPath(shape) {
-        withTransform({ scale(1f, ry / band, pivot = centre) }) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    0f to FadeInk.copy(alpha = 0.5f * FADE_OPACITY),
-                    0.46f to FadeInk.copy(alpha = 0.18f * FADE_OPACITY),
-                    0.78f to Color.Transparent,
-                    center = centre, radius = band,
-                ),
-                radius = band, center = centre,
-            )
-        }
-    }
-}
-
-private const val FADE_OPACITY = 0.58f
 
 internal fun ScrollState.verticalEdges() = CalendarEdges(top = canScrollBackward, bottom = canScrollForward)
 internal fun ScrollState.horizontalEdges() = CalendarEdges(start = canScrollBackward, end = canScrollForward)
 internal fun LazyListState.verticalEdges() = CalendarEdges(top = canScrollBackward, bottom = canScrollForward)
 
 // ---- Focus plumbing --------------------------------------------------------------------------------------
+
+/**
+ * Calendar viewports scroll only as far as it takes to show the focused entry, as the web does. A television's default spec
+ * parks each request at a fixed point of the viewport instead. [calendarFocusReveal] asks for the entry plus a margin and
+ * `focusable()` asks for the bare entry, so under that spec the two never settle and the view animates without end.
+ */
+internal val CalendarBringIntoViewSpec = MinimalBringIntoViewSpec(0f)
 
 /**
  * Reveals the focused entry with a margin so it never sits under an edge fade, and reports focus to [onFocused].

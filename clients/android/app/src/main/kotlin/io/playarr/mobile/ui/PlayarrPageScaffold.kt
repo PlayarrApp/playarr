@@ -302,6 +302,8 @@ private fun PlayarrSheetFrame(
         ),
     ) {
         val view = androidx.compose.ui.platform.LocalView.current
+        // The panel covers the whole window, the player included, so the icons follow the theme alone.
+        DialogSystemBarIcons(white = io.playarr.shared.designsystem.component.LocalPlayarrDarkTheme.current)
         androidx.compose.runtime.SideEffect {
             (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
                 w.setDimAmount(0f)
@@ -310,6 +312,23 @@ private fun PlayarrSheetFrame(
             }
         }
         PhoneDrawerPanel(titleContent, kicker, closeLabel, onClose, dismissible, footer, initialFocus, blurUnderlay = false, paneTitle = paneTitle, content = content)
+    }
+}
+
+/** Web phone `.tv-filter-drawer { padding-bottom: 110px }`: the last control scrolls clear of the bottom navigation. */
+internal const val PHONE_DRAWER_BOTTOM_CSS = 110f
+
+/** A dialog is its own window with its own system bar icon colour, which does not follow the activity's. */
+@Composable
+internal fun DialogSystemBarIcons(white: Boolean) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.SideEffect {
+        (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.let { w ->
+            androidx.core.view.WindowCompat.getInsetsController(w, view).run {
+                isAppearanceLightStatusBars = !white
+                isAppearanceLightNavigationBars = !white
+            }
+        }
     }
 }
 
@@ -341,7 +360,8 @@ private fun PhoneDrawerPanel(
     ) {
         androidx.compose.material3.ProvideTextStyle(androidx.compose.material3.LocalTextStyle.current.copy(lineHeightStyle = io.playarr.shared.designsystem.page.WebLineBox)) {
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = PHONE_DRAWER_BOTTOM_CSS.dp),
         ) {
             Row(Modifier.height(rememberWebSpan(20f, 20f + 47.36f)), verticalAlignment = Alignment.Top) {
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -421,6 +441,8 @@ private fun PlayarrTvDrawer(
         ),
     ) {
         (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.setDimAmount(0f)
+        // The page or the player stays visible beside this drawer, so its icons stay as they were.
+        DialogSystemBarIcons(white = whiteSystemBarIcons(io.playarr.shared.designsystem.component.LocalPlayarrDarkTheme.current, phonePlayerScreens))
         val tablet = LocalStageScale.current != 1f
         androidx.compose.runtime.CompositionLocalProvider(LocalTabletDrawerCssPx provides tablet) {
         UnstagedForWebCssPx(densityIsReal = true) {
@@ -528,7 +550,7 @@ internal fun PlayarrChoice(label: String, selected: Boolean, modifier: Modifier 
                 verticalArrangement = Arrangement.spacedBy(if (icon == null) 0.dp else 6.4.dp, Alignment.CenterVertically),
             ) {
                 icon?.invoke(if (selected) WebBackground else WebInkSoft)
-                Text(if (LocalTabletDrawerCssPx.current) label.split(' ').joinToString(" ") { w -> w.replaceFirstChar { it.titlecase() } } else label.replaceFirstChar { it.titlecase() }, fontSize = webVw(7.68f, 0.55f, 10.88f).value.sp, lineHeight = (webVw(7.68f, 0.55f, 10.88f).value * 1.5f).sp, fontWeight = FontWeight(if (icon != null) 900 else weight), maxLines = 1, modifier = if (boxed) Modifier else Modifier)
+                Text(cssCapitalize(label, LocalPlayarrLanguage.current.locale), fontSize = webVw(7.68f, 0.55f, 10.88f).value.sp, lineHeight = (webVw(7.68f, 0.55f, 10.88f).value * 1.5f).sp, fontWeight = FontWeight(if (icon != null) 900 else weight), maxLines = 1, modifier = if (boxed) Modifier else Modifier)
             }
         }
         return

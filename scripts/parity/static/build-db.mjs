@@ -7,7 +7,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readSecrets } from "../dpad-account.mjs";
@@ -65,9 +66,15 @@ if (!existsSync(clip)) {
 const clipSize = statSync(clip).size;
 
 // --- migrations: boot the backend once on an empty DB with a throwaway bootstrap admin, then stop it.
-const dbFile = join(home, "pristine.db");
-for (const f of ["", "-wal", "-shm"]) rmSync(dbFile + f, { force: true });
-const boot = spawn(serverBin, [], {
+// Every migration syncs the file, which takes minutes on a busy disk: build in memory where the host has /dev/shm, then copy the result.
+const pristine = join(home, "pristine.db");
+for (const f of ["", "-wal", "-shm"]) rmSync(pristine + f, { force: true });
+const buildDir = mkdtempSync(join(existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), "playarr-parity-db-"));
+let boot;
+process.on("exit", () => { if (boot?.exitCode === null) boot.kill("SIGKILL"); rmSync(buildDir, { recursive: true, force: true }); });
+for (const [signal, code] of [["SIGHUP", 129], ["SIGINT", 130], ["SIGTERM", 143]]) process.once(signal, () => process.exit(code));
+const dbFile = join(buildDir, "pristine.db");
+boot = spawn(serverBin, [], {
   stdio: ["ignore", "ignore", "inherit"],
   env: { PATH: process.env.PATH, DATABASE_URL: `sqlite://${dbFile}?mode=rwc`, PLAYARR_HTTP_BIND_ADDR: `127.0.0.1:${cfg.PARITY_BUILD_PORT}`, PLAYARR_METRICS_BIND_ADDR: `127.0.0.1:${Number(cfg.PARITY_BUILD_PORT) + 1}`,
     PLAYARR_JWT_SECRET: "parity-static-build-only-secret-0123456789abcdef", PLAYARR_AUTH_MODE: "full-account", PLAYARR_STATIC: "1",
@@ -193,4 +200,6 @@ for (const instance of [radarr, sonarr, lidarr]) {
 db.exec("commit");
 db.exec("pragma wal_checkpoint(truncate)");
 db.close();
-console.log(`pristine DB ${dbFile}: ${MOVIES.length} movies, ${SERIES.length} series, ${fileNo} files, ${ARTISTS.length} artists, ${PROFILES.length} profiles`);
+copyFileSync(dbFile, `${pristine}.partial`);
+renameSync(`${pristine}.partial`, pristine);
+console.log(`pristine DB ${pristine}: ${MOVIES.length} movies, ${SERIES.length} series, ${fileNo} files, ${ARTISTS.length} artists, ${PROFILES.length} profiles`);

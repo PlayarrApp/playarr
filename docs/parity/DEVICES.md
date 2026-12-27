@@ -61,6 +61,11 @@ the static parity server once, then run everything (15 screens in both themes pl
 (`recycle.sh`: the software-GL emulator leaks about 190 MiB of host memory per launch and wedges `adb` near its cgroup limit).
 The run also writes `<out>/layout/<theme>/<screen>.json` through the debug build's `PlayarrLayoutExport`: per laid-out text line (from the app's `TextLayoutResult`, through the node's real window transform), plus every tagged `parityBox` read from its measured bounds. The exporter holds no web coordinates, labels or fixed rectangles; when the app differs from the web, the app is changed. The parity player is paused at once, seeked to exactly 2.000 s and held there until the player reports that position.
 
+In a container or toolset pod (no systemd user manager, no `~/.secrets`), export any `PLAYARR_PARITY_STATIC_PASSWORD` (it only seeds the
+throw-away database), run `scripts/parity/static-server.sh` in the same pod and boot the emulator with
+`scripts/parity/android-emu.sh tv start` (`phone start` for the phone). `run.sh` then recycles it through the same script. The SDK comes from
+`ANDROID_HOME` (`scripts/parity/android-env.sh`). Give every parallel pod its own `PARITY_STATIC_HOME` and `PARITY_EMU_HOME`.
+
 Publish with `scripts/parity/android-tv/publish.sh <out dir> <branch> <pr>`; it deletes the previous candidate captures, keeps
 every JSON result and writes `build.json`. Player D-pad checks need the web ref's exact Play/Pause state and a playback window,
 so they stay out of this run. Fire OS runs the same app and APK.

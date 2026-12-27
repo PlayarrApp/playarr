@@ -79,6 +79,13 @@ class PlayarrTvNavigationUiTest {
         focused
     }
 
+    /** The artwork size comes from the display preferences, which MainActivity provides in the app. */
+    @androidx.compose.runtime.Composable
+    private fun WithDisplayPreferences(content: @androidx.compose.runtime.Composable () -> Unit) {
+        val preferences = rememberPlayarrDisplayPreferences(androidx.compose.ui.platform.LocalContext.current).value
+        androidx.compose.runtime.CompositionLocalProvider(LocalPlayarrDisplayPreferences provides preferences, content = content)
+    }
+
     /** Home: a column of rails of the sizes given, a navigation-rail stand-in on the left, focus starting on the first card. */
     private fun setHome(sizes: List<Int>) {
         val homeRails = sizes.mapIndexed { r, n ->
@@ -99,12 +106,14 @@ class PlayarrTvNavigationUiTest {
                     contentPadding = PaddingValues(top = 120.dp), verticalArrangement = Arrangement.spacedBy(78.dp),
                 ) {
                     itemsIndexed(homeRails, key = { _, rail -> rail.key }) { railIndex, rail ->
-                        ExperienceMediaRail(
-                            rail = rail, serverUrl = "http://localhost", accessToken = null, isTelevision = true,
-                            homeView = PlayarrHomeViewPreference.Thumbnail, selectedId = focused, progressByWork = emptyMap(),
-                            onSelected = { focused = it.id }, onClick = { _, _ -> }, onContext = {},
-                            rails = rails, railIndex = railIndex,
-                        )
+                        WithDisplayPreferences {
+                            ExperienceMediaRail(
+                                rail = rail, serverUrl = "http://localhost", accessToken = null, isTelevision = true,
+                                homeView = PlayarrHomeViewPreference.Thumbnail, selectedId = focused, progressByWork = emptyMap(),
+                                onSelected = { focused = it.id }, onClick = { _, _ -> }, onContext = {},
+                                rails = rails, railIndex = railIndex,
+                            )
+                        }
                     }
                 }
             }
@@ -192,20 +201,26 @@ class PlayarrTvNavigationUiTest {
     }
 
     /** Movies and Series: three columns, seven titles. */
-    private fun setGrid(onRight: () -> Unit, onLeft: () -> Unit) {
+    private fun setGrid(viewportHeightDp: Int? = null, viewMode: LibraryViewMode = LibraryViewMode.Screen, onRight: () -> Unit, onLeft: () -> Unit) {
         val works = (0 until 7).map { work("g$it") }
         compose.setContent {
             val scope = rememberCoroutineScope()
             val grid = remember { TvGrid(scope) }
             grid.onLeftEdge = { onLeft(); true }
             grid.onRightEdge = { onRight(); true }
-            LibraryResults(
-                works = works, viewMode = LibraryViewMode.Screen, artworkSize = LibraryArtworkSize.Medium,
-                serverUrl = "http://localhost", accessToken = null, isTelevision = true, selectedId = focused,
-                progressByWork = emptyMap(), progressLoaded = true,
-                onSelected = { focused = it.id }, onOpen = {}, onContext = {},
-                grid = grid, gridState = rememberLazyGridState(),
-            )
+            val device = androidx.compose.ui.platform.LocalConfiguration.current
+            val viewport = remember(device) { android.content.res.Configuration(device).apply { viewportHeightDp?.let { screenHeightDp = it } } }
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalConfiguration provides viewport) {
+                WithDisplayPreferences {
+                    LibraryResults(
+                        works = works, viewMode = viewMode, artworkSize = LibraryArtworkSize.Medium,
+                        serverUrl = "http://localhost", accessToken = null, isTelevision = true, selectedId = focused,
+                        progressByWork = emptyMap(), progressLoaded = true,
+                        onSelected = { focused = it.id }, onOpen = {}, onContext = {},
+                        grid = grid, gridState = rememberLazyGridState(),
+                    )
+                }
+            }
             LaunchedEffect(Unit) { grid.focus(0, 0) }
         }
         compose.waitUntil(10_000) { focused.isNotEmpty() }
@@ -226,6 +241,28 @@ class PlayarrTvNavigationUiTest {
         assertEquals(listOf("g3", "g0"), press(Key.DirectionUp.keyCode, Key.DirectionUp.keyCode))
         press(Key.DirectionLeft.keyCode)
         assertEquals(1, left)
+    }
+
+    /** A viewport where web's rail top is less than the header crashed the grid with "Padding must be non-negative". */
+    /** The list view is the same grid with one column: it takes the opening focus and DOWN moves row by row. */
+    @Test
+    fun libraryListOpensOnTheFirstRowAndFollowsTheGridRules() {
+        var right = 0
+        var left = 0
+        setGrid(viewMode = LibraryViewMode.List, onRight = { right += 1 }, onLeft = { left += 1 })
+        assertEquals("g0", focused)
+        assertEquals(listOf("g1", "g2"), press(Key.DirectionDown.keyCode, Key.DirectionDown.keyCode))
+        assertEquals("g1", press(Key.DirectionUp.keyCode).single())
+        press(Key.DirectionRight.keyCode)
+        press(Key.DirectionLeft.keyCode)
+        assertEquals(1 to 1, right to left)
+    }
+
+    @Test
+    fun libraryGridOpensOnAShortViewport() {
+        setGrid(viewportHeightDp = 720, onRight = {}, onLeft = {})
+        assertEquals("g0", focused)
+        assertEquals(listOf("g1"), press(Key.DirectionRight.keyCode))
     }
 
     private fun episode(id: String, number: Int) = EpisodeDetail(
@@ -328,7 +365,7 @@ class PlayarrTvNavigationUiTest {
         val similar = listOf(work("s0"), work("s1"))
         compose.setContent {
             MovieDetailBrowser(
-                mediaFileId = "media", chapters = chapters, credits = WorkCreditsResponse(), similarWorks = similar,
+                workTitle = "Test Movie A", mediaFileId = "media", chapters = chapters, credits = WorkCreditsResponse(), similarWorks = similar,
                 serverUrl = "http://localhost", accessToken = null, isTelevision = true, launchSettings = null,
                 onPlay = { _, _, _ -> }, onOpenWork = {}, playFocus = playFocus, modifier = Modifier.fillMaxSize(),
             )

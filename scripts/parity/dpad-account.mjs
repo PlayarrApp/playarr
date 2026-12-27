@@ -49,7 +49,7 @@ function staticOverlay(out) {
   const account = staticAccount(out);
   if (!account) return out;
   const { url, user, password } = account;
-  const set = { PLAYARR_SERVER_URL: url, PLAYARR_TEST_SERVER_URL: url, PLAYARR_DEVICE_TEST_SERVER_URL: url };
+  const set = { PLAYARR_PARITY_STATIC_PASSWORD: password, PLAYARR_SERVER_URL: url, PLAYARR_TEST_SERVER_URL: url, PLAYARR_DEVICE_TEST_SERVER_URL: url };
   for (const suffix of ["", "_DPAD"]) Object.assign(set, { [`PLAYARR_DEVICE_TEST${suffix}_USERNAME`]: user, [`PLAYARR_DEVICE_TEST${suffix}_PASSWORD`]: password });
   for (const key of Object.keys(out)) if (/^PLAYARR_PARITY_[A-Z0-9_]+_USERNAME$/.test(key)) { set[key] = user; set[key.replace(/_USERNAME$/, "_PASSWORD")] = password; }
   return { ...out, ...set };

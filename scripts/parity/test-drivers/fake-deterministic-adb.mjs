@@ -16,6 +16,7 @@ export const initialFakeAdbState = () => ({
 export function handleFakeDeterministicAdbCommand(state, group, args, env = {}) {
   let stdout = "";
   let mutated = false;
+  if (group === "logcat" && args.includes("crash")) return { stdout: env.PLAYARR_PARITY_FAKE_CRASH_LOG ?? "", stderr: "" };
   if (group === "logcat" && args[0] === "-c") {
     state.logs = [];
     mutated = true;

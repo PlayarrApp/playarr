@@ -1,5 +1,8 @@
 package io.playarr.mobile
 
+import android.view.Display
+import android.hardware.display.DisplayManager
+import android.graphics.Point
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
@@ -27,7 +30,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
 import android.view.View
-import android.util.DisplayMetrics
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -39,6 +41,8 @@ import io.playarr.mobile.ui.LocalPlayarrDisplayPreferences
 import io.playarr.mobile.ui.PlayarrApp
 import io.playarr.mobile.ui.rememberPlayarrDisplayPreferences
 import io.playarr.mobile.ui.setPlayarrWebPalette
+import io.playarr.mobile.ui.tvCanvasDensityDpi
+import io.playarr.mobile.ui.tvCanvasDp
 import io.playarr.shared.designsystem.theme.LocalPlayarrWebPalette
 import io.playarr.shared.designsystem.theme.PlayarrWebTheme
 import io.playarr.mobile.update.AppUpdateEffect
@@ -52,12 +56,36 @@ class MainActivity : ComponentActivity() {
             // Playarr Web's TV canvas is an explicit 1920x1080 CSS-pixel
             // viewport. Android TV commonly reports 320 dpi, which would
             // otherwise make every copied 64 px control render as 128 px.
-            // A 160 dpi activity context keeps native Compose geometry at
-            // the same physical pixel scale without changing phone/tablet
-            // density or using a WebView.
-            configuration.densityDpi = DisplayMetrics.DENSITY_DEFAULT
+            // The activity context gets the density that makes the panel 1920 dp
+            // wide (160 dpi at 1080p, 107 at 720p), which keeps native Compose
+            // geometry without changing phone/tablet density or using a WebView.
+            // The dp sizes must follow, or every viewport token is computed for a 960x540 screen.
+            val from = configuration.densityDpi
+            val to = tvCanvasDensityDpi(configuration.screenWidthDp, from)
+            configuration.screenWidthDp = tvCanvasDp(configuration.screenWidthDp, from, to)
+            configuration.screenHeightDp = tvCanvasDp(configuration.screenHeightDp, from, to)
+            configuration.smallestScreenWidthDp = tvCanvasDp(configuration.smallestScreenWidthDp, from, to)
+            configuration.densityDpi = to
         }
         super.attachBaseContext(newBase.createConfigurationContext(configuration))
+    }
+
+    /** Physical size of the panel the canvas in [attachBaseContext] was computed for. */
+    private var canvasPanelSize: Point? = null
+
+    // The application's display, not the window's: picture-in-picture shrinks the window but is no new panel.
+    @Suppress("DEPRECATION")
+    private fun panelSize(): Point? = applicationContext.getSystemService(DisplayManager::class.java)
+        ?.getDisplay(Display.DEFAULT_DISPLAY)
+        ?.let { display -> Point().also(display::getRealSize) }
+
+    /**
+     * The manifest handles size and density changes in place, but the television canvas is fixed when the activity attaches. A new
+     * output resolution (display setting, or another HDMI sink) needs a new canvas, so the activity starts again.
+     */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (canvasPanelSize != null && panelSize() != canvasPanelSize) recreate()
     }
 
     private val pipControlReceiver = object : BroadcastReceiver() {
@@ -167,6 +195,7 @@ class MainActivity : ComponentActivity() {
         }
         val isTelevision = isTelevision(this) ||
             intent.hasCategory(Intent.CATEGORY_LEANBACK_LAUNCHER)
+        if (isTelevision) canvasPanelSize = panelSize()
         if (isTelevision) {
             @Suppress("DEPRECATION")
             window.decorView.systemUiVisibility =
@@ -226,8 +255,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             val display = rememberPlayarrDisplayPreferences(this)
             setPlayarrWebPalette(display.darkTheme)
+            if (!isTelevision) {
+                // The bars are transparent over the page, so their icons follow the app's theme and the player's black stage, not the system's theme.
+                val whiteIcons = io.playarr.mobile.ui.whiteSystemBarIcons(display.darkTheme, io.playarr.mobile.ui.phonePlayerScreens)
+                androidx.compose.runtime.LaunchedEffect(whiteIcons) {
+                    val bars = if (whiteIcons) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
+                }
+            }
             io.playarr.mobile.ui.setPlayarrWebFont(true)
-            PlayarrTheme(darkTheme = display.darkTheme) {
+            PlayarrTheme(display.darkTheme, io.playarr.mobile.ui.webFontFamily ?: androidx.compose.ui.text.font.FontFamily.Default) {
                 CompositionLocalProvider(
                     LocalPlayarrDisplayPreferences provides display.value,
                     io.playarr.shared.designsystem.component.LocalPlayarrDarkTheme provides display.darkTheme,

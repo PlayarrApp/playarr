@@ -1,0 +1,1 @@
+- Android TV: pressing Left or Right past the end of the player controls keeps the focus on the last control, as on the web, instead of losing it.

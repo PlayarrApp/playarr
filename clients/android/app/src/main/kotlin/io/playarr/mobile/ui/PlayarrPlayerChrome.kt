@@ -20,6 +20,7 @@ import androidx.activity.compose.BackHandler
 import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -80,6 +81,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -104,6 +106,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.playarr.mobile.cast.PlayarrCastConnectionState
 import io.playarr.mobile.cast.PlayarrCastRoute
+import io.playarr.shared.designsystem.theme.PlayarrWebPalette
 import io.playarr.shared.player.PlaybackState
 import kotlinx.coroutines.delay
 
@@ -772,7 +775,7 @@ private fun PlayarrPlayerTopButton(
         ) {
             Icon(icon, contentDescription = accessibilityLabel, modifier = Modifier.size(if (isTelevision && iconOnly) 13.dp else if (isTelevision) 20.dp else 22.dp).parityBox("image"))
             if (isTelevision && !iconOnly) {
-                Text(label, fontSize = 11.2.sp, fontWeight = FontWeight.Bold, fontFamily = androidx.compose.ui.text.font.FontFamily.SansSerif)
+                Text(label, fontSize = 11.2.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -1217,7 +1220,14 @@ internal fun PlayarrTelevisionControlBar(
         }
         Spacer(Modifier.height(if (tabletPlayer) 9.5.dp else 0.dp))
         Row(
-            Modifier.fillMaxWidth(),
+            // Web: LEFT and RIGHT at the ends of the row stay on the last control. Without this, focus escapes to the close button above and
+            // the next press clears it.
+            Modifier
+                .fillMaxWidth()
+                .focusProperties {
+                    onExit = { if (requestedFocusDirection == FocusDirection.Left || requestedFocusDirection == FocusDirection.Right) cancelFocusChange() }
+                }
+                .focusGroup(),
             horizontalArrangement = io.playarr.shared.designsystem.page.FractionalSpacedArrangement(13.6.dp, flushEnd = true),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1249,9 +1259,9 @@ internal fun PlayarrTelevisionControlBar(
             )
             // Web `.player-time`: three spans, 0.35rem apart, tabular digits, a fainter slash.
             Row(Modifier, horizontalArrangement = Arrangement.spacedBy(5.6.dp)) {
-                Text(formatPlayarrPlayerTime(displayedPositionMs), color = Color.White, fontSize = 10.88.sp, lineHeight = 16.32.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                Text(formatPlayarrPlayerTime(displayedPositionMs), color = Color.White, fontSize = 10.88.sp, lineHeight = 16.32.sp, style = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")))
                 Text("/", color = Color(0xFFA5969E), fontSize = 10.88.sp, lineHeight = 16.32.sp)
-                Text(formatPlayarrPlayerTime(durationMs), color = Color.White, fontSize = 10.88.sp, lineHeight = 16.32.sp, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"))
+                Text(formatPlayarrPlayerTime(durationMs), color = Color.White, fontSize = 10.88.sp, lineHeight = 16.32.sp, style = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")))
             }
             Spacer(Modifier.weight(1f))
             // Web always draws the audio control; with no tracks it is disabled (28%) and labelled "Audio: Unavailable".
@@ -1316,8 +1326,11 @@ internal fun PlayarrTelevisionControlBar(
     }
 }
 
+/** The queue panel and the end card are dark in both themes, so their accent and row colours never follow the page theme. */
+internal val PlayerSurfacePalette = PlayarrWebPalette.Dark
+
 @Composable
-private fun PlayarrPlayerPlaylistPanel(
+internal fun PlayarrPlayerPlaylistPanel(
     queue: PlayarrPlaybackQueue,
     serverUrl: String,
     accessToken: String?,
@@ -1342,7 +1355,7 @@ private fun PlayarrPlayerPlaylistPanel(
                 Column(Modifier.weight(1f)) {
                     Text(
                         playarrString(PlayarrString.PlayerUpNext).uppercase(LocalPlayarrLanguage.current.locale),
-                        color = WebAccent,
+                        color = PlayerSurfacePalette.accent,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.ExtraBold,
                     )
@@ -1383,7 +1396,7 @@ private fun PlayarrPlayerPlaylistPanel(
                     }
                     Surface(
                         onClick = { onSelect(index) },
-                        color = if (active) WebSurfaceSoft else Color.Transparent,
+                        color = if (active) PlayerSurfacePalette.surfaceSoft else Color.Transparent,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     ) {
@@ -1424,7 +1437,7 @@ private fun PlayarrPlayerPlaylistPanel(
                                         item.music -> playarrString(PlayarrString.PlayerTrackLabel)
                                         else -> playarrString(PlayarrString.PlayerMovieLabel)
                                     },
-                                    color = if (active) WebAccent else Color.White.copy(alpha = 0.54f),
+                                    color = if (active) PlayerSurfacePalette.accent else Color.White.copy(alpha = 0.54f),
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                 )

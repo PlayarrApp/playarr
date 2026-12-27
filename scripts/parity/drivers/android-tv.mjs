@@ -127,6 +127,13 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
   // pause: the debug build pauses the player at 2 s (0:02, as the web ref; PARITY_PAUSE_AT_MS overrides), a still frame for the player-controls screen; off for playback cases.
   // The software-GL emulator leaks about 190 MiB of host memory per app launch and wedges adb near its cgroup limit: every
   // PARITY_EMU_RECYCLE_EVERY launches (default 8) PARITY_EMU_RECYCLE_CMD restarts it (app data and the sign-in survive).
+  // The exception that ended the app since the last launch (logcat -c clears the crash buffer too), or null.
+  const appCrash = async () => {
+    const text = await adb("logcat", "-d", "-b", "crash").catch(() => "");
+    const lines = text.split("\n").map((l) => l.replace(/^.*AndroidRuntime: /, "").trim());
+    const at = lines.findIndex((l) => l.startsWith(`Process: ${pkg},`));
+    return at < 0 ? null : lines[at + 1] || "unknown exception";
+  };
   let launches = 0;
   const recycleEvery = Number(env.PARITY_EMU_RECYCLE_EVERY ?? 8);
   const launch = async (route, pause = true) => {
@@ -392,6 +399,8 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
         previous = focus ?? "";
         await sleep(Math.min(readinessPollMs, Math.max(0, deadline - now())));
       }
+      const crash = await appCrash();
+      if (crash) throw new Error(`the app crashed before Android ${phase} readiness: ${crash}`);
       throw new Error(`Android ${phase} readiness timed out without stable focused content${lastReason ? ` (${lastReason})` : ""}`);
     },
     async setCaptureTarget(screen) {
@@ -467,6 +476,32 @@ export function createDriver({ adbBin: adbOverride, commandTimeoutMs = 20_000, r
       if (route.startsWith("experience-player")) return "/player/x";
       if (LIBRARIES.has(route)) return `/${route}${panel === "filters" ? "?panel=filters" : ""}`;
       return `/${route}`;
+    },
+    // Known state for the player checks, as the web's playerReady: the controls are up and Play holds the focus. The clip stays paused at the
+    // debug position, so the controls stay up (a playing clip hides them after 5 s), except for player-ok-toggle, which pauses a playing clip.
+    async playerReady(id) {
+      for (let i = 0; i < 10; i++) {
+        const label = (await this.focused())?.label ?? "";
+        if (/^(play|pause)$/i.test(label)) {
+          if (id !== "player-ok-toggle") return;
+          // No layout dump from here on: one can take longer than the controls stay up.
+          await adb("logcat", "-c");
+          await shell("input", "keyevent", `KEYCODE_${KEYS.select}`);
+          for (let n = 0; n < 8 && /^play$/i.test(label); n++) {
+            const positions = (await parityLines()).map((l) => Number(l.match(/^player positionMs=(\d+)/)?.[1] ?? NaN)).filter(Number.isFinite);
+            if (positions.length > 1 && positions.at(-1) > positions[0]) return;
+            await sleep(250);
+          }
+        } else if (id !== "player-initial-focus") await this.key("left"); // that check judges the focus the app chose itself
+        await sleep(1000);
+      }
+      throw new Error("the player did not focus play/pause");
+    },
+    // Whether the quality, audio or subtitles panel is open (the web's .player-quality-menu): its heading is a text node, while the
+    // control bar names its buttons in descriptions only.
+    async panelOpen() {
+      const nodes = (await tree()).match(/<node [^>]*>/g) ?? [];
+      return nodes.some((n) => /^(quality|audio|subtitles)$/i.test(attr(n, "text").trim()));
     },
     // { label, position } of the focused node; label: its own description or text, else the visible text inside it (web's textContent; badges are descriptions only).
     async focused() {

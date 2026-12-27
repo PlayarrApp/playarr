@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# Restart the headless Android TV emulator unit and wait until it has booted (used through PARITY_EMU_RECYCLE_CMD by run.sh).
+# Restart the headless Android TV emulator (its systemd user unit, or android-emu.sh where there is none) and wait until it has booted (used through PARITY_EMU_RECYCLE_CMD by run.sh).
 set -euo pipefail
+. "$(dirname "$0")/../android-env.sh"
 unit=${PARITY_EMU_UNIT:-playarr-android-tv-vnc.service}
 serial=${ANDROID_SERIAL:-emulator-5560}
-systemctl --user restart "$unit"
+if systemctl --user cat "$unit" >/dev/null 2>&1; then
+  systemctl --user restart "$unit"
+elif [ "$serial" = emulator-5560 ]; then
+  "$(dirname "$0")/../android-emu.sh" tv restart
+else
+  # android-emu.sh only owns emulator-5560: never restart another lane's device for this serial.
+  echo "recycle: no systemd user unit, and $serial is not the android-emu.sh emulator, skipped"; exit 0
+fi
 for _ in $(seq 120); do
   [ "$(adb -s "$serial" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
   sleep 3

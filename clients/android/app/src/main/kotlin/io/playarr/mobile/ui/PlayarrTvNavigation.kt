@@ -17,8 +17,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.runtime.compositionLocalOf
 import kotlin.math.abs
 import kotlin.math.max
@@ -227,9 +227,15 @@ internal abstract class TvSlotRegistry(protected val scope: CoroutineScope) {
         if (slots[slotKey(group, index)] === slot) slots.remove(slotKey(group, index))
     }
 
+    /**
+     * Unclipped, like web's `getBoundingClientRect`. Clipped bounds are empty at x = 0 for every card of a rail whose
+     * title alone is on screen, so DOWN then landed on the first card instead of the closest one.
+     */
     protected fun slotRect(group: Int, index: Int): TvRect? =
-        slots[slotKey(group, index)]?.coords?.takeIf { it.isAttached }?.boundsInRoot()
-            ?.let { TvRect(it.left, it.top, it.right, it.bottom) }
+        slots[slotKey(group, index)]?.coords?.takeIf { it.isAttached }?.let {
+            val at = it.positionInRoot()
+            TvRect(at.x, at.y, at.x + it.size.width, at.y + it.size.height)
+        }
 
     /** Brings (group, index) into composition by scrolling, then waits for its slot. */
     protected abstract suspend fun scrollInto(group: Int, index: Int)

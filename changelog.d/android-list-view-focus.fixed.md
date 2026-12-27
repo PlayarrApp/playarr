@@ -1,0 +1,1 @@
+- Android TV: the library list view opens with its first title focused, and Up and Down move through the list instead of the side menu.

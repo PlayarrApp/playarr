@@ -46,8 +46,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import io.playarr.shared.designsystem.page.Text
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -153,6 +155,22 @@ private fun PhonePlayerCorner(icon: ImageVector, description: String, onClick: (
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp).parityBox("image"))
+    }
+}
+
+/** Player screens on show. A count, not a flag: when one player replaces another, the new one enters before the old one leaves. */
+internal var phonePlayerScreens by mutableIntStateOf(0)
+    private set
+
+/** The system bar icons are white in the dark theme, and in both themes over the player's black stage. */
+internal fun whiteSystemBarIcons(darkTheme: Boolean, playerScreens: Int): Boolean = darkTheme || playerScreens > 0
+
+/** Marks the whole player screen (loading, failed, playing and end card) as black behind the system bars. */
+@Composable
+internal fun PhonePlayerSystemBars() {
+    DisposableEffect(Unit) {
+        phonePlayerScreens++
+        onDispose { phonePlayerScreens-- }
     }
 }
 
@@ -286,6 +304,7 @@ internal fun BoxScope.PhonePlayerOverlay(
                     onMenu(if (openMenu == PlayarrPlayerMenu.Subtitles) null else PlayarrPlayerMenu.Subtitles)
                 }
                 PhonePlayerButton(PlayarrWebIcons.PlayerPlaylist, playerPlaylistButtonName(playlistCount, playlistOpen), enabled = !controls.switching) { onTogglePlaylist() }
+                val qualityName = playerQualityButtonName(controls)
                 // `.player-quality-button`: a 42 px box whose HD glyph and wrapped label overflow it on both sides.
                 Box(
                     Modifier
@@ -303,7 +322,7 @@ internal fun BoxScope.PhonePlayerOverlay(
                         .clickable(enabled = controls.qualityOptions.isNotEmpty() && !controls.switching) {
                             onMenu(if (openMenu == PlayarrPlayerMenu.Quality) null else PlayarrPlayerMenu.Quality)
                         }
-                        .semantics { contentDescription = "Quality" },
+                        .semantics { contentDescription = qualityName },
                     contentAlignment = Alignment.Center,
                 ) {
                     Row(Modifier.wrapContentSize(Alignment.Center, unbounded = true), verticalAlignment = Alignment.CenterVertically) {

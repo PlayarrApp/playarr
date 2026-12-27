@@ -30,6 +30,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import io.playarr.shared.designsystem.page.background
 import androidx.compose.foundation.border
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -3374,7 +3375,7 @@ internal fun ExperienceParitySettingsScreen(
         androidx.compose.runtime.CompositionLocalProvider(io.playarr.shared.designsystem.page.LocalPlayarrBackFocus provides (if (LocalStageScale.current != 1f) tabletBackFocus else null)) {
         PlayarrPageLayout(
             pageId = PlayarrPageId.Settings,
-            header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), onBack = onBack, backActive = true, backLabel = playarrString(PlayarrString.ProfilesSettings), backAsButton = true),
+            header = playarrPageHeader(title = playarrString(PlayarrString.SettingsTitle), onBack = onBack, subtitle = playarrString(section.label), backActive = true, backLabel = playarrString(PlayarrString.ProfilesSettings), backAsButton = true),
             body = PlayarrPageBody.Bleed,
         ) {
             TvSettingsBody(
@@ -4386,7 +4387,6 @@ private fun TvSettingsBody(
     connectionTest: SettingsConnectionTest,
     viewModel: ParitySettingsViewModel,
 ) {
-    val locale = LocalPlayarrLanguage.current.locale
     val entries = phoneSettingsIndex
     // Web's 88 px option rows, 128 px list top and 545 px panel start are css px (clamped at 1280): a tablet draws them at 1 / stage scale.
     val stage = LocalStageScale.current
@@ -4410,15 +4410,6 @@ private fun TvSettingsBody(
             ),
         ),
     ) {
-        // Web (#1299): the section is the page header subtitle, wrapped under the title in the page ink (not pink). The 1 px rule web draws under the title is as wide
-        // as the title; its width would have to be measured from the localised title, so it is not drawn until that measurement exists (no English-title width is assumed).
-        val ku = if (tablet) 1f / stage else 1f
-        Text(
-            playarrString(section.label).uppercase(locale),
-            color = io.playarr.shared.designsystem.theme.PlayarrWebTheme.palette.ink,
-            fontSize = if (tablet) (9.92f * ku).sp else 11.136.sp, fontWeight = FontWeight(680), letterSpacing = if (tablet) (0.045f * 9.92f * ku).sp else 0.501.sp, lineHeight = if (tablet) (14f * ku).sp else 16.704.sp, style = cssLine(),
-            modifier = Modifier.offset(x = if (tablet) (178.31f * ku).dp else 226.6.dp, y = if (tablet) (98.58f * ku).dp else 117.7.dp),
-        )
         val isAdmin by viewModel.isAdmin.collectAsState()
         LazyColumn(
             // Padding, not offset: the list must end at the screen edge so rows past it (11 sections) scroll into view.
@@ -4527,7 +4518,7 @@ private fun TvField(
         onValueChange = onValueChange,
         enabled = enabled,
         singleLine = singleLine,
-        textStyle = androidx.compose.ui.text.TextStyle(color = WebInk, fontSize = textSize.sp),
+        textStyle = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(color = WebInk, fontSize = textSize.sp)),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(WebInk),
         visualTransformation = if (password || secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
         keyboardOptions = if (password) KeyboardOptions(keyboardType = KeyboardType.NumberPassword) else if (secret) KeyboardOptions(keyboardType = KeyboardType.Password) else KeyboardOptions.Default,
@@ -4889,12 +4880,37 @@ private const val PHONE_SETTINGS_TITLE_CSS = 18.4f
 private const val PHONE_SETTINGS_SMALL_CSS = 15.776f
 private const val PHONE_SETTINGS_COPY_CSS = PHONE_SETTINGS_TITLE_CSS + 4f + PHONE_SETTINGS_SMALL_CSS
 
+/** The phone page header's visible bottom under the status bar: 2 px top, 44 px Back. */
+private val PhoneHeaderClear = 46.dp
+
+/**
+ * Web `[data-fade-clear]`: a list that scrolls under the page header is hidden down to the header's bottom edge, then fades in; the fade
+ * grows over the first 48 px of scroll.
+ */
+private fun Modifier.clippedUnderPhoneHeader(state: androidx.compose.foundation.lazy.LazyListState, page: Color): Modifier = drawWithContent {
+    drawContent()
+    val scrolled = if (state.firstVisibleItemIndex > 0) Float.MAX_VALUE else state.firstVisibleItemScrollOffset.toFloat()
+    if (scrolled <= 3.dp.toPx()) return@drawWithContent
+    val clear = PhoneHeaderClear.toPx()
+    val fade = 48.dp.toPx() * (scrolled / 48.dp.toPx()).coerceAtMost(1f)
+    drawRect(page, size = androidx.compose.ui.geometry.Size(size.width, clear))
+    drawRect(
+        androidx.compose.ui.graphics.Brush.verticalGradient(
+            0f to page, 0.25f to page.copy(alpha = 0.844f), 0.5f to page.copy(alpha = 0.5f), 0.75f to page.copy(alpha = 0.156f), 1f to page.copy(alpha = 0f),
+            startY = clear, endY = clear + fade,
+        ),
+        topLeft = androidx.compose.ui.geometry.Offset(0f, clear), size = androidx.compose.ui.geometry.Size(size.width, fade),
+    )
+}
+
 /** Web mobile `.settings-options-list`: numbered rows 88 px tall, the first one drawn selected. */
 @Composable
 private fun PhoneSettingsIndex(isAdmin: Boolean, onOpen: (SettingsSection) -> Unit) {
     Box(Modifier.fillMaxSize().background(WebSurface)) {
+        val listState = androidx.compose.foundation.lazy.rememberLazyListState()
         androidx.compose.foundation.lazy.LazyColumn(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars),
+            state = listState,
+            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).clippedUnderPhoneHeader(listState, WebSurface),
             contentPadding = PaddingValues(start = rememberWebSpan(0f, 16f), end = rememberWebSpan(374f, 390f), top = rememberWebSpan(0f, 84f), bottom = 116.dp),
         ) {
             itemsIndexed(phoneSettingsIndex.filter { isAdmin || it.first != SettingsSection.RequestLatency }, key = { _, row -> row.first.name }) { index, (candidate, description) ->

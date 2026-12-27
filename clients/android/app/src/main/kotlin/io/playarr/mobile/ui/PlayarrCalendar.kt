@@ -703,6 +703,7 @@ private fun PhoneCalendarEntry(item: CalendarItem, selected: Boolean, zone: Zone
 }
 
 /** Web TV agenda: the period label, the selected release's details at the left and the day list at the right. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun TvCalendarAgenda(
     state: CalendarUiState,
@@ -725,7 +726,7 @@ internal fun TvCalendarAgenda(
     val tablet = stage != 1f
     val stagedConfig = androidx.compose.ui.platform.LocalConfiguration.current
     UnstagedForWebCssPx {
-    androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMetrics provides (if (tablet) PhoneCalendarMetrics else TvCalendarMetrics), LocalCalendarToday provides today, LocalCalendarTabletAgenda provides tablet) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalCalendarMetrics provides (if (tablet) PhoneCalendarMetrics else TvCalendarMetrics), androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides CalendarBringIntoViewSpec, LocalCalendarToday provides today, LocalCalendarTabletAgenda provides tablet) {
         val agendaOrigin = remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
         androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().onGloballyPositioned { agendaOrigin.value = it.positionInWindow() }) {
             // Web: the date range lives in the header group; the details panel takes the library stage (eyebrow at y 259)
@@ -783,7 +784,7 @@ internal fun TvCalendarAgenda(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.offset(x = listStart, y = listTop).width(listWidth).height((maxHeight - listTop).coerceAtLeast(0.dp))
-                    .calendarEdgeFades(listState.verticalEdges()),
+                    .calendarEdgeFades(listState.verticalEdges(), panel = if (tablet) WebBackground else null),
                 contentPadding = PaddingValues(top = 4.dp, bottom = 48.dp),
             ) {
                 if (loading) {
@@ -1164,6 +1165,7 @@ internal const val PHONE_WEEK_HEADING_MARGIN_DP = 6.4f
 internal const val PHONE_WEEK_ENTRY_GAP_DP = 13.6f
 internal const val PHONE_WEEK_BOTTOM_DP = 118.2
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CalendarWeekBody(
     groups: List<CalendarDayGroup>,
@@ -1205,10 +1207,10 @@ private fun CalendarWeekBody(
     androidx.compose.runtime.CompositionLocalProvider(
         LocalCalendarMetrics provides if (isTelevision) TvCalendarMetrics else LocalCalendarMetrics.current,
         LocalCalendarToday provides today,
+        androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides CalendarBringIntoViewSpec,
     ) {
-    // Phone web: the start scrim only dims the first letters of the heading, not the card stripe.
     // Web TV week: the track ends 26 dp short of the action column and 47 dp above the screen bottom, so the last column and the card list fade out there.
-    Box(modifier.then(if (isTelevision && webColumn == null) Modifier.padding(end = 26.dp, bottom = 47.dp) else Modifier).calendarEdgeFades(track.horizontalEdges(), startBand = if (!isTelevision && webColumn == null) 30.dp else null)) {
+    Box(modifier.then(if (isTelevision && webColumn == null) Modifier.padding(end = 26.dp, bottom = 47.dp) else Modifier).calendarEdgeFades(track.horizontalEdges())) {
         Row(
             // Phone: web's week columns end 726.8 css px down (118 dp above the screen bottom) and fade out there, above the nav bar.
             Modifier.fillMaxSize().horizontalScroll(track).padding(end = 24.dp, bottom = if (isTelevision || webColumn != null) 0.dp else PHONE_WEEK_BOTTOM_DP.dp),
@@ -2198,7 +2200,7 @@ private fun TvCalendarDetails(item: CalendarItem, locale: Locale, zone: ZoneId, 
             "$kindLabel · ${calendarReleaseTypeLabel(entry.releaseType)}".uppercase(locale), color = palette.brandInk,
             fontSize = webVw(9.28f, 0.64f, 13f).value.sp, lineHeight = 18.432.sp, fontWeight = FontWeight(860), letterSpacing = 0.983.sp, style = WebTextStyle,
         )
-        WebHeroTitle(item.title, Modifier.padding(top = (if (tablet) 29.6.dp else 24.3.dp)), maxLines = 3, exportRole = "text")
+        WebHeroTitle(item.title, Modifier.padding(top = (if (tablet) 29.6.dp else 24.3.dp)), exportRole = "text")
         WebInlineRow(
             listOf(calendarItemSubtitle(item), whenText).filter(String::isNotBlank), gap = 12.8.dp + (if (tablet) 6.dp else 0.dp),
             style = WebTextStyle.merge(androidx.compose.ui.text.TextStyle(fontSize = metaFont.sp, lineHeight = (metaFont * 1.5f).sp, fontWeight = FontWeight(600))),
