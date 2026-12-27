@@ -1,4 +1,4 @@
-name: Publish Android to Google Play closed testing
+name: Publish Android to Google Play internal testing
 
 on:
   push:
@@ -16,7 +16,7 @@ on:
         required: true
         type: string
   # Called by release.yml after its GitHub Release exists: builds, signs and publishes the release
-  # version to the closed-testing track.
+  # version to the internal-testing track.
   workflow_call:
     inputs:
       version:
@@ -52,7 +52,7 @@ jobs:
         working-directory: clients/android
     env:
       PLAYARR_APPLICATION_ID: app.playarr.mobile
-      PLAYARR_PLAY_TRACK: alpha
+      PLAYARR_PLAY_TRACK: internal
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_PLAY_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_PLAY_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_PLAY_KEY_PASSWORD }}
@@ -208,7 +208,7 @@ jobs:
             clients/android/release/SHA256SUMS-play
           if-no-files-found: error
 
-      - name: Publish private closed test and store listing
+      - name: Publish internal test and store listing
         if: ${{ !inputs.dry_run }}
         env:
           GOOGLE_PLAY_JSON_KEY: ${{ steps.version.outputs.publisher_path }}

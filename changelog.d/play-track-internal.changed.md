@@ -1,0 +1,1 @@
+- CI: align the Android Google Play upload workflow and publisher script default track from `alpha` to `internal` (`mo-dafjkq`).
