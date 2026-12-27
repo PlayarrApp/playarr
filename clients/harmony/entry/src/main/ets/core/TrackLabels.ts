@@ -162,6 +162,22 @@ export function channelLayoutLabel(channels?: number | null): string | null {
   }
 }
 
+/** The track the audio button names, as on web: the selected one, otherwise the first. `null` only when there is no audio track. */
+export function activeAudioTrack(tracks: AudioTrack[], selectedId: string | null): AudioTrack | null {
+  for (const track of tracks) {
+    if (track.id === selectedId) {
+      return track;
+    }
+  }
+  return tracks.length > 0 ? tracks[0] : null;
+}
+
+/** The audio button's text: the active track's label, or `''` (a disabled button) when the title has no audio track. */
+export function activeAudioLabel(tracks: AudioTrack[], selectedId: string | null): string {
+  const track: AudioTrack | null = activeAudioTrack(tracks, selectedId);
+  return track !== null ? audioTrackLabel(track) : '';
+}
+
 export function audioTrackLabel(track: AudioTrack): string {
   const language: string | null = trackLanguageName(track.language);
   const title: string | null = trackTitle(track.label, track.language, language);

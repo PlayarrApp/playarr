@@ -219,22 +219,24 @@ jobs:
           # A freshly booted simulator shows system banners for a few seconds; let them go first.
           sleep 25
           password=$(node -e 'import("./scripts/fixtures/catalog.mjs").then((m) => console.log(m.FIXTURE_PASSWORD))')
-          # Player screens last in every theme: playing a film records progress that would reshape the Home rails.
-          for phase in rest players; do
-            for theme in ${PARITY_THEMES:-dark light}; do
-              xcrun simctl ui "$udid" appearance "$theme"
-              PARITY_THEME="$theme" PARITY_PHASE="$phase" scripts/parity/apple/capture-ios.sh "$udid" "$bundle" "${{ steps.layout.outputs.screens }}" \
-                "http://127.0.0.1:${PLAYARR_FIXTURE_PORT}" "$password" "$RUNNER_TEMP/parity/$theme/native"
-            done
+          # No player screens here: the app captures them on a direct-play file only and the fixture films are MKV.
+          # parity-apple-ios.yml captures them on the static server's MP4 clip.
+          echo "::notice::player screens are captured by parity-apple-ios.yml, not by this workflow"
+          for theme in ${PARITY_THEMES:-dark light}; do
+            xcrun simctl ui "$udid" appearance "$theme"
+            PARITY_THEME="$theme" PARITY_PHASE=rest scripts/parity/apple/capture-ios.sh "$udid" "$bundle" "${{ steps.layout.outputs.screens }}" \
+              "http://127.0.0.1:${PLAYARR_FIXTURE_PORT}" "$password" "$RUNNER_TEMP/parity/$theme/native"
           done
           # Scrolled state (mandatory): Home with the first rail scrolled so its third card is at the leading edge.
           for theme in ${PARITY_THEMES:-dark light}; do
             mkdir -p "$RUNNER_TEMP/parity/scrolled-native/mobile/$theme"
             xcrun simctl ui "$udid" appearance "$theme"
             xcrun simctl terminate "$udid" "$bundle" 2>/dev/null || true
-            xcrun simctl launch "$udid" "$bundle" --playarr-parity-server "http://127.0.0.1:${PLAYARR_FIXTURE_PORT}" \
+            scripts/parity/apple/await-identity.sh --reset "$udid" "$bundle"
+            SIMCTL_CHILD_PLAYARR_PARITY_EXPECTED_USERNAME=fx-viewer xcrun simctl launch "$udid" "$bundle" --playarr-parity-server "http://127.0.0.1:${PLAYARR_FIXTURE_PORT}" \
               --playarr-parity-user fx-viewer --playarr-parity-password "$password" --playarr-parity-route "home-scrolled:2" \
               --playarr-parity-now "$(node scripts/parity/apple/fixture-clock.mjs)" --playarr-parity-theme "$theme" >/dev/null
+            scripts/parity/apple/await-identity.sh "$udid" "$bundle"
             sleep 14
             xcrun simctl io "$udid" screenshot --type=png "$RUNNER_TEMP/parity/scrolled-native/mobile/$theme/home-scrolled.png"
           done

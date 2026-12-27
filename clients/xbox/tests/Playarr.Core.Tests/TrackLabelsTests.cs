@@ -42,6 +42,18 @@ namespace Playarr.Core.Tests
         }
 
         [Fact]
+        public void ActiveAudioTrackIsTheSelectedOneOtherwiseTheFirst()
+        {
+            var first = new PlaybackTrackOption { Id = "a" };
+            var second = new PlaybackTrackOption { Id = "b" };
+
+            Assert.Same(second, TrackLabels.ActiveAudioTrack(new[] { first, second }, "b"));
+            Assert.Same(first, TrackLabels.ActiveAudioTrack(new[] { first, second }, null));
+            Assert.Same(first, TrackLabels.ActiveAudioTrack(new[] { first }, "gone"));
+            Assert.Null(TrackLabels.ActiveAudioTrack(new PlaybackTrackOption[0], null));
+        }
+
+        [Fact]
         public void BareTrackFallsBackToLabelOrId()
         {
             var bare = new PlaybackTrackOption { Id = "bare", Label = "Unknown" };

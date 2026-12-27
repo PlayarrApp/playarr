@@ -220,7 +220,7 @@ impl PlaybackQuery {
                 .collect(),
             dv_profiles: split_csv(&self.dv_profiles)
                 .iter()
-                .filter_map(|p| p.parse().ok())
+                .filter_map(|p| p.parse::<u8>().ok())
                 .collect(),
             max_bit_depth: self.max_bit_depth,
             video_profiles: split_csv(&self.video_profiles)

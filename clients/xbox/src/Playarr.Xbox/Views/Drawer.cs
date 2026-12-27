@@ -18,6 +18,9 @@ namespace Playarr.Xbox.Views
     {
         private const double Width = 360;
 
+        // Web .tv-filter-drawer > header: a 48 px close button and a 1rem gap, which the title never enters.
+        private const double CloseWidth = 48, CloseGap = 16;
+
         private readonly Panel _host;
         private readonly Grid _overlay;
         private readonly Control? _opener;
@@ -46,8 +49,9 @@ namespace Playarr.Xbox.Views
             var eyebrowText = Ui.Text(eyebrow.ToUpperInvariant(), 9.6, new FontWeight { Weight = 720 }, "PlayarrInkMuted");
             eyebrowText.CharacterSpacing = 120;
             header.Children.Add(eyebrowText);
-            var titleText = Ui.Text(title, 38.4, new FontWeight { Weight = 590 }, "PlayarrInk", new Thickness(0, 6, 0, 0));
+            var titleText = Ui.Text(title, 38.4, new FontWeight { Weight = 590 }, "PlayarrInk", new Thickness(0, 6, CloseWidth + CloseGap, 0));
             LayoutExport.Heading(titleText);
+            titleText.CharacterSpacing = -55;
             titleText.TextWrapping = TextWrapping.WrapWholeWords;
             titleText.LineHeight = 57.6;
             titleText.LineStackingStrategy = LineStackingStrategy.BaselineToBaseline;
@@ -56,7 +60,7 @@ namespace Playarr.Xbox.Views
             panel.Children.Add(header);
 
             var close = Ui.RoundButton("", Close);
-            close.Width = 48;
+            close.Width = CloseWidth;
             close.CornerRadius = new CornerRadius(24);
             close.Height = 50;
             close.Content = new TextBlock { Text = "\u00d7", FontSize = 26.88, FontFamily = WebFont.Face(720), FontWeight = WebFont.Weight(720), LineHeight = 36, LineStackingStrategy = LineStackingStrategy.BlockLineHeight, Foreground = Ui.Res("PlayarrInk"), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };

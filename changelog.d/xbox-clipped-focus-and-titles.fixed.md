@@ -1,0 +1,1 @@
+- Xbox: the selected profile avatar is no longer cut off, a side panel title no longer runs under the close button, and the month calendar no longer draws a title over its day names.

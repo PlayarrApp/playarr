@@ -75,4 +75,7 @@ gh run watch <run-id> -R PlayarrApp/playarr
 gh run download <run-id> -R PlayarrApp/playarr -D <out-dir>
 ```
 
-Captures are uploaded as workflow artifacts. They use the existing `PLAYARR_DEVICE_TEST_*` repository secrets.
+Captures are uploaded as workflow artifacts. A run needs no outside server and no repository secret: `parity-server.yml` builds the
+seeded library and the server once per run, and every capture job starts its own copy on `127.0.0.1`
+(`.github/actions/parity-server`, `scripts/parity/static/serve-ci.mjs`). `parity-apple-simulator.yml` starts the fixture
+environment (`scripts/fixtures/up.sh`) the same way. Only `stream=true` in `parity-apple.yml` reads secrets (tailnet and VNC).

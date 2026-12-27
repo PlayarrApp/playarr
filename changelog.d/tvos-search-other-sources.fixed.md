@@ -1,0 +1,1 @@
+- Apple TV: "Other sources" on the Search page now lines up with the results above it.

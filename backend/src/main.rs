@@ -267,8 +267,21 @@ impl std::fmt::Display for UpdateChannel {
     }
 }
 
+/// Stack of the thread that runs the server: the Linux default for a main thread.
+/// Windows gives a main thread 1 MiB, which `serve` overflows in a debug build.
+const MAIN_STACK_BYTES: usize = 8 * 1024 * 1024;
+
+fn main() -> anyhow::Result<()> {
+    std::thread::Builder::new()
+        .name("main".to_string())
+        .stack_size(MAIN_STACK_BYTES)
+        .spawn(run)?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 #[tokio::main]
-async fn main() -> anyhow::Result<()> {
+async fn run() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => serve().await,
@@ -1504,9 +1517,8 @@ async fn boot_api(
         build_sha: option_env!("PLAYARR_BUILD_SHA").map(str::to_string),
         // The per-platform compatibility rows aren't projected from
         // `compatibility_table` into `playarr_model::CompatibilityEntry`
-        // yet (that mapping needs the version-code-vs-semver comparison
-        // logic `version_gate::evaluate` is also waiting on) — an empty
-        // list here is honest about that rather than fabricating entries.
+        // yet. The version gate reads the table directly, so an empty list
+        // here is honest about that rather than fabricating entries.
         compatibility: Vec::new(),
     };
 

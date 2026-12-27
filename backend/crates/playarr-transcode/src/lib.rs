@@ -884,12 +884,36 @@ struct DownloadShared {
 }
 
 /// Sends `sig` to `pid`; `false` when the process is gone or the signal was refused.
+#[cfg(unix)]
 fn signal(pid: u32, sig: i32) -> bool {
     pid != 0
         && i32::try_from(pid).is_ok_and(|pid| {
             // SAFETY: `kill` only reads its two integer arguments.
             unsafe { libc::kill(pid, sig) == 0 }
         })
+}
+
+/// Stops a running process in place; `false` when that failed or the platform cannot do it (Windows has no SIGSTOP), so
+/// the caller treats the download as still running and keeps its permits held.
+fn suspend(pid: u32) -> bool {
+    #[cfg(unix)]
+    return signal(pid, libc::SIGSTOP);
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+/// Continues a process stopped by [`suspend`]; where nothing can be suspended there is nothing to continue.
+fn resume(pid: u32) -> bool {
+    #[cfg(unix)]
+    return signal(pid, libc::SIGCONT);
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
 }
 
 /// Permits a download needs available to start or resume. Live playback always wins: on a one-slot node
@@ -970,7 +994,7 @@ impl DownloadHandle {
         };
         let pid = self.shared.pid.load(Ordering::SeqCst);
         // Before ffmpeg exists there is nothing to continue; afterwards a refused SIGCONT keeps it paused.
-        if pid != 0 && !signal(pid, libc::SIGCONT) {
+        if pid != 0 && !resume(pid) {
             return false;
         }
         if let Ok(mut held) = self.shared.permit.lock() {
@@ -1607,7 +1631,7 @@ impl TranscodeOrchestrator {
         shared.pid.store(pid, Ordering::SeqCst);
         // Live playback took the slot while the download was being set up: start it stopped.
         if shared.paused.load(Ordering::SeqCst) {
-            signal(pid, libc::SIGSTOP);
+            suspend(pid);
         }
         Ok(DownloadJob {
             child,
@@ -2091,7 +2115,7 @@ impl TranscodeOrchestrator {
         }
         let pid = shared.pid.load(Ordering::SeqCst);
         // pid 0: ffmpeg has not started yet; it is stopped as soon as it does.
-        if pid != 0 && !signal(pid, libc::SIGSTOP) {
+        if pid != 0 && !suspend(pid) {
             shared.paused.store(false, Ordering::SeqCst);
             return false;
         }

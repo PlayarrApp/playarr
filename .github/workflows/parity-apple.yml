@@ -65,17 +65,13 @@ permissions:
   contents: read
 
 env:
-  # Captures run against the static seeded parity server (a named tunnel to the lab host), never the live server.
-  # These three repo secrets are the one place that switches every hosted parity workflow.
-  PARITY_SERVER_URL: ${{ secrets.PARITY_STATIC_URL }}
-  PARITY_USERNAME: ${{ secrets.PARITY_STATIC_USERNAME }}
-  PARITY_PASSWORD: ${{ secrets.PARITY_STATIC_PASSWORD }}
+  # Every capture job runs its own static seeded parity server on loopback (.github/actions/parity-server), which sets
+  # PARITY_SERVER_URL, PARITY_USERNAME and PARITY_PASSWORD for the steps after it. No outside server and no secret is used.
   PARITY_STATIC_SERVER: "1" # the static server's deck is canonical: no live-fixture seeding or pins
   # Hosted walls have no isolated parity account; stable capture (the suite default) needs one.
   PARITY_STABLE: "0"
   LEAD_MINUTES: "25" # the successor starts this long before the end of a run
 
-# D-pad-only runs use the dedicated device-test-dpad account (its On deck does not drift); the secrets fall back to the shared account when unset.
 jobs:
   plan:
     name: Plan
@@ -134,9 +130,15 @@ jobs:
           echo "any=true" >> "$GITHUB_OUTPUT"
           echo "matrix={\"include\":[$(IFS=,; echo "${items[*]}")]}" >> "$GITHUB_OUTPUT"
 
+  server:
+    name: Parity server
+    uses: ./.github/workflows/parity-server.yml
+    with:
+      platform: macos
+
   wall:
     name: ${{ matrix.device }} ${{ matrix.slug }}
-    needs: plan
+    needs: [plan, server]
     if: needs.plan.outputs.any == 'true'
     strategy:
       fail-fast: false
@@ -376,6 +378,10 @@ jobs:
         timeout-minutes: 60
         run: bash "$TRUSTED/scripts/apple-wall/wall.sh" build "$DEVICE"
 
+      - name: Start the static parity server
+        timeout-minutes: 15
+        uses: ./trusted/.github/actions/parity-server
+
       - name: Start the simulator, sign in and launch
         timeout-minutes: 15
         env:
@@ -421,13 +427,13 @@ jobs:
       # The server no longer hosts the web app: the web reference loads this build (served locally by drivers/web.mjs) against the server API.
       - name: Set up Node for the web build
         if: env.DEVICE == 'tvos' || (env.DEVICE == 'macos' && inputs.suite_args != '')
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
       - name: Set up pnpm for the web build
         if: env.DEVICE == 'tvos' || (env.DEVICE == 'macos' && inputs.suite_args != '')
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4
         with:
           version: 11.13.0
           run_install: false
@@ -543,6 +549,11 @@ jobs:
           echo "::error::capture=${{ steps.capture.outcome }} suite=${{ steps.suite.outcome }}"
           exit 1
 
+      - name: Show the parity server log
+        if: failure()
+        shell: bash
+        run: '[[ -z "${PARITY_SERVER_LOG:-}" ]] || tail -n 200 "$PARITY_SERVER_LOG"'
+
       - name: Join the tailnet (ephemeral, tagged node)
         id: ts
         if: github.event_name == 'workflow_dispatch' && inputs.stream && env.HAVE_TS == 'true'
@@ -559,12 +570,12 @@ jobs:
 
       # Streams showed "A server with the specified hostname could not be found" after the join: look at the resolver.
       # tailscaled leaves MagicDNS as the system resolver even with --accept-dns=false, and it cannot resolve
-      # the public server name, so the simulators lose their server. Put the runner's own resolvers back, then check.
+      # public names. Put the runner's own resolvers back, then check.
       - name: Repair DNS after the join
         if: steps.ts.outcome == 'success'
         continue-on-error: true
         env:
-          SERVER_URL: ${{ env.PARITY_SERVER_URL }}
+          SERVER_URL: https://api.github.com # the chained run is dispatched through it; the parity server is on loopback
         run: |
           host=$(python3 -c 'import os, urllib.parse as u; print(u.urlparse(os.environ["SERVER_URL"]).hostname)')
           check() { dscacheutil -q host -a name "$host" | grep -q ip_address; }

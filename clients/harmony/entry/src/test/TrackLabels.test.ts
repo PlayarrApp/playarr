@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { audioTrackLabel, audioCodecName, channelLayoutLabel, trackLanguageName } from "../main/ets/core/TrackLabels";
+import { activeAudioLabel, activeAudioTrack, audioTrackLabel, audioCodecName, channelLayoutLabel, trackLanguageName } from "../main/ets/core/TrackLabels";
 
 test("dub track reads like the web and Android clients", () => {
   assert.equal(
@@ -64,4 +64,15 @@ test("bare track falls back to server label", () => {
     }),
     "Unknown"
   );
+});
+
+test("the audio button names the selected track, else the first, and is empty without audio", () => {
+  const track = (id: string, language: string) => ({
+    id, stream_index: 1, label: "", language, codec: "aac", codec_label: null, channels: 2, is_default: false,
+  });
+  const tracks = [track("a", "eng"), track("b", "deu")];
+  assert.equal(activeAudioTrack(tracks, "b")?.id, "b");
+  assert.equal(activeAudioTrack(tracks, null)?.id, "a");
+  assert.equal(activeAudioLabel([tracks[0]], null), audioTrackLabel(tracks[0]));
+  assert.equal(activeAudioLabel([], null), "");
 });

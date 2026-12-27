@@ -53,6 +53,19 @@ test("Xbox and Harmony parity workflows do not swallow suite-run.mjs failures wi
   }
 });
 
+test("every hosted capture job runs its own parity server and needs no outside server or secret", () => {
+  for (const [file, platform, scripts] of [["parity-harmony.yml", "windows", ""], ["parity-xbox.yml", "windows", ""], ["parity-apple.yml", "macos", "trusted/"], ["parity-apple-ios.yml", "macos", "trusted/"]]) {
+    const text = readFileSync(join(workflowsDir, file), "utf8");
+    assert.ok(text.includes(`uses: ./.github/workflows/parity-server.yml\n    with:\n      platform: ${platform}\n`), `${file} builds the server for ${platform}`);
+    const start = text.indexOf(`uses: ./${scripts}.github/actions/parity-server\n`);
+    assert.ok(start > 0, `${file} starts the server in the capture job`);
+    const firstUse = text.indexOf("${{ env.PARITY_SERVER_URL }}");
+    assert.ok(firstUse > start, `${file} uses the server only after it started`);
+    // Streaming (parity-apple.yml, opt-in) keeps its tailnet and VNC secrets; no server address, account or fixture is one.
+    assert.doesNotMatch(text, /secrets\.(?!TS_OAUTH_)\w+/, `${file} reads a secret`);
+  }
+});
+
 test("diff.mjs marks screens in calendar-invalid.json as unpinned-invalid and unscored", () => {
   const baseOut = process.env.PLAYARR_PARITY_TEST_OUT;
   assert.ok(baseOut, "PLAYARR_PARITY_TEST_OUT must be set");

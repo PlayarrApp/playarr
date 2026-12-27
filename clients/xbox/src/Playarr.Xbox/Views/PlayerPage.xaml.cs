@@ -167,8 +167,8 @@ namespace Playarr.Xbox.Views
             return false;
         }
 
-        // Control row in D-pad order (audio tracks are chosen in the audio and subtitles panel, so the audio icon is no stop): disabled controls are skipped, as on web (where the mute and fullscreen buttons are not D-pad stops on a TV).
-        private Button[] Row() => new[] { PrevButton, PlayPauseButton, NextButton, SubtitlesButton, QueueButton, QualityButton, InfoButton, DeviceButton }
+        // Control row in D-pad order (as on web, the audio button is the first stop of the right-hand group): disabled controls are skipped, as on web (where the mute and fullscreen buttons are not D-pad stops on a TV).
+        private Button[] Row() => new[] { PrevButton, PlayPauseButton, NextButton, AudioButton, SubtitlesButton, QueueButton, QualityButton, InfoButton, DeviceButton }
             .Where(b => b.IsEnabled && b.Visibility == Visibility.Visible).ToArray();
 
         private static char DirectionOf(Windows.System.VirtualKey key) => key switch
@@ -353,11 +353,11 @@ namespace Playarr.Xbox.Views
             AutomationProperties.SetName(PlayPauseButton, playing ? Lang.T("components.player.controls.pause") : Lang.T("components.player.controls.play"));
             var items = (_parameter?.Previous.Count ?? 0) + 1 + (_parameter?.UpNext.Count ?? 0);
             AutomationProperties.SetName(QueueButton, items == 1 ? Lang.T("components.player.controls.playlistLabelSingular", "count", "1") : Lang.T("components.player.controls.playlistLabelPlural", "count", items.ToString()));
-            var audioCount = info?.AudioTracks.Count ?? 0;
-            AudioButton.IsEnabled = audioCount > 1;
-            AudioButton.Opacity = audioCount > 1 ? 1 : 0.28;
-            var audioName = info?.AudioTracks.FirstOrDefault(t => t.Id == _viewModel!.SelectedAudioTrackId);
-            AutomationProperties.SetName(AudioButton, audioCount > 1 ? Lang.T("components.player.controls.audioButtonLabel", "label", audioName != null ? TrackLabels.AudioTrackLabel(audioName) : Lang.T("pages.workDetail.automatic")) : Lang.T("components.player.controls.audioButtonLabel", "label", Lang.T("components.player.controls.unavailable")));
+            // As on web: a single track still opens the menu, so the D-pad order stays the same.
+            var audio = info == null ? null : TrackLabels.ActiveAudioTrack(info.AudioTracks, _viewModel!.SelectedAudioTrackId);
+            AudioButton.IsEnabled = audio != null;
+            AudioButton.Opacity = audio != null ? 1 : 0.28;
+            AutomationProperties.SetName(AudioButton, Lang.T("components.player.controls.audioButtonLabel", "label", audio != null ? TrackLabels.AudioTrackLabel(audio) : Lang.T("components.player.controls.unavailable")));
             var subtitle = info?.SubtitleTracks.FirstOrDefault(t => t.Id == _viewModel!.SelectedSubtitleTrackId);
             AutomationProperties.SetName(SubtitlesButton, Lang.T("components.player.controls.subtitlesButtonLabel", "label", subtitle == null ? Lang.T("components.player.controls.off") : subtitle.Label ?? subtitle.Language ?? subtitle.Id));
         }

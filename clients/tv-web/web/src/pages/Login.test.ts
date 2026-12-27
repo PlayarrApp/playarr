@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { ApiError } from "@playarr-tv/api-client";
 import { describe, expect, it } from "vitest";
+import { loginErrorMessage } from "./Login";
 
 describe("Login QR option", () => {
   it("opens a clean brokered QR route with no server query string", () => {
@@ -48,3 +50,15 @@ describe("Login QR option", () => {
 function sourceManualNavigation(): string {
   return readFileSync(new URL("./Login.tsx", import.meta.url), "utf8");
 }
+
+describe("loginErrorMessage", () => {
+  const message = (status: number, body: unknown) =>
+    loginErrorMessage(new ApiError(status, "", body), false, false, (key) => key);
+
+  it("asks for a newer package when the version gate refuses the build, not for another password", () => {
+    expect(message(426, { error: "client_upgrade_required", minimum_version: "9.0.0" })).toBe(
+      "components.updateToast.packageUpdateRequired"
+    );
+    expect(message(401, {})).toBe("pages.login.errorGeneric");
+  });
+});

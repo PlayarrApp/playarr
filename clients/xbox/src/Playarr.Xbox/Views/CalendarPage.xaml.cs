@@ -367,16 +367,10 @@ namespace Playarr.Xbox.Views
 
         private UIElement Month(DateTime start, DateTime end, Dictionary<DateTime, List<CalendarEntry>> byDay)
         {
-            // Web month grid: 7 columns of 237.59 x 151.28 px from (153.59, 204.78), day names centred above, a "Month Year" line over it.
+            // Web month grid: 7 columns of 237.59 x 151.28 px from (153.59, 204.78), day names centred above. The header pill names the month.
             const double left = 153.59, top = 204.78, colWidth = 237.59, rowHeight = 151.28;
             var weeks = (int)((end - start).TotalDays + 1) / 7;
             var canvas = new Canvas();
-            var status = Ui.Text(_anchor.ToString("MMMM yyyy", Uk), 19.2, FontWeights.Normal, "PlayarrInk");
-            status.LineHeight = 26;
-            status.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-            Canvas.SetLeft(status, left);
-            Canvas.SetTop(status, 163);
-            canvas.Children.Add(status);
             for (var c = 0; c < 7; c++)
             {
                 var header = Ui.Text(start.AddDays(c).ToString("ddd", Uk).ToUpperInvariant(), 12, FontWeights.Normal, "PlayarrInkMuted");

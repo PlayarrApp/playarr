@@ -180,7 +180,7 @@ import type {
 } from '../core/Cast.ts';
 import { chromeMounted, resolveBack, resolveMinimise } from '../core/PlayerStage.ts';
 import { resolveDurationMs, reportedPositionMs, clampSeekTargetMs, resumeStartMs } from '../core/PlaybackMath.ts';
-import { audioTrackLabel } from '../core/TrackLabels.ts';
+import { activeAudioLabel, audioTrackLabel } from '../core/TrackLabels.ts';
 import type { PlaybackInfoResponse, QualityOption, SubtitleTrack } from '../core/Types/Playback.ts';
 import type { Work } from '../core/Types/Work.ts';
 import {
@@ -344,6 +344,8 @@ struct Player {
   @State private tracksOpen: boolean = false;
   /** Whether the negotiated file has anything to choose in the CC drawer (a subtitle track, or more than one audio track). */
   @State private hasTracks: boolean = false;
+  /** The active audio track's label; empty while the title has no audio track. */
+  @State private audioLabel: string = '';
   @State private selectedSubtitleId: string = '';
   /** The quality drawer is open; `qualityLabel` is the negotiated quality's name ('' while there is nothing to choose). */
   @State private qualityOpen: boolean = false;
@@ -483,6 +485,7 @@ struct Player {
     this.userSubtitleChoice = session.userSubtitleChoice;
     this.userAudioStreamIndex = session.userAudioStreamIndex;
     this.hasTracks = session.hasTracks;
+    this.audioLabel = this.currentInfo !== null ? activeAudioLabel(this.currentInfo.audio_tracks, session.selectedAudioId) : '';
     this.qualityLabel = session.qualityLabel;
     this.upNext = session.upNext.slice();
     this.history = session.history.slice();
@@ -913,7 +916,8 @@ struct Player {
     this.reporter = reporter;
 
     // what the negotiation says about the stream is shown as soon as it is known, not after the engine has attached the source
-    this.hasTracks = info.subtitle_tracks.length > 0 || info.audio_tracks.length > 1;
+    this.hasTracks = info.subtitle_tracks.length > 0 || info.audio_tracks.length > 0;
+    this.audioLabel = activeAudioLabel(info.audio_tracks, info.selected_audio_track_id);
     this.qualityLabel = qualityLabelOf(info);
     await this.controller.attachSource(info, options.startPositionMs);
     if (this.muted) {
@@ -960,7 +964,8 @@ struct Player {
 
   private async attachDefaultSubtitleIfNamed(info: PlaybackInfoResponse): Promise<void> {
     // A track the server already chose wins; otherwise the saved default (web `selectDefaultSubtitleTrackId`).
-    this.hasTracks = info.subtitle_tracks.length > 0 || info.audio_tracks.length > 1;
+    this.hasTracks = info.subtitle_tracks.length > 0 || info.audio_tracks.length > 0;
+    this.audioLabel = activeAudioLabel(info.audio_tracks, info.selected_audio_track_id);
     this.qualityLabel = qualityLabelOf(info);
     this.selectedAudioId = info.selected_audio_track_id !== null ? info.selected_audio_track_id : '';
     // The viewer's own pick wins over the server's choice and the saved default.
@@ -1840,6 +1845,7 @@ struct Player {
               this.toggleMute();
             },
             hasTracks: this.hasTracks,
+            audioLabel: this.audioLabel,
             onOpenTracks: () => {
               this.tracksOpen = true;
             },

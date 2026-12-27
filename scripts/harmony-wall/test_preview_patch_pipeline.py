@@ -36,7 +36,10 @@ class PreviewPatchPipelineTests(unittest.TestCase):
                 index = self.run_pipeline(device)
                 self.assertEqual(index.count(".navDestination(this.previewRoutes)"), 1)
                 self.assertIn("this.startPreviewRoutePoll();", index)
-                self.assertNotIn("Alignment.BottomEnd", index)
+                # The root Stack is the fixed stage, so its bottom-end alignment places the mini-player on the stage and cannot
+                # move the stage from its offset.
+                width = 1920 if device == "tv" else 360
+                self.assertRegex(index, r"\n    \.width\(%d\)\n    \.height\(\d+\)\n    \.margin\([^\n]+\n    \.clip\(false\)\n  }\n}" % width)
 
 
 if __name__ == "__main__":

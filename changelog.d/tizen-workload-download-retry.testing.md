@@ -1,0 +1,1 @@
+- The Tizen workload download in CI and release builds now retries when the host returns a temporary error.

@@ -59,5 +59,29 @@ namespace Playarr.Core.Tests
             });
             Assert.Empty(offenders);
         }
+
+        /// <summary>A ScrollViewer clips inside its own Padding, so focus room for one must go on its content.</summary>
+        [Fact]
+        public void FocusRoomOfAScrollViewerGoesOnItsContent()
+        {
+            var src = File.ReadAllText(Path.Combine(ViewsDir(), "CardFocus.cs"));
+            Assert.Contains("list is ScrollViewer { Content: FrameworkElement content }", src);
+            Assert.Contains("content.Margin = new Thickness(content.Margin.Left + left", src);
+        }
+
+        /// <summary>The drawer title keeps clear of the close button, and the month grid draws no title over its day names.</summary>
+        [Fact]
+        public void TitlesDoNotOverlapTheirNeighbours()
+        {
+            Assert.Contains("new Thickness(0, 6, CloseWidth + CloseGap, 0)", File.ReadAllText(Path.Combine(ViewsDir(), "Drawer.cs")));
+            Assert.DoesNotContain("\"MMMM yyyy\"", Source("CalendarPage")); // a full date such as "d MMMM yyyy" is fine
+        }
+
+        /// <summary>Web's D-pad row stops on the audio button between Next and Subtitles.</summary>
+        [Fact]
+        public void PlayerRowStopsOnTheAudioButton()
+        {
+            Assert.Contains("NextButton, AudioButton, SubtitlesButton, QueueButton", Source("PlayerPage"));
+        }
     }
 }

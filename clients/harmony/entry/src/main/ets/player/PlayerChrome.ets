@@ -322,13 +322,14 @@ struct PlayPauseGlyph {
 @Component
 struct ChromeButton {
   label: string = '';
-  /** The control's accessible name (it is a button), empty for none. */
-  nodeName: string = '';
+  /** The control's accessible name (it is a button), empty for none. A `@Prop`, like `isPlaying` and `active`: a plain field keeps
+   * the value the button was created with, and the track list and the play state arrive later. */
+  @Prop nodeName: string = '';
   buttonWidth: number = 44;
   buttonHeight: number = 44;
   fontSize: number = BUTTON_LABEL_FONT_SIZE;
   showGlyph: boolean = false;
-  isPlaying: boolean = false;
+  @Prop isPlaying: boolean = false;
   glyphSize: number = 24;
 
   /** Plain (non-reactive) callback fields -- functions are not observable
@@ -336,7 +337,7 @@ struct ChromeButton {
    * design system (e.g. `design/components/PosterCard.ets#onSelect`). */
   /** Web TV player: a round button with a hairline ring (the play button's ring is heavier). */
   /** False draws the button dimmed and takes it out of focus (web's disabled previous and next). */
-  active: boolean = true;
+  @Prop active: boolean = true;
   circle: boolean = false;
   ringWidth: number = 1;
   /** Phone: web's lighter circle fill and ring, and an icon in place of a text label. */
@@ -441,6 +442,8 @@ export struct PlayerChrome {
   onMinimise: () => void = () => {};
   /** Subtitles and audio: the CC button (TV) shows only when the file has something to choose. */
   @Prop hasTracks: boolean = false;
+  /** The active audio track's label; empty disables the audio button (web: "Audio: Unavailable"). */
+  @Prop audioLabel: string = '';
   onOpenTracks: () => void = () => {};
   /** Quality: the negotiated quality's name on a pill (TV); empty while the server offers no choice. */
   @Prop qualityLabel: string = '';
@@ -615,6 +618,32 @@ export struct PlayerChrome {
     })
   }
 
+  /** The audio button, as on web: it names the active track and opens the tracks panel, also with a single track. It reads
+   * `audioLabel` itself, because a value passed to a @Builder does not refresh. */
+  @Builder
+  private audioButton(iconSize: number, size: number): void {
+    ChromeButton({
+      label: '',
+      icon: $r('app.media.player_audio'),
+      iconSize: iconSize,
+      nodeName: this.audioLabel.length > 0 ? 'Audio: ' + this.audioLabel : 'Audio: Unavailable',
+      circle: true,
+      fillAlpha: 0,
+      ringAlpha: 0,
+      active: this.audioLabel.length > 0,
+      buttonWidth: size,
+      buttonHeight: size,
+      onActivate: (): void => {
+        if (this.audioLabel.length > 0) {
+          this.onOpenTracks();
+        }
+      },
+      notifyFocusChanged: ((focused: boolean): void => {
+        this.setChildFocused(focused);
+      }),
+    })
+  }
+
   /** Previous / next as web draws them: a bar and a triangle in the 64 px slot, dimmed while there is nothing to skip to. */
   @Builder
   private tvSkip(previous: boolean, active: boolean, onTap: () => void): void {
@@ -773,8 +802,7 @@ export struct PlayerChrome {
               })
           }
           Blank()
-          // web: the audio-track button is disabled (opacity .28) with no alternative track, named "Audio: Unavailable"
-          this.tvIcon($r('app.media.player_audio'), (): void => {}, false, 'Audio: Unavailable')
+          this.audioButton(tv(20), tv(TV_SEEK_SIZE))
           this.tvIcon($r('app.media.player_subtitles'), (): void => { if (this.hasTracks) { this.onOpenTracks(); } }, true, 'Subtitles: Off')
           this.tvIcon($r('app.media.player_queue'), (): void => {}, true, 'Playlist: 1 item')
           if (this.qualityLabel.length > 0) {
@@ -922,11 +950,15 @@ export struct PlayerChrome {
         .position({ x: 66, y: 674 })
       this.phoneSkip(false, this.canNext, this.onNext, 112, 674)
       this.phoneButton('Mute', $r('app.media.player_volume'), 20, this.onToggleMute, false, 158, 674)
-      this.phoneButton('Audio: Unavailable', $r('app.media.player_audio'), 20, (): void => {}, false, 204, 674, true) // web: the audio button is disabled (opacity .28) with no alternative track
+      Column() {
+        this.audioButton(20, 44)
+      }
+      .position({ x: 204, y: 674 })
       this.phoneButton('Subtitles: Off', $r('app.media.player_subtitles'), 20, this.onOpenTracks, false, 250, 674)
       this.phoneButton('Playlist: 1 item', $r('app.media.player_queue'), 20, (): void => {}, false, 296, 674)
       // web phone: the button is 44 wide with no padding; its content (a 22 wide HD glyph, 8.8 gap, the label at its widest word) is wider
-      // and overflows centred, the label wrapping to one word a line
+      // and overflows centred, the label wrapping to one word a line. ArkUI breaks inside a word that is wider than its box, so the
+      // label is a little wider than the web's 40.31 ("Original" on one line)
       Stack({ alignContent: Alignment.Center }) {
         Row({ space: 8.8 }) {
           Text('HD').fontFamily(nunitoAt(700, 7.68)).fontSize(7.68).lineHeight(webLineHeight(7.68)).halfLeading(true).fontWeight(FontWeight.Bold)
@@ -934,9 +966,9 @@ export struct PlayerChrome {
             .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(22).textAlign(TextAlign.Center)
           Text(this.qualityLabel).fontFamily(nunitoAt(700, 10.56)).fontSize(10.56).lineHeight(webLineHeight(10.56)).halfLeading(true).fontWeight(FontWeight.Bold)
             .letterSpacing(0.1056) // web: .player-quality-button letter-spacing 0.01em
-            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(40.31).maxLines(3).textAlign(TextAlign.Center)
+            .fontColor(toResourceColor(CHROME_TEXT_PRIMARY)).width(44).maxLines(3).textAlign(TextAlign.Center)
         }
-        .width(71.11)
+        .width(74.8)
       }
       .width(44)
       .height(44)

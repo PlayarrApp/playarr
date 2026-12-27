@@ -148,7 +148,7 @@ namespace Playarr.Xbox.Views
         /// <summary>
         /// A <c>parity.do</c> file holding <c>verb</c> or <c>verb:argument</c> reaches a screen the design-report capture cannot click to:
         /// <c>section:N</c> opens Settings section N (0-based), <c>search:text</c> types the Search query, <c>signout</c> signs out from Settings,
-        /// <c>manual</c> toggles manual sign-in on the sign-in page, <c>addprofile</c> opens the Profiles add-profile confirmation.
+        /// <c>manual</c> toggles manual sign-in on the sign-in page, <c>connect:address</c> pairs with that server from there, <c>addprofile</c> opens the Profiles add-profile confirmation.
         /// </summary>
         private static void UiRequested(Frame frame, string folder)
         {
@@ -178,6 +178,9 @@ namespace Playarr.Xbox.Views
                         break;
                     case "manual" when frame.Content is LoginPage login:
                         login.ToggleManualForTest();
+                        break;
+                    case "connect" when frame.Content is LoginPage signIn:
+                        signIn.ConnectForTest(argument);
                         break;
                     case "addprofile" when frame.Content is ProfilesPage profiles:
                         profiles.AddProfileForTest();

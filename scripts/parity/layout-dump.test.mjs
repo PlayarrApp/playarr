@@ -339,3 +339,10 @@ test("a colour-only layer equal to the composite already under it adds no paint;
   assert.deepEqual(boxes, ["0:0:#1b181b", "0:220:#334455", "0:260:#1b181b"]);
   assert.equal(d.elements.filter((e) => e.text === "child").length, 1);
 });
+
+test("a refused export is told apart from a broken one", async () => {
+  const { refusalOf } = await import("./layout-dump.mjs");
+  assert.equal(refusalOf(new Error("page.evaluate: Error: the value of an input or textarea is not measurable (input): render it as real text")), "the value of an input or textarea is not measurable (input)");
+  assert.equal(refusalOf(new Error("text cut by text-overflow: ellipsis or -webkit-line-clamp is not measurable (p.title): render the truncated string as real text")), "text cut by text-overflow: ellipsis or -webkit-line-clamp is not measurable (p.title)");
+  assert.equal(refusalOf(new Error("page.evaluate: Target closed")), undefined);
+});

@@ -27,4 +27,13 @@ final class TVPageChromeSourceGuardTests: XCTestCase {
         let offenders = try sources().filter { $0.text.contains("TVBackButtonStyle(") && $0.name != "TVRootView.swift" }.map(\.name)
         XCTAssertEqual(offenders, [], "page Back is drawn by TVPageHeader; TVBackButtonStyle is for the pre-auth chrome only")
     }
+
+    /// U+25B6 has an emoji form: a drawn play arrow needs the text-style selector, or tvOS shows a coloured tile.
+    func testDrawnPlayArrowsUseTheTextStyle() throws {
+        let unmarked = try NSRegularExpression(pattern: #"(Text\(|glyph: )"\\u\{25B6\}(?!\\u\{FE0E\})"#)
+        let offenders = try sources().filter { source in
+            unmarked.firstMatch(in: source.text, range: NSRange(source.text.startIndex..., in: source.text)) != nil
+        }.map(\.name)
+        XCTAssertEqual(offenders, [], "append \\u{FE0E} to a play arrow that is drawn as text")
+    }
 }

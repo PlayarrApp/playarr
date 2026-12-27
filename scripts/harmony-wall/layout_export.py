@@ -24,8 +24,9 @@ class ExportError(Exception):
 
 
 def shown(text):
-    """The text as displayed: variation selectors only choose a glyph style, they are not drawn."""
-    return str(text).replace("\ufe0e", "").replace("\ufe0f", "")
+    """The text as web writes it: variation selectors only choose a glyph style, they are not drawn, and the app draws web's U+25B6
+    play arrow as U+25BA, the same triangle without an emoji form (design/Typography.ets)."""
+    return str(text).replace("\ufe0e", "").replace("\ufe0f", "").replace("\u25ba", "\u25b6")
 
 
 def num(value, default=None):
