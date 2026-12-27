@@ -1369,6 +1369,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- CI: align the Android Google Play upload workflow and publisher script default track from `alpha` to `internal` (`mo-dafjkq`).
 - Android phone and tablet design report capture drivers for every screen (dark and light), with a playlist fixture seed.
 - Android TV design report capture script (design-capture.mjs) now covers every TV screen and state in both themes: search results, keyboard, playlists, player, settings pages and more.
 - Fire TV (Vega) screens take every page, hero, card grid and alphabet rail length from the web CSS through one shared 1/64 px length rule, and the player D-pad reference uses the same user agent and capability profile as the layout reference.
