@@ -40,7 +40,7 @@ and Sailfish are not built (see Variants below). All Ubuntu jobs use `ubuntu-24.
 | macOS | inline | `playarr-macos-<version>-unsigned.zip` (no Developer ID yet) |
 | Stores | inline (`stores`) | Roku, Samsung, LG, Huawei AppGallery, Microsoft Partner Center, Amazon Appstore: one job each that logs "store pending: no account yet (board 59.x)" and succeeds. When a store is wired, add its `release-<store>` environment, credential secret and upload step together. Skipped in a dry run |
 | GitHub Release | inline | release `v<version>` with every package above, `clients.json`, a combined `SHA256SUMS` and `playarr-<version>-CHANGELOG.md` |
-| Google Play | `android-play-internal.yml` | closed-testing (alpha) track, after the release exists |
+| Google Play | `android-play-internal.yml` | internal-testing (`internal`) track, after the release exists |
 | TestFlight | `ios-release.yml` | iOS and tvOS builds, after the release exists; then each build is added to the external TestFlight groups (below) |
 | Summary | inline | per-platform result table in the run summary |
 
@@ -66,7 +66,7 @@ Change a minimum OS in the JSON file only; `node --test scripts/release/` checks
 | Fire TV (Vega OS 1.2) | pending | the Vega SDK needs an Amazon developer account and Docker |
 | Fire OS / Android TV | download | `playarr-android-<version>.apk` |
 | Android phone and tablet | download | `playarr-android-<version>.apk` |
-| Android (Google Play) | store | closed testing |
+| Android (Google Play) | store | internal testing |
 | iOS, iPadOS, Apple TV | testflight | TestFlight |
 | macOS 14 | download | `playarr-macos-<version>-unsigned.zip` |
 | Xbox | download | `playarr-xbox-<version>-x64-unsigned.msix` |

@@ -37,7 +37,7 @@
 # then creates ONE GitHub Release `v<version>` with every artefact, a combined SHA256SUMS and notes
 # a short summary body with the full changelog attached, and only then publishes to the stores:
 #
-#   play      android-play-internal.yml   Google Play closed testing (alpha)
+#   play      android-play-internal.yml   Google Play internal testing (internal)
 #   apple     ios-release.yml             iOS and tvOS to TestFlight
 #   web       web-ci.yml                  playarr.app (Cloudflare Worker) from the release commit;
 #                                         a failed deploy fails the release, the summary reports the version
@@ -548,7 +548,7 @@ jobs:
             echo "|---|---|"
             echo "| Playarr Server | \`ghcr.io/$owner/playarr:$VERSION\` (\`${SERVER_DIGEST}\`), Linux tarballs below, https://playarr.app/clients/server |"
             echo "| Regional server image | \`ghcr.io/$owner/playarr:${GITHUB_SHA:0:8}\` |"
-            echo "| Android | \`playarr-android-$VERSION.apk\` and \`playarr-android.apk\` (sideload), Google Play closed testing |"
+            echo "| Android | \`playarr-android-$VERSION.apk\` and \`playarr-android.apk\` (sideload), Google Play internal testing |"
             echo "| iOS and tvOS | TestFlight |"
             echo "| LG webOS | \`playarr-lg-webos-$VERSION.ipk\` |"
             echo "| Samsung Tizen | \`playarr-samsung-tizen-web-$VERSION-unsigned.zip\` (sign with your Samsung certificate profile) |"
@@ -590,7 +590,7 @@ jobs:
           echo "url=$(gh release view "$TAG" --json url -q .url)" >> "$GITHUB_OUTPUT"
 
   play:
-    name: Google Play closed testing
+    name: Google Play internal testing
     needs: [prepare, release]
     if: always() && needs.release.result == 'success'
     uses: ./.github/workflows/android-play-internal.yml
@@ -692,7 +692,7 @@ jobs:
             echo "| Server | $(mark "$(result server)") | GitHub Release tarballs, \`ghcr.io/$owner/playarr:$VERSION\` | required |"
             echo "| Regional image | $(mark "$(result regional)") | \`ghcr.io/$owner/playarr:${GITHUB_SHA:0:8}\` | |"
             echo "| Android APK | $(mark "$(result android)") | GitHub Release, playarr.app/downloads/android | versionCode $ANDROID_CODE; required |"
-            echo "| Google Play | $(mark "$(result play)") | closed testing (alpha) | versionCode $PLAY_CODE |"
+            echo "| Google Play | $(mark "$(result play)") | internal testing (internal) | versionCode $PLAY_CODE |"
             echo "| iOS and tvOS | $(mark "$(result apple)") | TestFlight | build $APPLE_BUILD |"
             echo "| webOS and Tizen | $(mark "$(result tv)") | GitHub Release | Tizen is unsigned (no Samsung certificate in CI) |"
             echo "| Roku | $(mark "$(result roku)") | GitHub Release | sideload zip |"
