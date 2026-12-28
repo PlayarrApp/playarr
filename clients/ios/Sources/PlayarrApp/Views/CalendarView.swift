@@ -362,6 +362,11 @@ struct CalendarView: View {
         }
     }
 
+    private var todayChipLabel: String {
+        let label = localization.t("pages.calendar.today", fallback: "Today")
+        return localization.resolvedLanguage == .en ? label.uppercased(with: calendarLocale) : label
+    }
+
     private var screenWidth: CGFloat { UIScreen.main.bounds.width }
 
     /// Web mobile agenda: day headings and release cards under the toolbar (page coordinates from the web layout dump).
@@ -372,7 +377,7 @@ struct CalendarView: View {
                     HStack(spacing: 10) {
                         WMText(formatGroupDate(CalendarDays.displayDate(group.day) ?? Date()), 14.4, 640, color: WM.inkSoft, lh: localization.resolvedLanguage.needsTallLineHeight ? 26 : 22)
                         if group.day == viewModel.today {
-                            WMText("TODAY", 10.4, 700, color: WM.inkSoft, lh: 15.6, ls: 1.5)
+                            WMText(todayChipLabel, 10.4, 700, color: WM.inkSoft, lh: 15.6, ls: 1.5)
                                 .fixedSize()
                                 .padding(.horizontal, 8.1)
                                 .frame(height: 21)
@@ -503,7 +508,7 @@ struct CalendarView: View {
                         HStack(spacing: 10) {
                             WMText(formatGroupDate(CalendarDays.displayDate(group.day) ?? Date()), 15.5, 560, color: WM.inkSoft, lh: localization.resolvedLanguage.needsTallLineHeight ? 26 : 22)
                             if group.day == viewModel.today {
-                                WMText("TODAY", 10.4, 700, color: WM.inkSoft, lh: 15.6, ls: 1.5)
+                                WMText(todayChipLabel, 10.4, 700, color: WM.inkSoft, lh: 15.6, ls: 1.5)
                                     .fixedSize()
                                     .padding(.horizontal, 8.1)
                                     .frame(height: 21)
@@ -759,7 +764,7 @@ struct CalendarView: View {
                                     .font(.custom("Avenir Next", fixedSize: 14.4).weight(.semibold))
                                     .foregroundStyle(PlayarrStyle.ink)
                                 if group.day == viewModel.today {
-                                    WMText("TODAY", 10.4, 700, color: WM.inkSoft, lh: 15.6, ls: 1.5)
+                                    WMText(todayChipLabel, 10.4, 700, color: WM.inkSoft, lh: 15.6, ls: 1.5)
                                         .fixedSize()
                                         .padding(.horizontal, phone ? 8.1 : 12)
                                         .frame(height: 21)

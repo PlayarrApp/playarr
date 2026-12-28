@@ -88,7 +88,7 @@ struct EndOfPlaybackView: View {
 
                 if controller.nextEntry != nil {
                     Button { controller.playNow() } label: {
-                        Label(localization.t("components.player.endScreen.playNow", fallback: "Play next"), systemImage: "forward.fill").frame(minHeight: 44)
+                        Label(playNextLabel, systemImage: "forward.fill").frame(minHeight: 44)
                     }
                     .parityButtonStyle(.bordered)
                     .tint(.white)
@@ -97,6 +97,14 @@ struct EndOfPlaybackView: View {
                 backButton
             }
             .padding(.top, 6)
+        }
+    }
+
+    private var playNextLabel: String {
+        switch localization.resolvedLanguage {
+        case .en: "Play next"
+        case .th: "เล่นต่อไป"
+        case .ja: "次を再生"
         }
     }
 
@@ -120,7 +128,7 @@ struct EndOfPlaybackView: View {
 
             actionRow {
                 Button { controller.playNow() } label: {
-                    Label(localization.t("components.player.endScreen.playNow", fallback: "Play next"), systemImage: "play.fill").frame(minWidth: 96, minHeight: 44)
+                    Label(localization.t("components.player.endScreen.playNow", fallback: "Play now"), systemImage: "play.fill").frame(minWidth: 96, minHeight: 44)
                 }
                 .parityButtonStyle(PlayarrPrimaryButtonStyle())
 
