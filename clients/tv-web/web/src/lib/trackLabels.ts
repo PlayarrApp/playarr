@@ -58,8 +58,6 @@ export function trackTitle(
   const normalised = title.toLowerCase();
   const code = languageCode?.trim().toLowerCase();
   if (normalised === code) return undefined;
-  // An untitled track's server label is "<code> · <codec> <layout>" ("eng · AAC 1.0"), and every part of it is shown already.
-  if (code && normalised.startsWith(`${code}${SEPARATOR}`)) return undefined;
   if (languageName && normalised.includes(languageName.toLowerCase())) return undefined;
   // The server's own fallbacks ("Audio 2", "Subtitles 3") say nothing.
   if (/^(audio|subtitles?)\s*\d+$/.test(normalised)) return undefined;
@@ -101,6 +99,24 @@ export function channelLayoutLabel(
   }
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * An untitled audio track's label is composed by the server: "eng · AAC 1.0", or "AAC 1.0" without a language.
+ * Every part of it is shown already. Only that exact shape counts, so a real title such as "eng · Commentary" is kept.
+ */
+export function isComposedAudioLabel(track: AudioTrackLabelInput): boolean {
+  const codec = track.codec?.trim();
+  if (!codec) return false;
+  const code = track.language?.trim() ?? "";
+  const prefix = `${code}${SEPARATOR}`;
+  const raw = track.label.trim();
+  const detail = code && raw.toLowerCase().startsWith(prefix.toLowerCase()) ? raw.slice(prefix.length) : raw;
+  return new RegExp(`^${escapeRegExp(codec)}( \\d+(\\.\\d+)+)?$`, "i").test(detail);
+}
+
 export function audioTrackLabel(
   track: AudioTrackLabelInput,
   locale: string,
@@ -109,7 +125,7 @@ export function audioTrackLabel(
   const language = trackLanguageName(track.language, locale);
   const parts = [
     language,
-    trackTitle(track.label, track.language, language),
+    isComposedAudioLabel(track) ? undefined : trackTitle(track.label, track.language, language),
     track.codec?.trim() || undefined,
     channelLayoutLabel(track.channelsCount, words),
   ].filter((part): part is string => Boolean(part));

@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { activeAudioLabel, activeAudioTrack, audioTrackLabel, audioCodecName, channelLayoutLabel, trackLanguageName } from "../main/ets/core/TrackLabels";
+import { activeAudioLabel, activeAudioTrack, audioTrackLabel, audioCodecName, channelLayoutLabel, trackLanguageName, trackTitle } from "../main/ets/core/TrackLabels";
 
 test("dub track reads like the web and Android clients", () => {
   assert.equal(
@@ -64,6 +64,62 @@ test("bare track falls back to server label", () => {
     }),
     "Unknown"
   );
+});
+
+test("the server's composed label of an untitled audio track is not repeated", () => {
+  assert.equal(
+    audioTrackLabel({
+      id: "untitled-20",
+      stream_index: 1,
+      label: "eng · AAC 2.0",
+      language: "eng",
+      codec: "aac",
+      codec_label: "AAC",
+      channels: 2,
+      is_default: false,
+    }),
+    "English · AAC · Stereo"
+  );
+  assert.equal(
+    audioTrackLabel({
+      id: "untitled-nolang",
+      stream_index: 2,
+      label: "AAC 1.0",
+      language: null,
+      codec: "aac",
+      codec_label: "AAC",
+      channels: 1,
+      is_default: false,
+    }),
+    "AAC · Mono"
+  );
+  assert.equal(
+    audioTrackLabel({
+      id: "commentary",
+      stream_index: 3,
+      label: "eng · Commentary",
+      language: "eng",
+      codec: "aac",
+      codec_label: "AAC",
+      channels: 2,
+      is_default: false,
+    }),
+    "English · eng · Commentary · AAC · Stereo"
+  );
+  assert.equal(
+    audioTrackLabel({
+      id: "normal",
+      stream_index: 4,
+      label: "Commentary",
+      language: "eng",
+      codec: "ac3",
+      codec_label: null,
+      channels: 2,
+      is_default: false,
+    }),
+    "English · Commentary · AC3 · Stereo"
+  );
+  assert.equal(trackTitle("eng · SDH", "eng", "English"), "eng · SDH");
 });
 
 test("the audio button names the selected track, else the first, and is empty without audio", () => {

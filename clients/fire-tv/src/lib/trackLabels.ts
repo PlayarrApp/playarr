@@ -31,7 +31,7 @@ function languageName(code: string | null | undefined): string | undefined {
   return LANGUAGE_NAMES[canonical] ?? trimmed;
 }
 
-function trackTitle(label: string, code: string | null | undefined, name: string | undefined): string | undefined {
+export function trackTitle(label: string, code: string | null | undefined, name: string | undefined): string | undefined {
   const title = label.trim();
   if (!title) return undefined;
   const normalised = title.toLowerCase();
@@ -89,8 +89,26 @@ export function audioCodecName(codec: string | null | undefined): string | undef
   }
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * An untitled audio track's label is composed by the server: "eng · AAC 1.0", or "AAC 1.0" without a language.
+ * Every part of it is shown already. Only that exact shape counts, so a real title such as "eng · Commentary" is kept.
+ */
+export function isComposedAudioLabel(track: AudioTrackLabelInput): boolean {
+  const codec = track.codec?.trim();
+  if (!codec) return false;
+  const code = track.language?.trim() ?? '';
+  const prefix = `${code}${SEPARATOR}`;
+  const raw = track.label.trim();
+  const detail = code && raw.toLowerCase().startsWith(prefix.toLowerCase()) ? raw.slice(prefix.length) : raw;
+  return new RegExp(`^${escapeRegExp(codec)}( \\d+(\\.\\d+)+)?$`, 'i').test(detail);
+}
+
 export function audioTrackLabel(track: AudioTrackLabelInput): string {
   const name = languageName(track.language);
-  const parts = [name, trackTitle(track.label, track.language, name), track.codec?.trim() || undefined, channelLayout(track.channels)].filter((part): part is string => Boolean(part));
+  const parts = [name, isComposedAudioLabel(track) ? undefined : trackTitle(track.label, track.language, name), track.codec?.trim() || undefined, channelLayout(track.channels)].filter((part): part is string => Boolean(part));
   return parts.join(SEPARATOR) || track.label;
 }
