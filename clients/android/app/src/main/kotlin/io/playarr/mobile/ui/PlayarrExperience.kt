@@ -8659,7 +8659,7 @@ private fun SimilarWorksRail(
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ExperienceMusicDetailContent(
+internal fun ExperienceMusicDetailContent(
     detail: WorkDetail,
     children: WorkChildren.Artist,
     progressByMedia: Map<String, WatchProgress>,

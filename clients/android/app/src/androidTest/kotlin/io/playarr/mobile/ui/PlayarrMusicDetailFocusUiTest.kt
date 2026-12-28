@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -50,7 +51,7 @@ class PlayarrMusicDetailFocusUiTest {
             AlbumDetail(
                 album = Album(
                     id = "album-$albumIndex",
-                    workId = "artist-1",
+                    artistWorkId = "artist-1",
                     title = "Sample Album $albumIndex",
                     albumType = AlbumType.entries.first(),
                     releaseDate = null,
