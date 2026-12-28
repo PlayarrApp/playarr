@@ -139,6 +139,12 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.zIndex
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.SkipNext
+import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -2721,6 +2727,37 @@ private fun ExperienceNavHost(
                 },
             ),
         ) { entry ->
+            val currentPlaybackState by playerViewModel.player.state.collectAsState()
+            val activeItem = playbackQueue.currentItem
+            var detailMusicTimeline by remember { mutableStateOf(PlayarrPlayerTimeline()) }
+            LaunchedEffect(activeItem?.mediaFileId, activeItem?.music) {
+                if (activeItem?.music != true) {
+                    detailMusicTimeline = PlayarrPlayerTimeline()
+                    return@LaunchedEffect
+                }
+                while (true) {
+                    detailMusicTimeline = playerViewModel.timelineSnapshot()
+                    delay(500)
+                }
+            }
+            val musicTransport = if (activeItem?.music == true) {
+                MusicInlineTransportState(
+                    activeMediaFileId = activeItem.mediaFileId,
+                    activeTitle = activeItem.displayTitle(LocalPlayarrLanguage.current),
+                    activeAlbumId = activeItem.albumId,
+                    isPlaying = currentPlaybackState.playWhenReady,
+                    positionMs = detailMusicTimeline.positionMs,
+                    durationMs = detailMusicTimeline.durationMs,
+                    canPrevious = playbackQueue.canPrevious,
+                    canNext = playbackQueue.canNext,
+                    onTogglePlayback = playerViewModel::togglePlayback,
+                    onSeekTo = playerViewModel::seekToSourcePosition,
+                    onPrevious = { viewModel.movePlayback(-1) },
+                    onNext = { viewModel.movePlayback(1) },
+                )
+            } else {
+                null
+            }
             ExperienceOnlineGate(isOnline, isTelevision, "experience-detail") {
                 ExperienceDetailScreen(
                     workId = entry.arguments?.getString("workId").orEmpty(),
@@ -2737,6 +2774,7 @@ private fun ExperienceNavHost(
                             navController.navigate("experience-player/${Uri.encode(mediaFileId)}")
                         }
                     },
+                    musicTransport = musicTransport,
                 )
             }
         }
@@ -6377,6 +6415,7 @@ private fun ExperienceDetailScreen(
     onBack: () -> Unit,
     onOpenWork: (String) -> Unit,
     onPlay: (String, List<PlayarrPlaybackQueueItem>, Long?, PlayarrPlaybackLaunchSettings?) -> Unit,
+    musicTransport: MusicInlineTransportState? = null,
     viewModel: ExperienceDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -6462,6 +6501,7 @@ private fun ExperienceDetailScreen(
                             addWorkToPlaylist = true
                         },
                         onDownload = { candidates -> pendingDownloadCandidates = candidates },
+                        musicTransport = musicTransport,
                     )
                 } else if (detail.children == WorkChildren.Movie || detail.children is WorkChildren.Series) {
                     CompositionLocalProvider(LocalResumeAskAgain provides viewModel::askResumeAgain) {
@@ -8624,12 +8664,15 @@ private fun ExperienceMusicDetailContent(
     onPlay: (mediaFileId: String, albumId: String) -> Unit,
     onAddToPlaylist: (trackId: String) -> Unit,
     onDownload: (List<DownloadCandidate>) -> Unit,
+    musicTransport: MusicInlineTransportState? = null,
 ) {
     val language = LocalPlayarrLanguage.current
+    val colors = resolveMusicDetailThemeColors(PlayarrWebTheme.palette)
     ReportDetailSection(detail.work.kind)
     val albums = remember(children) {
         children.albums.filter { album -> album.tracks.any { it.mediaFileId != null } }
     }
+    val artistAlbumIds = remember(albums) { albums.mapTo(hashSetOf()) { it.album.id } }
     val initialSelection = remember(detail.work.id, albums, initialMediaFileId) {
         resolvePlayarrMusicSelection(albums, initialMediaFileId)
     }
@@ -8639,239 +8682,898 @@ private fun ExperienceMusicDetailContent(
     var selectedTrackId by remember(detail.work.id, albums, initialMediaFileId) {
         mutableStateOf(initialSelection?.trackId)
     }
-    val selectedAlbum = albums.firstOrNull { it.album.id == selectedAlbumId } ?: albums.firstOrNull()
-    // Web `MusicDetail`: the selected album carries data-tv-focus-default, so the page opens on it.
-    val albumRowState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val selectedAlbumFocus = remember { FocusRequester() }
-    if (isTelevision && albums.isNotEmpty()) {
-        TvDefaultFocusEffect(detail.work.id) {
-            val index = albums.indexOfFirst { it.album.id == selectedAlbum?.album?.id }.coerceAtLeast(0)
-            albumRowState.scrollToItem(index)
-            withFrameNanos { }
-            runCatching { selectedAlbumFocus.requestFocus() }
-        }
+    val selectedAlbumIndex = remember(albums, selectedAlbumId) {
+        resolveInitialFocusedAlbumIndex(albums.map { it.album.id }, selectedAlbumId).coerceAtLeast(0)
     }
+    val selectedAlbum = albums.getOrNull(selectedAlbumIndex)
     val selectedTracks = selectedAlbum?.tracks?.filter { it.mediaFileId != null }.orEmpty()
     val selectedTrack = selectedTracks.firstOrNull { it.track.id == selectedTrackId } ?: selectedTracks.firstOrNull()
     val posterUrl = remember(detail.work.id) {
         detail.work.images.firstOrNull { it.kind == ImageKind.Poster }?.url
     }
 
-    Box(Modifier.fillMaxSize().background(WebSurface)) {
-        HeroBackdropStack {
-        if (detail.work.images.any { it.kind == ImageKind.Backdrop }) {
-            AuthenticatedArtwork(
-                work = detail.work,
-                kinds = listOf(ImageKind.Backdrop),
-                serverUrl = serverUrl,
-                accessToken = accessToken,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.heroBackdrop(isTelevision, 0.58f, 0.42f),
-                heroStyle = true,
-            )
-        } else if (selectedAlbum != null) {
-            AuthenticatedAlbumArtwork(
-                artistWork = detail.work,
-                albumId = selectedAlbum.album.id,
-                serverUrl = serverUrl,
-                accessToken = accessToken,
-                modifier = Modifier.heroBackdrop(isTelevision, 0.58f, 0.42f),
-                heroStyle = true,
-            )
-        }
-        Box(
-            Modifier.fillMaxSize().heroScrim(isTelevision),
-        )
-        }
-        // The page scrolls under the fixed header: rows stay hidden there, and focus never settles behind it.
-        val headerClear = if (isTelevision) 138.dp else webPhoneInsets().asPaddingValues().calculateTopPadding() + 46.dp
-        val contentTop = if (isTelevision) headerClear + 16.dp else 92.dp
-        val density = LocalDensity.current
-        val pageSpec = remember(density, contentTop) { MinimalBringIntoViewSpec(with(density) { contentTop.toPx() }, with(density) { 118.dp.toPx() }) }
-        val albumSpec = remember { MinimalBringIntoViewSpec(0f) }
-        val pageState = androidx.compose.foundation.lazy.rememberLazyListState()
-        var albumsFocused by remember { mutableStateOf(false) }
-        // Back on the albums, the page returns to its top so the album details above them show again.
-        LaunchedEffect(albumsFocused) {
-            if (isTelevision && albumsFocused) {
-                withFrameNanos { }
-                pageState.animateScrollToItem(0)
+    // Web `MusicDetail`: each album carries a focus target and the selected album carries data-tv-focus-default.
+    val albumFocusRequesters = remember(detail.work.id, albums.map { it.album.id }) {
+        albums.associate { it.album.id to FocusRequester() }
+    }
+    val transportScrubberFocus = remember { FocusRequester() }
+    val transportPlayFocus = remember { FocusRequester() }
+    val firstTrackFocus = remember(selectedAlbum?.album?.id) { FocusRequester() }
+    val artistTransportActive = isArtistTransportActive(artistAlbumIds, musicTransport)
+
+    if (isTelevision && albums.isNotEmpty()) {
+        TvDefaultFocusEffect(detail.work.id) {
+            withFrameNanos { }
+            val targetId = selectedAlbum?.album?.id ?: albums.firstOrNull()?.album?.id
+            if (targetId != null) {
+                runCatching { albumFocusRequesters[targetId]?.requestFocus() }
             }
         }
-        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pageSpec) {
-        LazyColumn(
-            state = pageState,
-            modifier = Modifier.fillMaxSize().maskedUnderHeader(pageState, headerClear),
-            contentPadding = PaddingValues(
-                start = playarrPageMetrics(isTelevision).start,
-                end = if (isTelevision) 64.dp else 16.dp,
-                top = contentTop,
-                bottom = if (isTelevision) 118.dp else 110.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (isTelevision) 24.dp else 16.dp),
-        ) {
-            item {
-                Column(
-                    modifier = Modifier.fillMaxWidth(if (isTelevision) 0.48f else 1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+    }
+
+    val selectAlbumAtIndex: (Int, Boolean) -> Unit = { targetIndex, moveFocus ->
+        val nextAlbum = albums.getOrNull(targetIndex)
+        if (nextAlbum != null) {
+            selectedAlbumId = nextAlbum.album.id
+            selectedTrackId = nextAlbum.tracks.firstOrNull { it.mediaFileId != null }?.track?.id
+            if (moveFocus) {
+                runCatching { albumFocusRequesters[nextAlbum.album.id]?.requestFocus() }
+            }
+        }
+    }
+
+    val playSelectedTrack: () -> Unit = {
+        val album = selectedAlbum
+        val track = selectedTrack ?: selectedTracks.firstOrNull()
+        val mediaFileId = track?.mediaFileId
+        if (album != null && mediaFileId != null) {
+            selectedAlbumId = album.album.id
+            selectedTrackId = track.track.id
+            onPlay(mediaFileId, album.album.id)
+        }
+    }
+
+    val albumDownloads = remember(selectedAlbum, detail.work.id, detail.work.title, posterUrl) {
+        selectedAlbum?.tracks?.mapNotNull { track ->
+            track.mediaFileId?.let {
+                DownloadCandidate(it, detail.work.id, track.track.title, detail.work.title, posterUrl, "track")
+            }
+        }.orEmpty()
+    }
+
+    Box(Modifier.fillMaxSize().background(colors.surface)) {
+        HeroBackdropStack {
+            if (detail.work.images.any { it.kind == ImageKind.Backdrop }) {
+                AuthenticatedArtwork(
+                    work = detail.work,
+                    kinds = listOf(ImageKind.Backdrop),
+                    serverUrl = serverUrl,
+                    accessToken = accessToken,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.heroBackdrop(isTelevision, 0.58f, 0.42f),
+                    heroStyle = true,
+                )
+            } else if (selectedAlbum != null) {
+                AuthenticatedAlbumArtwork(
+                    artistWork = detail.work,
+                    albumId = selectedAlbum.album.id,
+                    serverUrl = serverUrl,
+                    accessToken = accessToken,
+                    modifier = Modifier.heroBackdrop(isTelevision, 0.58f, 0.42f),
+                    heroStyle = true,
+                )
+            }
+            Box(Modifier.fillMaxSize().heroScrim(isTelevision))
+        }
+
+        val headerClear = if (isTelevision) 138.dp else webPhoneInsets().asPaddingValues().calculateTopPadding() + 46.dp
+        val density = LocalDensity.current
+
+        if (albums.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = playarrPageMetrics(isTelevision).start,
+                        end = if (isTelevision) 64.dp else 16.dp,
+                        top = headerClear + 24.dp,
+                    ),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        playarrString(PlayarrString.MusicNoAlbumsTitle),
+                        color = colors.ink,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        playarrString(PlayarrString.MusicNoAlbumsDescription),
+                        color = colors.inkMuted,
+                    )
+                }
+            }
+        } else if (isTelevision) {
+            // TV layout mirrors web MusicDetail.tsx: album details sit in the left column beside the cover flow,
+            // inline transport band, and scrollable track list on the right.
+            val trackListState = androidx.compose.foundation.lazy.rememberLazyListState()
+            val trackSpec = remember(density) {
+                MinimalBringIntoViewSpec(with(density) { 8.dp.toPx() }, with(density) { 64.dp.toPx() })
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = playarrPageMetrics(true).start,
+                        end = 48.dp,
+                        top = headerClear,
+                        bottom = 24.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(0.32f)
+                        .widthIn(max = 440.dp)
+                        .fillMaxHeight()
+                        .padding(top = 54.dp),
                 ) {
-                    Text(
-                        (
-                            selectedAlbum?.album?.albumType?.name?.replace('_', ' ')
-                                ?: detail.work.genres.firstOrNull()
-                                ?: playarrString(PlayarrString.MusicArtist)
-                            ).uppercase(language.locale),
-                        color = WebInkMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                    MusicAlbumDetailsCopy(
+                        detail = detail,
+                        selectedAlbum = selectedAlbum,
+                        selectedTrack = selectedTrack,
+                        trackCount = selectedTracks.size,
+                        colors = colors,
+                        isTelevision = true,
+                        language = language,
                     )
-                    Text(
-                        selectedAlbum?.album?.title ?: detail.work.title,
-                        color = WebInk,
-                        fontSize = if (isTelevision) 46.sp else 32.sp,
-                        fontWeight = FontWeight.Medium,
+                }
+                Column(
+                    modifier = Modifier.weight(0.68f).fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MusicAlbumCoverFlow(
+                        albums = albums,
+                        artist = detail.work,
+                        artistAlbumIds = artistAlbumIds,
+                        selectedIndex = selectedAlbumIndex,
+                        transport = musicTransport,
+                        colors = colors,
+                        serverUrl = serverUrl,
+                        accessToken = accessToken,
+                        isTelevision = true,
+                        albumFocusRequesters = albumFocusRequesters,
+                        onSelectIndex = { nextIndex, moveFocus -> selectAlbumAtIndex(nextIndex, moveFocus) },
+                        onPlayAlbum = { album ->
+                            val firstTrack = album.tracks.firstOrNull { it.mediaFileId != null }
+                            selectedAlbumId = album.album.id
+                            selectedTrackId = firstTrack?.track?.id
+                            firstTrack?.mediaFileId?.let { onPlay(it, album.album.id) }
+                        },
+                        onMoveDown = {
+                            if (artistTransportActive) {
+                                runCatching { transportScrubberFocus.requestFocus() }
+                            } else {
+                                runCatching { transportPlayFocus.requestFocus() }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().height(330.dp),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(detail.work.title, color = WebInkSoft, fontWeight = FontWeight.SemiBold)
-                        selectedAlbum?.album?.releaseDate?.year?.let { Text(it.toString(), color = WebInkMuted) }
-                        if (selectedAlbum != null) {
-                            Text(
-                                playarrString(
-                                    PlayarrString.MusicTrackCount,
-                                    "count" to selectedTracks.size,
-                                    "unit" to playarrString(
-                                        if (selectedTracks.size == 1) PlayarrString.MusicTrackSingular else PlayarrString.MusicTrackPlural,
-                                    ),
-                                ),
-                                color = WebInkMuted,
+                    MusicInlineTransportBand(
+                        selectedAlbum = selectedAlbum,
+                        selectedTrack = selectedTrack,
+                        artistTransportActive = artistTransportActive,
+                        transport = musicTransport,
+                        colors = colors,
+                        isTelevision = true,
+                        canDownload = canDownload,
+                        albumDownloads = albumDownloads,
+                        scrubberFocusRequester = transportScrubberFocus,
+                        playFocusRequester = transportPlayFocus,
+                        onPlaySelected = playSelectedTrack,
+                        onDownloadAlbum = { onDownload(albumDownloads) },
+                        onMoveUp = {
+                            selectedAlbum?.album?.id?.let { id ->
+                                runCatching { albumFocusRequesters[id]?.requestFocus() }
+                            }
+                        },
+                        onMoveDown = {
+                            runCatching { firstTrackFocus.requestFocus() }
+                        },
+                        modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp).align(Alignment.CenterHorizontally),
+                    )
+                    selectedAlbum?.let { album ->
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides trackSpec,
+                        ) {
+                            LazyColumn(
+                                state = trackListState,
+                                modifier = Modifier.fillMaxWidth().weight(1f),
+                                contentPadding = PaddingValues(top = 4.dp, bottom = 52.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                item(key = "album-header-${album.album.id}") {
+                                    MusicTrackListHeader(
+                                        album = album,
+                                        trackCount = selectedTracks.size,
+                                        colors = colors,
+                                        canDownload = canDownload,
+                                        albumDownloads = albumDownloads,
+                                        onDownload = { onDownload(albumDownloads) },
+                                    )
+                                }
+                                itemsIndexed(selectedTracks, key = { _, track -> track.track.id }) { index, track ->
+                                    MusicTrackRow(
+                                        track = track,
+                                        artistWorkId = detail.work.id,
+                                        artistTitle = detail.work.title,
+                                        posterUrl = posterUrl,
+                                        canDownload = canDownload,
+                                        progress = track.mediaFileId?.let(progressByMedia::get),
+                                        selected = track.track.id == selectedTrack?.track?.id,
+                                        colors = colors,
+                                        focusRequester = if (index == 0) firstTrackFocus else null,
+                                        onMoveUp = if (index == 0) {
+                                            { runCatching { transportPlayFocus.requestFocus() } }
+                                        } else {
+                                            null
+                                        },
+                                        onSelect = { selectedTrackId = track.track.id },
+                                        onPlay = {
+                                            selectedTrackId = track.track.id
+                                            track.mediaFileId?.let { onPlay(it, album.album.id) }
+                                        },
+                                        onAddToPlaylist = { onAddToPlaylist(track.track.id) },
+                                        onDownload = { candidate -> onDownload(listOf(candidate)) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Phone layout mirrors web MusicDetail.tsx mobile rules: cover flow first, inline transport band,
+            // album details below the art (so switching albums never moves the art), then the track list.
+            val contentTop = headerClear + 12.dp
+            val pageState = androidx.compose.foundation.lazy.rememberLazyListState()
+            val pageSpec = remember(density, contentTop) {
+                MinimalBringIntoViewSpec(with(density) { contentTop.toPx() }, with(density) { 118.dp.toPx() })
+            }
+            val phoneGutter = 16.dp
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pageSpec,
+            ) {
+                LazyColumn(
+                    state = pageState,
+                    modifier = Modifier.fillMaxSize().maskedUnderHeader(pageState, headerClear),
+                    contentPadding = PaddingValues(top = contentTop, bottom = 110.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    item(key = "cover-flow") {
+                        MusicAlbumCoverFlow(
+                            albums = albums,
+                            artist = detail.work,
+                            artistAlbumIds = artistAlbumIds,
+                            selectedIndex = selectedAlbumIndex,
+                            transport = musicTransport,
+                            colors = colors,
+                            serverUrl = serverUrl,
+                            accessToken = accessToken,
+                            isTelevision = false,
+                            albumFocusRequesters = albumFocusRequesters,
+                            onSelectIndex = { nextIndex, _ -> selectAlbumAtIndex(nextIndex, false) },
+                            onPlayAlbum = { album ->
+                                val firstTrack = album.tracks.firstOrNull { it.mediaFileId != null }
+                                selectedAlbumId = album.album.id
+                                selectedTrackId = firstTrack?.track?.id
+                                firstTrack?.mediaFileId?.let { onPlay(it, album.album.id) }
+                            },
+                            onMoveDown = {
+                                if (artistTransportActive) {
+                                    runCatching { transportScrubberFocus.requestFocus() }
+                                } else {
+                                    runCatching { transportPlayFocus.requestFocus() }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(290.dp),
+                        )
+                    }
+                    item(key = "transport-band") {
+                        MusicInlineTransportBand(
+                            selectedAlbum = selectedAlbum,
+                            selectedTrack = selectedTrack,
+                            artistTransportActive = artistTransportActive,
+                            transport = musicTransport,
+                            colors = colors,
+                            isTelevision = false,
+                            canDownload = canDownload,
+                            albumDownloads = albumDownloads,
+                            scrubberFocusRequester = transportScrubberFocus,
+                            playFocusRequester = transportPlayFocus,
+                            onPlaySelected = playSelectedTrack,
+                            onDownloadAlbum = { onDownload(albumDownloads) },
+                            onMoveUp = null,
+                            onMoveDown = null,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = phoneGutter),
+                        )
+                    }
+                    item(key = "album-details") {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = phoneGutter)) {
+                            MusicAlbumDetailsCopy(
+                                detail = detail,
+                                selectedAlbum = selectedAlbum,
+                                selectedTrack = selectedTrack,
+                                trackCount = selectedTracks.size,
+                                colors = colors,
+                                isTelevision = false,
+                                language = language,
                             )
                         }
                     }
-                    selectedTrack?.let { track ->
+                    selectedAlbum?.let { album ->
+                        item(key = "album-header-${album.album.id}") {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = phoneGutter)) {
+                                MusicTrackListHeader(
+                                    album = album,
+                                    trackCount = selectedTracks.size,
+                                    colors = colors,
+                                    canDownload = canDownload,
+                                    albumDownloads = albumDownloads,
+                                    onDownload = { onDownload(albumDownloads) },
+                                )
+                            }
+                        }
+                        itemsIndexed(selectedTracks, key = { _, track -> track.track.id }) { _, track ->
+                            Box(Modifier.fillMaxWidth().padding(horizontal = phoneGutter)) {
+                                MusicTrackRow(
+                                    track = track,
+                                    artistWorkId = detail.work.id,
+                                    artistTitle = detail.work.title,
+                                    posterUrl = posterUrl,
+                                    canDownload = canDownload,
+                                    progress = track.mediaFileId?.let(progressByMedia::get),
+                                    selected = track.track.id == selectedTrack?.track?.id,
+                                    colors = colors,
+                                    onSelect = { selectedTrackId = track.track.id },
+                                    onPlay = {
+                                        selectedTrackId = track.track.id
+                                        track.mediaFileId?.let { onPlay(it, album.album.id) }
+                                    },
+                                    onAddToPlaylist = { onAddToPlaylist(track.track.id) },
+                                    onDownload = { candidate -> onDownload(listOf(candidate)) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MusicAlbumDetailsCopy(
+    detail: WorkDetail,
+    selectedAlbum: AlbumDetail?,
+    selectedTrack: TrackDetail?,
+    trackCount: Int,
+    colors: MusicDetailThemeColors,
+    isTelevision: Boolean,
+    language: PlayarrLanguageState,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            (
+                selectedAlbum?.album?.albumType?.name?.replace('_', ' ')
+                    ?: detail.work.genres.firstOrNull()
+                    ?: playarrString(PlayarrString.MusicArtist)
+                ).uppercase(language.locale),
+            color = colors.kicker,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            selectedAlbum?.album?.title ?: detail.work.title,
+            color = colors.ink,
+            fontSize = if (isTelevision) 42.sp else 28.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(detail.work.title, color = colors.inkSoft, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            selectedAlbum?.album?.let { album ->
+                val label = album.releaseDate?.year?.toString()
+                    ?: album.albumType.name.replace('_', ' ')
+                Text(label, color = colors.inkMuted, fontSize = 12.sp)
+                Text(
+                    playarrString(
+                        PlayarrString.MusicTrackCount,
+                        "count" to trackCount,
+                        "unit" to playarrString(
+                            if (trackCount == 1) PlayarrString.MusicTrackSingular else PlayarrString.MusicTrackPlural,
+                        ),
+                    ),
+                    color = colors.inkMuted,
+                    fontSize = 12.sp,
+                )
+            }
+            detail.work.genres.take(3).forEach { genre ->
+                Text(genre, color = colors.inkMuted, fontSize = 12.sp)
+            }
+        }
+        selectedTrack?.let { track ->
+            Text(
+                "${track.track.title} · ${formatMusicDurationLabel(track.track.durationSeconds)}",
+                color = colors.inkSoft,
+                fontSize = if (isTelevision) 16.sp else 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            detail.work.overview?.takeIf(String::isNotBlank)
+                ?: playarrString(PlayarrString.MusicOverviewFallback),
+            color = colors.inkSoft,
+            fontSize = 13.sp,
+            maxLines = if (isTelevision) 4 else 4,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun MusicAlbumCoverFlow(
+    albums: List<AlbumDetail>,
+    artist: Work,
+    artistAlbumIds: Set<String>,
+    selectedIndex: Int,
+    transport: MusicInlineTransportState?,
+    colors: MusicDetailThemeColors,
+    serverUrl: String,
+    accessToken: String?,
+    isTelevision: Boolean,
+    albumFocusRequesters: Map<String, FocusRequester>,
+    onSelectIndex: (index: Int, moveFocus: Boolean) -> Unit,
+    onPlayAlbum: (AlbumDetail) -> Unit,
+    onMoveDown: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val cardSize = if (isTelevision) 196.dp else 158.dp
+    val cardSizePx = with(density) { cardSize.toPx() }
+    var dragAccumulated by remember { mutableStateOf(0f) }
+    val swipeThresholdPx = with(density) { 40.dp.toPx() }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .pointerInput(albums.size, selectedIndex) {
+                if (albums.size <= 1) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { dragAccumulated = 0f },
+                    onDragEnd = { dragAccumulated = 0f },
+                    onDragCancel = { dragAccumulated = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        dragAccumulated += dragAmount
+                        if (dragAccumulated <= -swipeThresholdPx) {
+                            dragAccumulated = 0f
+                            onSelectIndex(stepMusicAlbumIndex(selectedIndex, 1, albums.size), false)
+                        } else if (dragAccumulated >= swipeThresholdPx) {
+                            dragAccumulated = 0f
+                            onSelectIndex(stepMusicAlbumIndex(selectedIndex, -1, albums.size), false)
+                        }
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        albums.forEachIndexed { index, album ->
+            val transform = musicCoverFlowTransform(index, selectedIndex, albums.size)
+            if (transform.distance > 4) return@forEachIndexed
+            val isPlaying = isMusicAlbumPlaying(album.album.id, artistAlbumIds, transport)
+            val animSpec = tween<Float>(durationMillis = if (isTelevision) 220 else 300, easing = PlayarrFocusEasing)
+            val translationX by animateFloatAsState(
+                targetValue = transform.xFraction * cardSizePx,
+                animationSpec = animSpec,
+                label = "coverFlowX-${album.album.id}",
+            )
+            val rotationY by animateFloatAsState(
+                targetValue = transform.rotationYDeg,
+                animationSpec = animSpec,
+                label = "coverFlowRot-${album.album.id}",
+            )
+            val scale by animateFloatAsState(
+                targetValue = transform.scale,
+                animationSpec = animSpec,
+                label = "coverFlowScale-${album.album.id}",
+            )
+            val alpha by animateFloatAsState(
+                targetValue = transform.alpha,
+                animationSpec = tween<Float>(durationMillis = if (isTelevision) 140 else 240),
+                label = "coverFlowAlpha-${album.album.id}",
+            )
+            var focused by remember(album.album.id) { mutableStateOf(false) }
+            val requester = albumFocusRequesters[album.album.id]
+
+            Column(
+                modifier = Modifier
+                    .width(cardSize)
+                    .zIndex(transform.zIndex)
+                    .graphicsLayer {
+                        this.translationX = translationX
+                        this.rotationY = rotationY
+                        this.scaleX = scale
+                        this.scaleY = scale
+                        this.alpha = alpha
+                        cameraDistance = 12f * density.density
+                    }
+                    .then(if (requester != null) Modifier.focusRequester(requester) else Modifier)
+                    .onFocusChanged { state ->
+                        focused = state.isFocused
+                        if (state.isFocused && !transform.isSelected) {
+                            onSelectIndex(index, false)
+                        }
+                    }
+                    .onPreviewKeyEvent { event ->
+                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (event.key) {
+                            Key.DirectionLeft -> {
+                                onSelectIndex(stepMusicAlbumIndex(selectedIndex, -1, albums.size), true)
+                                true
+                            }
+                            Key.DirectionRight -> {
+                                onSelectIndex(stepMusicAlbumIndex(selectedIndex, 1, albums.size), true)
+                                true
+                            }
+                            Key.DirectionDown -> {
+                                onMoveDown()
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .clickable(enabled = transform.isInteractive) {
+                        if (transform.isSelected) {
+                            onPlayAlbum(album)
+                        } else {
+                            onSelectIndex(index, isTelevision)
+                        }
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                WebShadowedBox(
+                    shadows = if (focused && transform.isSelected) webCardFocusShadows else webCardRestShadows,
+                    shape = RoundedCornerShape(12.dp),
+                    focusGlow = focused && transform.isSelected,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(1f)
+                        .mediaCardLift(focused && transform.isSelected),
+                    innerModifier = Modifier.background(colors.coverFallback),
+                ) {
+                    AuthenticatedAlbumArtwork(
+                        artistWork = artist,
+                        albumId = album.album.id,
+                        serverUrl = serverUrl,
+                        accessToken = accessToken,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (isPlaying) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, colors.visualiserScrimTop, colors.visualiserScrimBottom),
+                                    ),
+                                ),
+                            contentAlignment = Alignment.BottomCenter,
+                        ) {
+                            PlayarrMusicVisualiser(
+                                active = true,
+                                modifier = Modifier.padding(bottom = 14.dp),
+                            )
+                        }
+                    }
+                }
+                if (transform.isSelected) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
-                            "${track.track.title} · ${formatMusicDurationLabel(track.track.durationSeconds)}",
-                            color = WebInkSoft,
-                            fontSize = if (isTelevision) 18.sp else 16.sp,
+                            album.album.title,
+                            color = colors.selectedCaption,
+                            fontSize = if (isTelevision) 14.sp else 13.sp,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 2,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            album.album.releaseDate?.year?.toString()
+                                ?: album.album.albumType.name.replace('_', ' '),
+                            color = colors.inkMuted,
+                            fontSize = 11.sp,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        detail.work.overview?.takeIf(String::isNotBlank)
-                            ?: playarrString(PlayarrString.MusicOverviewFallback),
-                        color = WebInkSoft,
-                        maxLines = if (isTelevision) 3 else 4,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
-            if (albums.isEmpty()) {
-                item {
-                    Column(
-                        modifier = Modifier.padding(vertical = 48.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+        }
+    }
+}
+
+@Composable
+private fun MusicInlineTransportBand(
+    selectedAlbum: AlbumDetail?,
+    selectedTrack: TrackDetail?,
+    artistTransportActive: Boolean,
+    transport: MusicInlineTransportState?,
+    colors: MusicDetailThemeColors,
+    isTelevision: Boolean,
+    canDownload: Boolean,
+    albumDownloads: List<DownloadCandidate>,
+    scrubberFocusRequester: FocusRequester,
+    playFocusRequester: FocusRequester,
+    onPlaySelected: () -> Unit,
+    onDownloadAlbum: () -> Unit,
+    onMoveUp: (() -> Unit)?,
+    onMoveDown: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val active = artistTransportActive && transport != null
+    val title = if (active) {
+        transport?.activeTitle ?: selectedTrack?.track?.title ?: selectedAlbum?.album?.title.orEmpty()
+    } else {
+        selectedTrack?.track?.title ?: selectedAlbum?.album?.title.orEmpty()
+    }
+    val progress = if (active) musicTransportProgress(transport!!.positionMs, transport.durationMs) else 0f
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubValue by remember { mutableStateOf(0f) }
+    val displayProgress = if (scrubbing) scrubValue else progress
+
+    Surface(
+        color = colors.transportBackground,
+        shape = RoundedCornerShape(14.dp),
+        modifier = modifier
+            .border(1.dp, colors.transportBorder, RoundedCornerShape(14.dp)),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (active && transport != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        formatMusicTransportTime(transport.positionMs),
+                        color = colors.inkMuted,
+                        fontSize = 11.sp,
+                    )
+                    androidx.compose.material3.Slider(
+                        value = displayProgress,
+                        onValueChange = { next ->
+                            scrubbing = true
+                            scrubValue = next
+                        },
+                        onValueChangeFinished = {
+                            scrubbing = false
+                            if (transport.durationMs > 0L) {
+                                transport.onSeekTo((scrubValue * transport.durationMs).toLong())
+                            }
+                        },
+                        colors = androidx.compose.material3.SliderDefaults.colors(
+                            thumbColor = colors.transportFill,
+                            activeTrackColor = colors.transportFill,
+                            inactiveTrackColor = colors.transportTrack,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(scrubberFocusRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionUp -> {
+                                        onMoveUp?.invoke()
+                                        onMoveUp != null
+                                    }
+                                    Key.DirectionDown -> {
+                                        runCatching { playFocusRequester.requestFocus() }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            },
+                    )
+                    Text(
+                        formatMusicTransportTime(transport.durationMs),
+                        color = colors.inkMuted,
+                        fontSize = 11.sp,
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        title,
+                        color = colors.ink,
+                        fontSize = if (isTelevision) 14.sp else 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    PlayarrIconButton(
+                        onClick = transport.onPrevious,
+                        enabled = transport.canPrevious,
+                        contentDescription = playarrString(PlayarrString.CalendarPrevious),
                     ) {
-                        Text(
-                            playarrString(PlayarrString.MusicNoAlbumsTitle),
-                            color = WebInk,
-                            fontWeight = FontWeight.SemiBold,
+                        Icon(
+                            Icons.Outlined.SkipPrevious,
+                            contentDescription = null,
+                            tint = if (transport.canPrevious) colors.ink else colors.inkMuted.copy(alpha = 0.4f),
                         )
-                        Text(playarrString(PlayarrString.MusicNoAlbumsDescription), color = WebInkMuted)
+                    }
+                    PlayarrIconButton(
+                        onClick = transport.onTogglePlayback,
+                        contentDescription = playarrString(
+                            if (transport.isPlaying) PlayarrString.PlayerPause else PlayarrString.PlayerPlay,
+                        ),
+                        modifier = Modifier
+                            .focusRequester(playFocusRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionUp -> {
+                                        runCatching { scrubberFocusRequester.requestFocus() }
+                                        true
+                                    }
+                                    Key.DirectionDown -> {
+                                        onMoveDown?.invoke()
+                                        onMoveDown != null
+                                    }
+                                    else -> false
+                                }
+                            },
+                    ) {
+                        Icon(
+                            if (transport.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            tint = colors.accent,
+                        )
+                    }
+                    PlayarrIconButton(
+                        onClick = transport.onNext,
+                        enabled = transport.canNext,
+                        contentDescription = playarrString(PlayarrString.CalendarNext),
+                    ) {
+                        Icon(
+                            Icons.Outlined.SkipNext,
+                            contentDescription = null,
+                            tint = if (transport.canNext) colors.ink else colors.inkMuted.copy(alpha = 0.4f),
+                        )
                     }
                 }
             } else {
-                item {
-                    Text(playarrString(PlayarrString.MusicAlbums), color = WebInk, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides albumSpec) {
-                    LazyRow(
-                        state = albumRowState,
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).onFocusChanged { albumsFocused = it.hasFocus },
-                        horizontalArrangement = Arrangement.spacedBy(if (isTelevision) 22.dp else 12.dp),
-                    ) {
-                        items(albums, key = { it.album.id }) { album ->
-                            val firstTrack = album.tracks.firstOrNull { it.mediaFileId != null }
-                            MusicAlbumCard(
-                                album = album,
-                                artist = detail.work,
-                                serverUrl = serverUrl,
-                                accessToken = accessToken,
-                                selected = album.album.id == selectedAlbum?.album?.id,
-                                isTelevision = isTelevision,
-                                focusRequester = if (album.album.id == selectedAlbum?.album?.id) selectedAlbumFocus else null,
-                                onSelect = {
-                                    selectedAlbumId = album.album.id
-                                    selectedTrackId = firstTrack?.track?.id
-                                },
-                                onPlay = {
-                                    selectedAlbumId = album.album.id
-                                    selectedTrackId = firstTrack?.track?.id
-                                    firstTrack?.mediaFileId?.let { onPlay(it, album.album.id) }
-                                },
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            title,
+                            color = colors.ink,
+                            fontSize = if (isTelevision) 14.sp else 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        selectedTrack?.let { track ->
+                            Text(
+                                formatMusicDurationLabel(track.track.durationSeconds),
+                                color = colors.inkMuted,
+                                fontSize = 11.sp,
                             )
                         }
                     }
-                    }
-                }
-                selectedAlbum?.let { album ->
-                    item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                    if (canDownload && albumDownloads.isNotEmpty() && selectedAlbum != null) {
+                        PlayarrIconButton(
+                            onClick = onDownloadAlbum,
+                            contentDescription = playarrString(
+                                PlayarrString.DetailDownloadTitle,
+                                "title" to selectedAlbum.album.title,
+                            ),
                         ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(album.album.title, color = WebInk, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    playarrString(
-                                        PlayarrString.MusicTrackCount,
-                                        "count" to selectedTracks.size,
-                                        "unit" to playarrString(
-                                            if (selectedTracks.size == 1) PlayarrString.MusicTrackSingular else PlayarrString.MusicTrackPlural,
-                                        ),
-                                    ),
-                                    color = WebInkMuted,
-                                    fontSize = 10.sp,
-                                )
-                            }
-                            val albumDownloads = album.tracks.mapNotNull { track ->
-                                track.mediaFileId?.let {
-                                    DownloadCandidate(it, detail.work.id, track.track.title, detail.work.title, posterUrl, "track")
-                                }
-                            }
-                            if (canDownload && albumDownloads.isNotEmpty()) {
-                                PlayarrIconButton(onClick = { onDownload(albumDownloads) }, contentDescription = playarrString(
-                                            PlayarrString.DetailDownloadTitle,
-                                            "title" to album.album.title,
-                                        )) {
-                                    Icon(
-                                        Icons.Outlined.Download,
-                                        contentDescription = null,
-                                        tint = WebInk)
-                                }
-                            }
+                            Icon(Icons.Outlined.Download, contentDescription = null, tint = colors.inkMuted)
                         }
                     }
-                    items(selectedTracks, key = { it.track.id }) { track ->
-                        MusicTrackRow(
-                            track = track,
-                            artistWorkId = detail.work.id,
-                            artistTitle = detail.work.title,
-                            posterUrl = posterUrl,
-                            canDownload = canDownload,
-                            progress = track.mediaFileId?.let(progressByMedia::get),
-                            selected = track.track.id == selectedTrack?.track?.id,
-                            onSelect = { selectedTrackId = track.track.id },
-                            onPlay = {
-                                selectedTrackId = track.track.id
-                                track.mediaFileId?.let { onPlay(it, album.album.id) }
+                    PlayarrIconButton(
+                        onClick = onPlaySelected,
+                        contentDescription = playarrString(PlayarrString.DetailPlayTitle, "title" to title),
+                        modifier = Modifier
+                            .focusRequester(playFocusRequester)
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionUp -> {
+                                        onMoveUp?.invoke()
+                                        onMoveUp != null
+                                    }
+                                    Key.DirectionDown -> {
+                                        onMoveDown?.invoke()
+                                        onMoveDown != null
+                                    }
+                                    else -> false
+                                }
                             },
-                            onAddToPlaylist = { onAddToPlaylist(track.track.id) },
-                            onDownload = { candidate -> onDownload(listOf(candidate)) },
-                        )
+                    ) {
+                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = colors.accent)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MusicTrackListHeader(
+    album: AlbumDetail,
+    trackCount: Int,
+    colors: MusicDetailThemeColors,
+    canDownload: Boolean,
+    albumDownloads: List<DownloadCandidate>,
+    onDownload: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                album.album.title,
+                color = colors.ink,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                playarrString(
+                    PlayarrString.MusicTrackCount,
+                    "count" to trackCount,
+                    "unit" to playarrString(
+                        if (trackCount == 1) PlayarrString.MusicTrackSingular else PlayarrString.MusicTrackPlural,
+                    ),
+                ),
+                color = colors.inkMuted,
+                fontSize = 11.sp,
+            )
+        }
+        if (canDownload && albumDownloads.isNotEmpty()) {
+            PlayarrIconButton(
+                onClick = onDownload,
+                contentDescription = playarrString(
+                    PlayarrString.DetailDownloadTitle,
+                    "title" to album.album.title,
+                ),
+            ) {
+                Icon(Icons.Outlined.Download, contentDescription = null, tint = colors.ink)
+            }
         }
     }
 }
@@ -8940,6 +9642,9 @@ private fun MusicTrackRow(
     canDownload: Boolean,
     progress: WatchProgress?,
     selected: Boolean,
+    colors: MusicDetailThemeColors = resolveMusicDetailThemeColors(PlayarrWebTheme.palette),
+    focusRequester: FocusRequester? = null,
+    onMoveUp: (() -> Unit)? = null,
     onSelect: () -> Unit,
     onPlay: () -> Unit,
     onAddToPlaylist: () -> Unit,
@@ -8949,21 +9654,33 @@ private fun MusicTrackRow(
     var focused by remember(track.track.id) { mutableStateOf(false) }
     Surface(
         onClick = onPlay,
-        color = if (selected && !focused) WebSurfaceSoft else WebSurfaceStrong.copy(alpha = 0.92f),
+        color = if (selected && !focused) colors.trackRowSelected else colors.trackRowRest,
         shape = RoundedCornerShape(12.dp),
-        modifier = Modifier.fillMaxWidth().webFocusRing(focused, radius = 12.dp, offset = -3.dp).onFocusChanged {
-            focused = it.isFocused
-            if (it.isFocused) onSelect()
-        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .webFocusRing(focused, radius = 12.dp, offset = -3.dp)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onSelect()
+            }
+            .onPreviewKeyEvent { event ->
+                if (onMoveUp != null && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {
+                    onMoveUp()
+                    true
+                } else {
+                    false
+                }
+            },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(track.track.trackNumber.toString().padStart(2, '0'), color = WebInkMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-            Text(track.track.title, color = WebInk, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(formatMusicDurationLabel(track.track.durationSeconds), color = WebInkMuted, fontSize = 11.sp)
+            Text(track.track.trackNumber.toString().padStart(2, '0'), color = colors.inkMuted, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Text(track.track.title, color = colors.ink, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(formatMusicDurationLabel(track.track.durationSeconds), color = colors.inkMuted, fontSize = 11.sp)
             if (shouldShowPlayarrUnwatchedDot(progress, progressLoaded = true)) {
                 PlayarrUnwatchedDot(Modifier.size(8.dp))
             }
@@ -8974,7 +9691,7 @@ private fun MusicTrackRow(
                 Icon(
                     Icons.Outlined.Add,
                     contentDescription = null,
-                    tint = WebInkMuted)
+                    tint = colors.inkMuted)
             }
             if (canDownload) {
                 PlayarrIconButton(
@@ -8989,13 +9706,13 @@ private fun MusicTrackRow(
                     Icon(
                         Icons.Outlined.Download,
                         contentDescription = null,
-                        tint = WebInkMuted)
+                        tint = colors.inkMuted)
                 }
             }
             Icon(
                 Icons.Outlined.PlayArrow,
                 contentDescription = playarrString(PlayarrString.DetailPlayTitle, "title" to track.track.title),
-                tint = WebAccent,
+                tint = colors.accent,
             )
         }
     }
