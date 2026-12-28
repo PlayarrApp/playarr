@@ -272,7 +272,7 @@ enum TVTextWrap {
 
 /// Date and runtime strings as the web client shows them (en-GB, `1 Jun 2020`, `1 min`, `1h 44m`).
 enum TVWebFormat {
-    static func date(_ iso: String?) -> String? {
+    static func date(_ iso: String?, locale: Locale = Locale(identifier: "en_GB")) -> String? {
         guard let iso, iso.count >= 10 else { return nil }
         let parser = DateFormatter()
         parser.locale = Locale(identifier: "en_GB")
@@ -280,12 +280,15 @@ enum TVWebFormat {
         parser.dateFormat = "yyyy-MM-dd"
         guard let date = parser.date(from: String(iso.prefix(10))) else { return nil }
         let out = DateFormatter()
-        out.locale = Locale(identifier: "en_GB")
+        out.locale = locale
         out.timeZone = TimeZone(identifier: "UTC")
         out.dateFormat = "d MMM yyyy"
         let text = out.string(from: date)
-        // Chrome's en-GB abbreviates September as "Sept"; the system ICU says "Sep".
-        return text.replacingOccurrences(of: " Sep ", with: " Sept ")
+        if locale.identifier.lowercased().hasPrefix("en") {
+            // Chrome's en-GB abbreviates September as "Sept"; the system ICU says "Sep".
+            return text.replacingOccurrences(of: " Sep ", with: " Sept ")
+        }
+        return text
     }
 
     static func year(_ iso: String?) -> String? {
@@ -1025,29 +1028,29 @@ struct TVMultiSelectSection: View {
 struct TVStatusPill: View {
     enum Tone { case available, upcoming, missing, neutral }
     let tone: Tone
+    @Environment(\.tvLanguage) private var language
 
     var body: some View {
         let colour = TVCalendarView.toneColour(tone)
-        Text(label)
+        let text = Self.label(tone, language: language)
+        Text(text)
             .font(TVTheme.font(size: 13.44, css: 750))
             .foregroundStyle(DesignTokens.Color.textPrimary)
             // Web: the pill is the text node's parent, so the text carries the pill's fill (over the page surface) and radius.
-            .parityLayout(text: label, size: 13.44, weight: 750, color: DesignTokens.Color.textPrimary, fill: colour, fillAlpha: 0.14, radius: 13.44, over: DesignTokens.Stage.surface)
+            .parityLayout(text: text, size: 13.44, weight: 750, color: DesignTokens.Color.textPrimary, fill: colour, fillAlpha: 0.14, radius: 13.44, over: DesignTokens.Stage.surface)
             .padding(.horizontal, 10.4)
-            .frame(height: 26.6)
+            .frame(height: language.isThai ? 32 : 26.6)
             .background(Capsule().fill(colour.opacity(0.14)).background(Capsule().fill(DesignTokens.Stage.surface)))
             .overlay(Capsule().stroke(colour.opacity(0.6), lineWidth: 1))
             .fixedSize()
     }
 
-    private var label: String { Self.label(tone) }
-
-    static func label(_ tone: Tone) -> String {
+    static func label(_ tone: Tone, language: TVLanguage = .en) -> String {
         switch tone {
-        case .available: return "Available"
-        case .upcoming: return "Upcoming"
-        case .missing: return "Missing"
-        case .neutral: return "Not tracked"
+        case .available: return TVLocalization.t("pages.calendar.pillAvailable", language: language, fallback: "Available")
+        case .upcoming: return TVLocalization.t("pages.calendar.statusUpcoming", language: language, fallback: "Upcoming")
+        case .missing: return TVLocalization.t("pages.calendar.statusMissing", language: language, fallback: "Missing")
+        case .neutral: return TVLocalization.t("pages.calendar.pillNotTracked", language: language, fallback: "Not tracked")
         }
     }
 }

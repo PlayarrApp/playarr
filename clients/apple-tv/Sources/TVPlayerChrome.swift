@@ -97,6 +97,7 @@ struct TVPlayerChrome: View {
     /// What the quality panel blurs. The parity route passes its own copy of the video frame so the blur
     /// is the web's `blur(24px) saturate(120%)`; playback leaves it nil and the panel uses the system material
     /// over the live video.
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     var menuBackdrop: AnyView?
 
     var body: some View {
@@ -355,20 +356,20 @@ struct TVPlayerChrome: View {
         return ZStack(alignment: .topLeading) {
             iconMenu("speaker.wave.2.fill", x: 1245.9 + shift, name: state.audioLabel, control: .audio) {
                 if state.audioTracks.isEmpty {
-                    Text("No audio tracks to choose from")
+                    Text(displayPreferences.t("components.player.controls.noSubtitles", fallback: "No audio tracks to choose from"))
                 }
                 ForEach(state.audioTracks) { track in
                     Button((track.id == state.selectedAudioID ? "\u{2713} " : "") + track.displayName) { onSelectAudio(track.id) }
                 }
             }
             iconMenu("text.rectangle", x: 1323.5 + shift, name: state.subtitleLabel, control: .subtitles) {
-                Button((state.selectedSubtitleID == nil ? "\u{2713} " : "") + "Off") { onSelectSubtitle(nil) }
+                Button((state.selectedSubtitleID == nil ? "\u{2713} " : "") + displayPreferences.t("components.player.controls.off", fallback: "Off")) { onSelectSubtitle(nil) }
                 ForEach(state.subtitleTracks) { track in
                     Button((track.id == state.selectedSubtitleID ? "\u{2713} " : "") + track.displayName) { onSelectSubtitle(track.id) }
                 }
             }
             iconMenu("text.line.last.and.arrowtriangle.forward", x: 1401.1 + shift, name: state.playlistLabel, control: .playlist) {
-                Text("Now playing: \(state.currentTitle)")
+                Text("\(displayPreferences.t("pages.player.nowPlaying", fallback: "Now playing")): \(state.currentTitle)")
                 ForEach(state.upcoming) { entry in
                     Button(entry.title) { onPlayEntry(entry) }
                 }
@@ -405,9 +406,9 @@ struct TVPlayerChrome: View {
             iconMenu("info.circle", x: 1652.8 + shift, name: "Info and playback health", control: .info) {
                 ForEach(state.healthLines, id: \.self) { Text($0) }
             }
-            icon("macbook.and.iphone", x: 1730.4 + shift, name: "Play on another device", enabled: onCast != nil || TVParityLaunch.drivesPlayer, control: .cast, action: onCast ?? {})
+            icon("macbook.and.iphone", x: 1730.4 + shift, name: displayPreferences.t("remote.playOn.button", fallback: "Play on another device"), enabled: onCast != nil || TVParityLaunch.drivesPlayer, control: .cast, action: onCast ?? {})
             if showsFullscreen {
-                icon("arrow.up.left.and.arrow.down.right", x: 1808, name: "Enter fullscreen", action: onFullscreen ?? {})
+                icon("arrow.up.left.and.arrow.down.right", x: 1808, name: displayPreferences.t("components.player.controls.enterFullscreen", fallback: "Enter fullscreen"), action: onFullscreen ?? {})
             }
         }
     }
@@ -434,7 +435,13 @@ struct TVPlayerChrome: View {
 
     private var qualityMenu: some View {
         let white54 = Color.white.opacity(0.54)
-        let columns: [(String, CGFloat)] = [("Low", 1203.3), ("Medium", 1365.9), ("High", 1528.5)]
+        let columns: [(String, CGFloat)] = [
+            (displayPreferences.t("quality.level.low", fallback: "Low"), 1203.3),
+            (displayPreferences.t("quality.level.medium", fallback: "Medium"), 1365.9),
+            (displayPreferences.t("quality.level.high", fallback: "High"), 1528.5),
+        ]
+        let qualityHeading = displayPreferences.t("components.player.controls.qualityHeading", fallback: "QUALITY").uppercased()
+        let sourceQuality = displayPreferences.t("components.player.controls.sourceQuality", fallback: "Source quality")
         return ZStack(alignment: .topLeading) {
             panelBackdrop
                 .placed(x: 0, y: 0, w: 1920, h: 1080, alignment: .topLeading)
@@ -449,11 +456,11 @@ struct TVPlayerChrome: View {
                 .fill(Color(red: 18 / 255, green: 14 / 255, blue: 17 / 255).opacity(0.9))
                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
                 .placed(x: 1074.8, y: 540, w: 620, h: 408)
-            Text("QUALITY")
+            Text(qualityHeading)
                 .font(TVTheme.font(size: 8.64, weight: .heavy))
                 .tracking(1.3)
                 .foregroundStyle(Color.white.opacity(0.56))
-                .parityLayout(text: "QUALITY", size: 8.64, weight: Int(TVTheme.cssWeight(.heavy)), color: Color.white.opacity(0.56), tracking: 1.3)
+                .parityLayout(text: qualityHeading, size: 8.64, weight: Int(TVTheme.cssWeight(.heavy)), color: Color.white.opacity(0.56), tracking: 1.3)
                 .placed(x: 1084.6, y: 549.8, w: 600, h: 28.9)
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .fill(DesignTokens.Color.brandPrimary.opacity(0.22))
@@ -467,10 +474,10 @@ struct TVPlayerChrome: View {
                 .foregroundStyle(Color.white)
                 .parityLayout(text: state.qualityLabel, size: 12.48, weight: Int(TVTheme.cssWeight(.bold)), color: Color.white)
                 .placed(x: 1095.5, y: 591.4, w: 300, h: 18.7)
-            Text("Source quality")
+            Text(sourceQuality)
                 .font(TVTheme.font(size: 9.28, weight: .regular))
                 .foregroundStyle(white54)
-                .parityLayout(text: "Source quality", size: 9.28, weight: Int(TVTheme.cssWeight(.regular)), color: white54)
+                .parityLayout(text: sourceQuality, size: 9.28, weight: Int(TVTheme.cssWeight(.regular)), color: white54)
                 .placed(x: 1095.5, y: 612, w: 300, h: 13.9)
             Text("\u{2713}")
                 .font(TVTheme.font(size: 11.84, weight: .regular))

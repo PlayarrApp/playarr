@@ -25,6 +25,9 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             TVRootView()
                 .environment(self.environment)
                 .environment(self.displayPreferences)
+                .environment(\.tvLanguage, self.displayPreferences.resolvedLanguage)
+                .environment(\.locale, self.displayPreferences.locale)
+                .tvThaiTypography(self.displayPreferences.resolvedLanguage)
         }
         .preferredColorScheme(TVParityLaunch.theme ?? displayPreferences.colorScheme)
         let window = MacTVWindow(

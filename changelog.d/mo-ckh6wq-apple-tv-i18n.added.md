@@ -1,0 +1,1 @@
+- Added Thai (`th`), `en-GB` and Japanese (`ja`) localisation and typography tolerance to the Apple TV and macOS client (`mo-ckh6wq`), with a generated string table (`clients/apple-tv/tools/make-strings.py`), reactive `TVLocalization` and locale-aware date/time formatting across views and settings.

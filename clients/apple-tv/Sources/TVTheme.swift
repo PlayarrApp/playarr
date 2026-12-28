@@ -530,6 +530,22 @@ enum TVNavTab: String, CaseIterable, Identifiable {
         }
     }
 
+    func title(language: TVLanguage) -> String {
+        switch self {
+        case .downloads: return TVLocalization.t("shell.nav.downloads", language: language, fallback: "Downloads")
+        case .watchlist: return TVLocalization.t("shell.nav.watchlist", language: language, fallback: "Watchlist")
+        case .requests: return TVLocalization.t("shell.nav.requests", language: language, fallback: "Requests")
+        case .calendar: return TVLocalization.t("shell.nav.calendar", language: language, fallback: "Calendar")
+        case .search: return TVLocalization.t("shell.nav.search", language: language, fallback: "Search")
+        case .home: return TVLocalization.t("shell.nav.home", language: language, fallback: "Home")
+        case .series: return TVLocalization.t("shell.nav.series", language: language, fallback: "Series")
+        case .movies: return TVLocalization.t("shell.nav.movies", language: language, fallback: "Movies")
+        case .music: return TVLocalization.t("shell.nav.music", language: language, fallback: "Music")
+        case .playlists: return TVLocalization.t("shell.nav.playlists", language: language, fallback: "Playlists")
+        case .settings: return TVLocalization.t("pages.profiles.settings", language: language, fallback: "Settings")
+        }
+    }
+
     var systemImage: String {
         // Prefer SF symbols that mirror the SPA phosphor/icon set silhouette.
         switch self {
@@ -958,6 +974,7 @@ struct TVFloatingNavLayout {
 struct TVFloatingNav: View {
     @Binding var selection: TVNavTab
     @Environment(\.cancelStageFocusRequest) private var cancelStageFocusRequest
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     /// When true, suppress tvOS focus lift so parity captures match web chrome.
     var suppressFocusChrome: Bool = false
     /// SPA library/home frames omit the settings group from the left rail.
@@ -1093,6 +1110,7 @@ struct TVFloatingNav: View {
     private func navButton(_ tab: TVNavTab) -> some View {
         let iconH = TVNavIconVector.renderedSize
         let labelH: CGFloat = 10.6
+        let tabTitle = tab.title(language: displayPreferences.resolvedLanguage)
         let isActive = selection == tab
         let isFocused = externalFocus.wrappedValue == .nav(tab)
         let isOneShotFocusTarget = oneShotFocusTarget == tab
@@ -1121,12 +1139,13 @@ struct TVFloatingNav: View {
                 // Web scales the whole link by 1.05 (transform). Text is drawn at the scaled size directly (font, tracking and offsets x 1.05)
                 // and only the tile and icon are transformed, so glyphs are never re-rasterised through a fractional scale.
                 let k: CGFloat = isActive || isFocused ? 1.05 : 1
-                Text(tab.title)
+                Text(tabTitle)
                     .offset(y: isActive || isFocused ? 0.05 * (iconH + 2.75) / 2 : 0)
                     .font(TVTheme.font(size: 8.832 * k, css: 680))
                     .tracking(0.31 * k)
                     .lineLimit(1)
-                    .parityLayout(text: tab.title, size: 8.832 * k, weight: 680, color: isActive || isFocused ? DesignTokens.Color.textPrimary : DesignTokens.Color.textDisabled, tracking: 0.31 * k)
+                    .minimumScaleFactor(displayPreferences.isThai ? 0.72 : 1.0)
+                    .parityLayout(text: tabTitle, size: 8.832 * k, weight: 680, color: isActive || isFocused ? DesignTokens.Color.textPrimary : DesignTokens.Color.textDisabled, tracking: 0.31 * k)
             }
             // Web: the icon sits 15.2 pt below the link's top, 1 pt lower than the centred pair.
             .padding(.top, 2)
@@ -1151,7 +1170,7 @@ struct TVFloatingNav: View {
             // Web `.app-nav-link.is-active`: transform scale(1.05) (tile and content); the box is reported at the scaled frame.
             .overlay(
                 Color.clear
-                    .parityBox("link", text: tab.title, radius: 16, fill: isActive || isFocused ? DesignTokens.Color.textPrimary : nil, alpha: 0.09)
+                    .parityBox("link", text: tabTitle, radius: 16, fill: isActive || isFocused ? DesignTokens.Color.textPrimary : nil, alpha: 0.09)
                     .scaleEffect(isActive || isFocused ? 1.05 : 1)
                     .allowsHitTesting(false)
             )
@@ -1159,7 +1178,7 @@ struct TVFloatingNav: View {
         }
         // Card-like style stays focusable; .plain can drop remote hand-off.
         .buttonStyle(TVFocusableCardButtonStyle())
-        .accessibilityLabel(tab.title)
+        .accessibilityLabel(tabTitle)
         .accessibilityAddTraits(.isLink) // it opens the tab's page
         .focused(externalFocus, equals: .nav(tab))
         .background {
@@ -1262,6 +1281,7 @@ struct TVNavItemFocusFill: ViewModifier {
 }
 
 struct TVShellHeader: View {
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     /// Frozen clock for parity suite (matches Android mask strategy).
     var frozenClock: Bool = false
     /// Web `.app-clock`: x 476.1 on every TV page (live web, 2026-10-11). The web right-aligns it (ink 483 to 632 on the
@@ -1273,37 +1293,38 @@ struct TVShellHeader: View {
             PlayarrLogoMark(size: DesignTokens.Shell.logoSize)
                 .placed(x: 60.6, y: 60.2)
             TimelineView(.everyMinute) { _ in
+            let locale = frozenClock ? Locale(identifier: "en_GB") : displayPreferences.locale
             HStack(spacing: 11.3) {
-                Text(Self.timeString(frozen: frozenClock))
+                Text(Self.timeString(frozen: frozenClock, locale: locale))
                     .font(TVTheme.font(size: 17.28, css: 760))
                     .tracking(-0.52)
                     .foregroundStyle(DesignTokens.Color.textPrimary)
-                    .parityLayout(text: Self.timeString(frozen: frozenClock), role: "text", size: 17.28, weight: 760, color: DesignTokens.Color.textPrimary, tracking: -0.52, onPage: true)
-                Text(Self.dateString(frozen: frozenClock))
+                    .parityLayout(text: Self.timeString(frozen: frozenClock, locale: locale), role: "text", size: 17.28, weight: 760, color: DesignTokens.Color.textPrimary, tracking: -0.52, onPage: true)
+                Text(Self.dateString(frozen: frozenClock, locale: locale))
                     .font(TVTheme.font(size: 11.136, css: 640))
                     .tracking(0.45)
                     .foregroundStyle(DesignTokens.Color.textPrimary)
-                    .parityLayout(text: Self.dateString(frozen: frozenClock), size: 11.136, weight: 640, color: DesignTokens.Color.textPrimary, tracking: 0.45, onPage: true)
+                    .parityLayout(text: Self.dateString(frozen: frozenClock, locale: locale), size: 11.136, weight: 640, color: DesignTokens.Color.textPrimary, tracking: 0.45, onPage: true)
             }
             }
-            .placed(x: clockLeading, y: 68.2, h: 25.9)
+            .placed(x: clockLeading, y: 68.2, h: displayPreferences.isThai ? 32 : 25.9)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .allowsHitTesting(false)
     }
 
     /// The frozen clock is the instant the web references froze, shown in UTC like the web capture.
-    private static func timeString(frozen: Bool) -> String {
+    private static func timeString(frozen: Bool, locale: Locale = Locale(identifier: "en_GB")) -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB")
+        f.locale = locale
         f.dateFormat = "HH:mm"
         if frozen { f.timeZone = TimeZone(identifier: "UTC") }
         return f.string(from: frozen ? TVParityLaunch.frozenNow : Date())
     }
 
-    private static func dateString(frozen: Bool) -> String {
+    private static func dateString(frozen: Bool, locale: Locale = Locale(identifier: "en_GB")) -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB")
+        f.locale = locale
         f.dateFormat = "EEE d MMMM"
         if frozen { f.timeZone = TimeZone(identifier: "UTC") }
         return f.string(from: frozen ? TVParityLaunch.frozenNow : Date()).uppercased()

@@ -1390,8 +1390,8 @@ struct TVSearchView: View {
     private func searchContent(_ model: TVSearchViewModel) -> some View {
         @Bindable var bindable = model
         TVPageHeader(
-            title: "Search",
-            detail: model.state == .loaded ? "\(model.results.count) results" : nil
+            title: displayPreferences.t("shell.nav.search", fallback: "Search"),
+            detail: model.state == .loaded ? displayPreferences.tf(model.results.count == 1 ? "pages.search.resultCountOne" : "pages.search.resultCountOther", ["count": String(model.results.count)], fallback: model.results.count == 1 ? "1 result" : "\(model.results.count) results") : nil
         )
 
         searchForm(query: $bindable.query, hasQuery: !model.query.isEmpty) {
@@ -1399,35 +1399,36 @@ struct TVSearchView: View {
         }
 
         // Web: Filters is the shell action column tile, as on the libraries.
-        TVHeaderPill(label: "Filters", symbol: "slider.horizontal.3", width: TVShellActionColumn.width)
+        TVHeaderPill(label: displayPreferences.t("pages.search.filters", fallback: "Filters"), symbol: "slider.horizontal.3", width: TVShellActionColumn.width)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
             .padding(.trailing, TVShellActionColumn.edge)
             .padding(.top, TVShellActionColumn.top)
 
         switch model.state {
         case .idle:
-            Text.parityWrapped("Find any available movie, series, artist or playlist.")
+            let promptText = displayPreferences.t("pages.search.emptyPrompt", fallback: "Find any available movie, series, artist or playlist.")
+            Text.parityWrapped(promptText)
                 .font(TVTheme.font(size: TVWeb.detailsOverviewSize, weight: .regular))
                 .foregroundStyle(DesignTokens.Color.textDisabled)
-                .parityLayout(text: "Find any available movie, series, artist or playlist.", size: TVWeb.detailsOverviewSize, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
+                .parityLayout(text: promptText, size: TVWeb.detailsOverviewSize, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
                 .frame(maxWidth: 280, alignment: .leading)
                 .fixedSize(horizontal: false, vertical: true)
-                .lineSpacing(2.4)
+                .lineSpacing(displayPreferences.isThai ? 4 : 2.4)
                 // below the 76 pt field (172.8 to 248.8) and the 54 pt margin plus the line's own 1 pt
                 .placed(x: 153.6, y: 172.8 + 76 + DesignTokens.Shell.searchPromptTopGap + 1, w: 280)
             idleEmptyState
         case .loading:
-            ProgressView("Searching…")
+            ProgressView(displayPreferences.t("pages.search.loadingEllipsis", fallback: "Searching…"))
                 .tint(DesignTokens.Color.brandPrimary)
                 .placed(x: 153.6, y: 360)
         case .failed(let message):
-            TVErrorView(title: "Search failed", message: message) {
+            TVErrorView(title: displayPreferences.t("pages.search.errorTitle", fallback: "Search failed"), message: message) {
                 Task { await model.search() }
             }
             .frame(width: 600)
             .placed(x: 153.6, y: 360)
         case .loaded where model.results.isEmpty:
-            Text("No results for \u{201C}\(model.query)\u{201D}")
+            Text(displayPreferences.t("pages.search.noResultsTitle", fallback: "No matching titles or playlists."))
                 .font(TVTheme.bodyFont())
                 .foregroundStyle(DesignTokens.Color.textSecondary)
                 .placed(x: 153.6, y: 360)
@@ -2552,6 +2553,7 @@ struct TVWorkCard: View {
 }
 
 struct TVErrorView: View {
+    @Environment(\.tvLanguage) private var language
     let title: String
     let message: String
     let retry: (() -> Void)?
@@ -2569,7 +2571,9 @@ struct TVErrorView: View {
                 .foregroundStyle(DesignTokens.Color.textSecondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 800)
-            if let retry { TVPrimaryButton(label: "Try again", action: retry) }
+            if let retry {
+                TVPrimaryButton(label: TVLocalization.t("components.states.retry", language: language, fallback: "Try again"), action: retry)
+            }
         }
         .padding(DesignTokens.Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2585,30 +2589,39 @@ struct TVActionsDrawer: View {
     let onPlay: (UUID, String) -> Void
 
     @Environment(TVAppEnvironment.self) private var environment
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var playlists: [Playlist]?
     @State private var message: String?
     @State private var busy = false
 
     var body: some View {
-        TVDrawer(kicker: playlists == nil ? "Title actions" : "Add to Playlist", title: work.title, onClose: onClose, focusesContent: true) {
+        TVDrawer(
+            kicker: playlists == nil
+                ? displayPreferences.t("components.mediaContextMenu.dialogAriaLabelActions", fallback: "Title actions")
+                : displayPreferences.t("components.mediaContextMenu.addToPlaylist", fallback: "Add to Playlist"),
+            title: work.title,
+            onClose: onClose,
+            focusesContent: true
+        ) {
             VStack(alignment: .leading, spacing: 14) {
                 if let playlists {
                     ForEach(playlists) { list in
                         TVActionRow(glyph: "\u{FF0B}", label: list.name) { Task { await add(to: list) } }
                     }
                     if playlists.isEmpty {
-                        Text("No playlists yet.").font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled).parityLayout(text: "No playlists yet.", size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
+                        let empty = displayPreferences.t("components.mediaContextMenu.noPersonalPlaylistsTitle", fallback: "No playlists yet.")
+                        Text(empty).font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled).parityLayout(text: empty, size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
                     }
-                    TVActionRow(glyph: "\u{2190}", label: "Back") { self.playlists = nil }
+                    TVActionRow(glyph: "\u{2190}", label: displayPreferences.t("components.mediaContextMenu.back", fallback: "Back")) { self.playlists = nil }
                 } else {
-                    TVActionRow(glyph: "\u{25B6}\u{FE0E}", label: "Play", preferred: true) { Task { await play() } }
+                    TVActionRow(glyph: "\u{25B6}\u{FE0E}", label: displayPreferences.t("components.player.controls.play", fallback: "Play"), preferred: true) { Task { await play() } }
                     // Web lists Download here too; this client keeps no offline copies, so the row only explains that.
-                    TVActionRow(glyph: "\u{21E9}", label: "Download") { message = "Downloads are not available on this device." }
-                    TVActionRow(glyph: "\u{FF0B}", label: "Add to Playlist") {
+                    TVActionRow(glyph: "\u{21E9}", label: displayPreferences.t("components.mediaContextMenu.download", fallback: "Download")) { message = "Downloads are not available on this device." }
+                    TVActionRow(glyph: "\u{FF0B}", label: displayPreferences.t("components.mediaContextMenu.addToPlaylist", fallback: "Add to Playlist")) {
                         Task { playlists = (try? await environment.apiClient.listPlaylists()) ?? [] }
                     }
-                    TVActionRow(glyph: "\u{2713}", label: "Mark as Watched") { Task { await setWatched(true) } }
-                    TVActionRow(glyph: "\u{25CB}", label: "Mark as Unwatched") { Task { await setWatched(false) } }
+                    TVActionRow(glyph: "\u{2713}", label: displayPreferences.t("components.mediaContextMenu.markAsWatched", fallback: "Mark as Watched")) { Task { await setWatched(true) } }
+                    TVActionRow(glyph: "\u{25CB}", label: displayPreferences.t("components.mediaContextMenu.markAsUnwatched", fallback: "Mark as Unwatched")) { Task { await setWatched(false) } }
                 }
                 if let message {
                     Text.parityWrapped(message)

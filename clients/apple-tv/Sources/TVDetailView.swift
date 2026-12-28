@@ -7,6 +7,7 @@ struct TVWorkDetailView: View {
     let work: Work
     let apiClient: PlayarrAPIClient
     @Environment(\.requestNavFocus) private var requestNavFocus
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var viewModel: TVWorkDetailViewModel
     @State private var showDownloadNote = false
     @State private var showingResumeChooser = false
@@ -56,13 +57,13 @@ struct TVWorkDetailView: View {
             }
             .ignoresSafeArea() // the overlay must reach the physical bottom edge (tvOS insets it by the TV safe area)
             #endif
-            .alert("Downloads", isPresented: $showDownloadNote) {
+            .alert(TVLocalization.t("shell.nav.downloads", language: displayPreferences.resolvedLanguage, fallback: "Downloads"), isPresented: $showDownloadNote) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("Apple TV keeps no offline copies. Download this title from the web or a phone or tablet app.")
             }
             .confirmationDialog(
-                "Resume \(work.title)",
+                displayPreferences.tf("pages.workDetail.resumeSeriesTitle", ["title": work.title], fallback: "Resume \(work.title)"),
                 isPresented: $showingResumeChooser,
                 titleVisibility: .visible
             ) {
@@ -78,7 +79,7 @@ struct TVWorkDetailView: View {
                         }
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(displayPreferences.t("pages.workDetail.cancel", fallback: "Cancel"), role: .cancel) {}
             } message: {
                 Text("Where would you like to continue?")
             }
@@ -112,9 +113,10 @@ struct TVWorkDetailView: View {
                 switch viewModel.state {
                 case .idle, .loading:
                     // Skeleton loading (owner rule): the page frame with its header, never a spinner screen.
-                    TVPageHeader(title: work.kind == .series ? "Series" : "Movies", detail: work.title, backName: "Back to \(work.kind == .series ? "Series" : "Movies")", backRole: "button")
+                    let kindLabel = displayPreferences.t(work.kind == .series ? "shell.nav.series" : "shell.nav.movies", fallback: work.kind == .series ? "Series" : "Movies")
+                    TVPageHeader(title: kindLabel, detail: work.title, backName: displayPreferences.tf("pages.workDetail.backTo", ["destination": kindLabel], fallback: "Back to \(kindLabel)"), backRole: "button")
                 case .failed(let message):
-                    TVErrorView(title: "Couldn’t load this title", message: message) {
+                    TVErrorView(title: displayPreferences.t("pages.player.couldNotStart", fallback: "Couldn\u{2019}t load this title"), message: message) {
                         Task { await viewModel.load() }
                     }
                 case .loaded:

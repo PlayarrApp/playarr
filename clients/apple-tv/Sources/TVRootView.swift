@@ -960,20 +960,23 @@ struct TVProfilesView: View {
                     // Web `.profiles-heading` top: clamp(104px, 15vh, 164px) @ 1080 → 162.
                     Color.clear.frame(height: 162 * s)
 
-                    Text("PROFILES")
+                    let profilesKicker = displayPreferences.t("pages.profiles.title", fallback: "PROFILES").uppercased()
+                    Text(profilesKicker)
                         .font(TVTheme.font(size: 10.37 * s, css: 820))
                         .tracking(1.35 * s)
                         .foregroundStyle(palette.brandInk)
-                        .parityLayout(text: "PROFILES", size: 10.37 * s, weight: 820, color: palette.brandInk, tracking: 1.35 * s)
-                        .frame(height: 15.6 * s)
+                        .parityLayout(text: profilesKicker, size: 10.37 * s, weight: 820, color: palette.brandInk, tracking: 1.35 * s)
+                        .frame(height: (displayPreferences.isThai ? 22 : 15.6) * s)
 
-                    Text("Who\u{2019}s watching?")
+                    let profilesHeading = displayPreferences.t("pages.profiles.heading", fallback: "Who\u{2019}s watching?")
+                    Text(profilesHeading)
                         .font(TVTheme.font(size: 80.64 * s, css: 500))
                         .tracking(-5.8 * s)
                         .foregroundStyle(palette.ink)
-                        .parityLayout(text: "Who\u{2019}s watching?", role: "heading", size: 80.64 * s, weight: 500, color: palette.ink, tracking: -5.8 * s)
+                        .parityLayout(text: profilesHeading, role: "heading", size: 80.64 * s, weight: 500, color: palette.ink, tracking: -5.8 * s)
                         .lineLimit(1)
-                        .frame(height: 76.6 * s)
+                        .minimumScaleFactor(displayPreferences.isThai ? 0.75 : 1.0)
+                        .frame(height: (displayPreferences.isThai ? 96 : 76.6) * s)
                         .padding(.top, 7.2 * s)
 
                     // Always paint the track (including the dashed + add tile).
@@ -1471,13 +1474,13 @@ struct TVDeviceLoginChrome: View {
                         .accessibilityHidden(true)
 
                     VStack(spacing: 0) {
-                        Text("WELCOME HOME")
+                        Text(displayPreferences.t("pages.login.kicker", fallback: "WELCOME HOME").uppercased())
                             .font(.system(size: 11.84 * s, weight: .heavy))
                             .tracking(2.13 * s)
                             .foregroundStyle(palette.inkMuted)
                             .textCase(.uppercase)
 
-                        Text("Sign in to Playarr")
+                        Text(displayPreferences.t("pages.login.heading", fallback: "Sign in to Playarr"))
                             .font(.system(size: 80.64 * s, weight: .medium))
                             .tracking(-5.81 * s)
                             .foregroundStyle(palette.ink)
@@ -1553,9 +1556,9 @@ struct TVDeviceLoginChrome: View {
     private var descriptionCopy: String {
         switch phase {
         case .manualServer:
-            return "Enter your Playarr Server address to sign in with a username and password on this device."
+            return displayPreferences.t("pages.login.description", fallback: "Enter your Playarr Server address to sign in with a username and password on this device.")
         default:
-            return "Scan the QR code with your phone or another browser to sign in on this device."
+            return displayPreferences.t("pages.login.qrDescription", fallback: "Scan the QR code with your phone or another browser to sign in on this device.")
         }
     }
 
@@ -1566,7 +1569,7 @@ struct TVDeviceLoginChrome: View {
             ProgressView()
                 .tint(palette.brandPink)
                 .padding(.top, 40 * s)
-            Text("Creating a secure sign-in code…")
+            Text(displayPreferences.t("components.deviceLogin.creatingCode", fallback: "Creating a secure sign-in code…"))
                 .font(.system(size: 15 * s, weight: .regular))
                 .foregroundStyle(palette.inkMuted)
                 .padding(.top, 16 * s)
@@ -1591,7 +1594,7 @@ struct TVDeviceLoginChrome: View {
                 )
 
                 VStack(spacing: 0) {
-                    Text("Scan the QR code, or visit")
+                    Text(displayPreferences.t("components.deviceLogin.scanQr", fallback: "Scan the QR code, or visit"))
                         .font(.system(size: 15 * s, weight: .regular))
                         .foregroundStyle(palette.inkMuted)
                         .padding(.top, 4 * s)
@@ -1599,7 +1602,7 @@ struct TVDeviceLoginChrome: View {
                         .font(.system(size: 24 * s, weight: .bold))
                         .foregroundStyle(palette.ink)
                         .padding(.top, 10 * s)
-                    Text("and enter this code")
+                    Text(displayPreferences.t("components.deviceLogin.enterCode", fallback: "and enter this code"))
                         .font(.system(size: 15 * s, weight: .regular))
                         .foregroundStyle(palette.inkMuted)
                         .padding(.top, 10 * s)
@@ -1608,11 +1611,11 @@ struct TVDeviceLoginChrome: View {
                         .tracking(7.84 * s)
                         .foregroundStyle(palette.ink)
                         .padding(.top, 6 * s)
-                    Text("Waiting for approval…")
+                    Text(displayPreferences.t("components.deviceLogin.waitingApproval", fallback: "Waiting for approval…"))
                         .font(.system(size: 13 * s, weight: .regular))
                         .foregroundStyle(palette.inkMuted)
                         .padding(.top, 12 * s)
-                    Text("Code refreshes in \(Self.formatCountdown(secondsRemaining))")
+                    Text(displayPreferences.tf("components.deviceLogin.refreshesIn", ["time": Self.formatCountdown(secondsRemaining)], fallback: "Code refreshes in \(Self.formatCountdown(secondsRemaining))"))
                         .font(.system(size: 16 * s, weight: .bold, design: .monospaced))
                         .foregroundStyle(palette.inkSoft)
                         .padding(.top, 14 * s)
@@ -1635,7 +1638,7 @@ struct TVDeviceLoginChrome: View {
 
         case .manualServer:
             VStack(alignment: .leading, spacing: 14 * s) {
-                Text("Playarr Server address")
+                Text(displayPreferences.t("pages.login.serverUrlLabel", fallback: "Playarr Server address").uppercased())
                     .font(.system(size: 12 * s, weight: .heavy))
                     .foregroundStyle(palette.inkMuted)
                     .textCase(.uppercase)
@@ -1653,7 +1656,7 @@ struct TVDeviceLoginChrome: View {
                 )
                 Button(action: connectManually) {
                     // Style owns fill/type — web `.btn.btn-primary.auth-submit`.
-                    Text(connectTask == nil ? "Connect" : "Connecting…")
+                    Text(connectTask == nil ? displayPreferences.t("settings.server.connect", fallback: "Connect") : displayPreferences.t("settings.server.connecting", fallback: "Connecting…"))
                 }
                 .buttonStyle(TVPrimaryPillButtonStyle(
                     palette: palette,
@@ -1671,7 +1674,7 @@ struct TVDeviceLoginChrome: View {
                 }
                 if let onBackToQr {
                     Button(action: onBackToQr) {
-                        Text("Sign in with QR code")
+                        Text(displayPreferences.t("pages.login.qrSubmit", fallback: "Sign in with QR code"))
                     }
                     .buttonStyle(TVSecondaryPillButtonStyle(
                         palette: palette,
@@ -1694,7 +1697,7 @@ struct TVDeviceLoginChrome: View {
         if let onManual {
             Button(action: onManual) {
                 // Web `.btn.btn-secondary.device-login-manual` full-width pill.
-                Text("Sign in manually")
+                Text(displayPreferences.t("components.deviceLogin.signInManually", fallback: "Sign in manually"))
             }
             .buttonStyle(TVSecondaryPillButtonStyle(
                 palette: palette,
@@ -1719,7 +1722,7 @@ struct TVDeviceLoginChrome: View {
     private func retryButton(scale s: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             // Web error path uses `.btn.btn-primary`, not secondary/pink text.
-            Text("Try again")
+            Text(displayPreferences.t("components.deviceLogin.tryAgain", fallback: "Try again"))
         }
         .buttonStyle(TVPrimaryPillButtonStyle(
             palette: palette,
@@ -1826,13 +1829,18 @@ struct TVAuthStageChrome: View {
     private var themeMenu: some View {
         Menu {
             ForEach(TVDisplayPreferences.ThemePreference.allCases) { option in
+                let label: String = switch option {
+                case .system: displayPreferences.t("components.themeDropdown.optionSystem", fallback: "System")
+                case .light: displayPreferences.t("components.themeDropdown.optionLight", fallback: "Light")
+                case .dark: displayPreferences.t("components.themeDropdown.optionDark", fallback: "Dark")
+                }
                 Button {
                     displayPreferences.themePreference = option
                 } label: {
                     if displayPreferences.themePreference == option {
-                        Label(option.menuLabel, systemImage: "checkmark")
+                        Label(label, systemImage: "checkmark")
                     } else {
-                        Text(option.menuLabel)
+                        Text(label)
                     }
                 }
             }
@@ -1841,7 +1849,7 @@ struct TVAuthStageChrome: View {
                 icon: "sun.max",
                 label: displayPreferences.themeTriggerLabel,
                 minWidth: 144 * scale,
-                accessibility: "Theme: \(displayPreferences.themeTriggerLabel)"
+                accessibility: "\(displayPreferences.t("components.themeDropdown.label", fallback: "Theme")): \(displayPreferences.themeTriggerLabel)"
             )
         }
         // Web `.language-dropdown-trigger:hover/focus` → accent border, scale 1.02.
@@ -1859,13 +1867,16 @@ struct TVAuthStageChrome: View {
     private var languageMenu: some View {
         Menu {
             ForEach(TVDisplayPreferences.LanguagePreference.allCases) { option in
+                let label: String = option == .system
+                    ? displayPreferences.t("settings.language.optionSystem", fallback: "Auto")
+                    : option.menuLabel
                 Button {
                     displayPreferences.languagePreference = option
                 } label: {
                     if displayPreferences.languagePreference == option {
-                        Label(option.menuLabel, systemImage: "checkmark")
+                        Label(label, systemImage: "checkmark")
                     } else {
-                        Text(option.menuLabel)
+                        Text(label)
                     }
                 }
             }
