@@ -212,3 +212,60 @@ test("a 401 whose refresh is overtaken by a profile switch is not replayed as th
   assert.equal(sent.length, 2);
   assertSession(session, "b");
 });
+
+test("a refresh arriving while a PIN unlock is in flight joins it instead of spending the old token twice", LIMIT, async () => {
+  const session = await sessionA();
+  const unlock = session.unlockWithPin("1234");
+  await settle();
+  const refresh = session.refreshAccessToken();
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].url.endsWith("/api/v1/auth/unlock"));
+  sent[0].reply(rotated("a2"));
+  assert.equal(await unlock, "ok");
+  assert.equal(await refresh, true);
+  assertSession(session, "a2");
+});
+
+test("a PIN unlock arriving while a refresh is in flight waits for it and skips unlock on success", LIMIT, async () => {
+  const session = await sessionA();
+  const refresh = session.refreshAccessToken();
+  await settle();
+  const unlock = session.unlockWithPin("1234");
+  await settle();
+  assert.equal(sent.length, 1);
+  assert.ok(sent[0].url.endsWith("/api/v1/auth/refresh"));
+  sent[0].reply(rotated("a2"));
+  assert.equal(await refresh, true);
+  assert.equal(await unlock, "ok");
+  assert.equal(sent.length, 1);
+  assertSession(session, "a2");
+});
+
+test("a PIN unlock arriving while a refresh is in flight runs after a failed refresh", LIMIT, async () => {
+  const session = await sessionA();
+  const refresh = session.refreshAccessToken();
+  await settle();
+  const unlock = session.unlockWithPin("1234");
+  await settle();
+  assert.equal(sent.length, 1);
+  sent[0].reply({ status: 403, contentType: "application/json", bodyText: '{"error":"pin_required"}' });
+  await settle();
+  assert.equal(await refresh, false);
+  assert.equal(sent.length, 2);
+  assert.ok(sent[1].url.endsWith("/api/v1/auth/unlock"));
+  sent[1].reply(rotated("a2"));
+  assert.equal(await unlock, "ok");
+  assertSession(session, "a2");
+});
+
+test("establishSession rolls back the first token write when the second write fails", LIMIT, async () => {
+  const session = await sessionA();
+  beforeWrite = async (kind, token) => {
+    if (kind === "access" && token === "access-b") {
+      throw new Error("keystore full");
+    }
+  };
+  await assert.rejects(() => session.establishSession("access-b", "refresh-b", 900), /keystore full/);
+  assertSession(session, "a");
+});

@@ -257,8 +257,39 @@ export class SessionManager implements AccessTokenProvider {
     return this.pinRequiredFlag;
   }
 
+  /**
+   * Unlocks an idle-locked session with a PIN. Shares `refreshInFlight` with
+   * `refreshAccessToken()` so the two never spend the same refresh token
+   * concurrently.
+   */
   public async unlockWithPin(pin: string): Promise<UnlockSessionResult> {
     const generation = this.sessionGeneration;
+    while (this.refreshInFlight !== null) {
+      const prior = this.refreshInFlight;
+      const priorOk = await prior;
+      if (generation !== this.sessionGeneration) {
+        return 'unauthorized';
+      }
+      if (priorOk) {
+        return 'ok';
+      }
+    }
+    const inFlight = this.performUnlockWithPin(pin, generation);
+    const slot = inFlight.then(
+      (result: UnlockSessionResult): boolean => result === 'ok',
+      (): boolean => false
+    );
+    this.refreshInFlight = slot;
+    try {
+      return await inFlight;
+    } finally {
+      if (this.refreshInFlight === slot) {
+        this.refreshInFlight = null;
+      }
+    }
+  }
+
+  private async performUnlockWithPin(pin: string, generation: number): Promise<UnlockSessionResult> {
     try {
       const refreshTokenValue = await this.loadRefreshTokenFor(generation);
       const deviceId = await getDeviceId();
@@ -287,6 +318,9 @@ export class SessionManager implements AccessTokenProvider {
       };
 
       const response = await sendHttpRequest(url, requestOptions);
+      if (generation !== this.sessionGeneration) {
+        return 'unauthorized';
+      }
       if (response.status === 0) {
         return 'network_failure';
       }
@@ -338,8 +372,32 @@ export class SessionManager implements AccessTokenProvider {
   public async establishSession(accessToken: string, refreshToken: string, expiresInSeconds: number): Promise<void> {
     await this.runBeforeSessionChange();
     await this.withTokenStore<void>(async (): Promise<void> => {
-      await persistAccessToken(accessToken);
-      await persistRefreshToken(refreshToken);
+      const previousAccess = await loadStoredAccessToken();
+      const previousRefresh = await loadStoredRefreshToken();
+      try {
+        // Persist the refresh token before the access token so a process kill between the
+        // two keystore writes never leaves a new access token paired with an old refresh token.
+        await persistRefreshToken(refreshToken);
+        await persistAccessToken(accessToken);
+      } catch (err) {
+        try {
+          if (previousRefresh === null && previousAccess === null) {
+            await clearAllSecrets();
+          } else {
+            if (previousRefresh !== null) {
+              await persistRefreshToken(previousRefresh);
+            }
+            if (previousAccess !== null) {
+              await persistAccessToken(previousAccess);
+            }
+          }
+        } catch (rollbackErr) {
+          const asRollbackError = rollbackErr as Error;
+          logError(LOG_TAG, 'failed to roll back partial token write: ' + asRollbackError.message);
+        }
+        const asError = err as Error;
+        throw asError;
+      }
       // The generation moves together with the token it describes: until here a request still carries the old token.
       this.advanceSessionGeneration();
       this.accessTokenValue = accessToken;

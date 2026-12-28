@@ -38,8 +38,11 @@ test("the blocked screen formats the end of the block", () => {
 test("live events follow the session and the foreground through the gate only", () => {
   const container = read("AppContainer.ets");
   assert.match(container, /setSessionChangeListener\(\(\): void => \{\s*gate\.sessionChanged\(session\.getAccessToken\(\) !== null\);/);
+  assert.match(container, /for \(const listener of sessionChangeListeners\) \{\s*listener\(\);/);
   assert.match(container, /liveEventsGate\.setForeground\(active\)/);
   assert.doesNotMatch(container, /\.setActive\(/);
+  const downloads = read("download/DownloadEngine.ets");
+  assert.match(downloads, /onSessionChange\(\(\): void => \{\s*this\.clearForSessionChange\(\);/);
 });
 
 test("the player uses the shared minimise, renegotiation and capability rules", () => {

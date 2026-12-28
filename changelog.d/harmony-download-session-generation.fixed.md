@@ -1,0 +1,1 @@
+- Fixed HarmonyOS `DownloadEngine` and `SessionManager` session handling (mo-lt2m5k / 17.10977): abort stale chunk/ticket retries after a session change, clear and cancel the download queue on profile switch or sign-out, serialize token refresh and PIN unlock behind a shared single-flight slot, and roll back partial token writes in `establishSession`.

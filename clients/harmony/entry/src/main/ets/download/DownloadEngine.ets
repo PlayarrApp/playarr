@@ -10,15 +10,14 @@
 
 import { common } from '@kit.AbilityKit';
 
-import { getPlayarrClient, getServerDirectory, getSessionManager } from '../AppContainer';
+import { getPlayarrClient, getServerDirectory, getSessionManager, onSessionChange } from '../AppContainer';
 import { sendHttpRequest, HttpTransportResponse } from '../net/HttpTransport';
 import { buildHeaders } from '../core/Headers.ts';
 import { downloadsUrl, downloadTicketUrl, downloadFileUrl } from '../core/Endpoints.ts';
 import { absoluteUrl } from '../core/Url.ts';
 import { clientVersion, resolveClientPlatform } from '../core/AppConfig.ts';
-import { DownloadRecord, KeepUntil } from '../core/Downloads.ts';
+import type { DownloadRecord, KeepUntil } from '../core/Downloads.ts';
 import {
-  DownloadTicket,
   CHUNK_MAX_ATTEMPTS,
   TICKET_POLL_MS,
   DEFAULT_KEEP_UNTIL,
@@ -34,8 +33,9 @@ import {
   normaliseKeepUntil,
   downloadFileName,
 } from '../core/DownloadEngine.ts';
+import type { DownloadTicket } from '../core/DownloadEngine.ts';
 import { DEVICE_PROFILE_STORAGE_KEY } from '../device/DeviceProfileService';
-import { DeviceProfile } from '../core/DeviceProfile.ts';
+import type { DeviceProfile } from '../core/DeviceProfile.ts';
 import { initDownloadStore, loadIndex, saveIndex, downloadPath, appendBytes, fileSize, deleteFile } from './DownloadStore';
 import { logWarn } from '../util/Log';
 
@@ -56,6 +56,7 @@ class Engine {
   private listeners: (() => void)[] = [];
   private running: boolean = false;
   private started: boolean = false;
+  private queueGeneration: number = 0;
 
   /** Loads the saved index, drops lapsed downloads and resumes the unfinished ones. Call once the app container is up. */
   public start(context: common.Context): void {
@@ -65,8 +66,23 @@ class Engine {
     this.started = true;
     initDownloadStore(context);
     this.records = loadIndex();
+    onSessionChange((): void => {
+      this.clearForSessionChange();
+    });
     this.sweep();
     this.kick();
+  }
+
+  /** Cancels any in-flight work, removes local files and clears the queue after a sign-out or profile switch. */
+  public clearForSessionChange(): void {
+    this.queueGeneration = this.queueGeneration + 1;
+    this.running = false;
+    const oldRecords = this.records;
+    this.records = [];
+    for (const record of oldRecords) {
+      this.deleteLocalFile(record);
+    }
+    this.changed();
   }
 
   public list(): DownloadRecord[] {
@@ -196,7 +212,9 @@ class Engine {
   }
 
   private changed(): void {
-    saveIndex(this.records);
+    if (this.started) {
+      saveIndex(this.records);
+    }
     for (const listener of this.listeners) {
       listener();
     }
@@ -223,18 +241,23 @@ class Engine {
       return;
     }
     this.running = true;
-    this.loop();
+    this.loop(this.queueGeneration);
   }
 
-  private async loop(): Promise<void> {
-    while (true) {
-      const next = this.nextUnfinished();
-      if (next === undefined) {
-        break;
+  private async loop(queueGeneration: number): Promise<void> {
+    try {
+      while (queueGeneration === this.queueGeneration) {
+        const next = this.nextUnfinished();
+        if (next === undefined) {
+          break;
+        }
+        await this.process(next, queueGeneration);
       }
-      await this.process(next);
+    } finally {
+      if (this.queueGeneration === queueGeneration) {
+        this.running = false;
+      }
     }
-    this.running = false;
   }
 
   private nextUnfinished(): DownloadRecord | undefined {
@@ -246,10 +269,15 @@ class Engine {
     return undefined;
   }
 
+  private isStale(queueGeneration: number, sessionGeneration: number): boolean {
+    return queueGeneration !== this.queueGeneration || sessionGeneration !== getSessionManager().getSessionGeneration();
+  }
+
   /** Runs one record until it is ready, stopped or failed. */
-  private async process(record: DownloadRecord): Promise<void> {
+  private async process(record: DownloadRecord, queueGeneration: number): Promise<void> {
+    const sessionGeneration = getSessionManager().getSessionGeneration();
     let ticket: DownloadTicket | null = null;
-    while (true) {
+    while (!this.isStale(queueGeneration, sessionGeneration)) {
       const step = nextStep(record, ticket);
       if (step === 'stop' || step === 'done') {
         if (step === 'done') {
@@ -264,14 +292,17 @@ class Engine {
         return;
       }
       if (step === 'createTicket') {
-        const created = await this.createTicket(record);
-        if (!created) {
+        const created = await this.createTicket(record, queueGeneration, sessionGeneration);
+        if (!created || this.isStale(queueGeneration, sessionGeneration)) {
           return;
         }
         continue;
       }
       if (step === 'pollTicket') {
-        ticket = await this.readTicket(record);
+        ticket = await this.readTicket(record, queueGeneration, sessionGeneration);
+        if (this.isStale(queueGeneration, sessionGeneration)) {
+          return;
+        }
         if (ticket === null || ticket.status === 'queued' || ticket.status === 'processing') {
           if (ticket !== null) {
             record.status = statusFromTicket(ticket.status, 0, null);
@@ -283,7 +314,7 @@ class Engine {
       }
       // fetchChunk
       if (ticket === null) {
-        ticket = await this.readTicket(record);
+        ticket = await this.readTicket(record, queueGeneration, sessionGeneration);
         continue;
       }
       record.sizeBytes = ticket.size_bytes;
@@ -293,16 +324,19 @@ class Engine {
       }
       // The file is the truth for resuming: bytes saved before a restart count.
       record.downloadedBytes = fileSize(record.filePath);
-      const ok = await this.fetchChunk(record, ticket);
+      const ok = await this.fetchChunk(record, ticket, queueGeneration, sessionGeneration);
       if (!ok) {
         return;
       }
     }
   }
 
-  private async createTicket(record: DownloadRecord): Promise<boolean> {
+  private async createTicket(record: DownloadRecord, queueGeneration: number, sessionGeneration: number): Promise<boolean> {
     const body: CreateTicketBody = { media_file_id: record.mediaFileId !== undefined ? record.mediaFileId : '', quality_id: record.qualityId !== undefined ? record.qualityId : 'original' };
     const result = await getPlayarrClient().postJson<CreateTicketBody, DownloadTicket>(downloadsUrl(), body);
+    if (this.isStale(queueGeneration, sessionGeneration)) {
+      return false;
+    }
     if (result.kind === 'ok') {
       record.ticketId = result.value.id;
       record.status = statusFromTicket(result.value.status, 0, result.value.size_bytes);
@@ -315,9 +349,12 @@ class Engine {
     return false;
   }
 
-  private async readTicket(record: DownloadRecord): Promise<DownloadTicket | null> {
+  private async readTicket(record: DownloadRecord, queueGeneration: number, sessionGeneration: number): Promise<DownloadTicket | null> {
     const ticketId = record.ticketId !== undefined ? record.ticketId : '';
     const result = await getPlayarrClient().getJson<DownloadTicket>(downloadTicketUrl(ticketId));
+    if (this.isStale(queueGeneration, sessionGeneration)) {
+      return null;
+    }
     if (result.kind === 'ok') {
       return result.value;
     }
@@ -329,7 +366,12 @@ class Engine {
   }
 
   /** Fetches and saves one chunk; false when the record stopped (failed, expired or canceled). */
-  private async fetchChunk(record: DownloadRecord, ticket: DownloadTicket): Promise<boolean> {
+  private async fetchChunk(
+    record: DownloadRecord,
+    ticket: DownloadTicket,
+    queueGeneration: number,
+    sessionGeneration: number
+  ): Promise<boolean> {
     const saved = record.downloadedBytes !== undefined && record.downloadedBytes !== null ? record.downloadedBytes : 0;
     const range = nextChunkRange(saved, ticket.size_bytes);
     if (range === null) {
@@ -345,18 +387,33 @@ class Engine {
     const url = absoluteUrl(baseUrl, downloadFileUrl(ticket.id));
     let attempt = 0;
     while (attempt < CHUNK_MAX_ATTEMPTS) {
+      if (this.isStale(queueGeneration, sessionGeneration)) {
+        return false;
+      }
       attempt = attempt + 1;
       const headers: Map<string, string> = buildHeaders(platformWireName(), clientVersion, getSessionManager().getAccessToken());
       headers.set('Range', rangeHeader(range));
       const response: HttpTransportResponse = await sendHttpRequest(url, { method: 'GET', headers: headers, dataType: 'array_buffer' });
+      if (this.isStale(queueGeneration, sessionGeneration)) {
+        return false;
+      }
       if (response.status === 401) {
-        await getSessionManager().refreshAccessToken();
+        const refreshed = await getSessionManager().refreshAccessToken();
+        if (this.isStale(queueGeneration, sessionGeneration)) {
+          return false;
+        }
+        if (!refreshed) {
+          record.status = 'failed';
+          record.errorMessage = 'The session expired. Sign in again.';
+          this.changed();
+          return false;
+        }
         continue;
       }
       if (response.status === 409) {
         // Not ready after all: go back to polling the ticket.
         await this.sleep(TICKET_POLL_MS);
-        return true;
+        return !this.isStale(queueGeneration, sessionGeneration);
       }
       if (chunkReplyOk(response.status, range.from) && response.bodyBytes !== undefined) {
         if (!appendBytes(record.filePath !== undefined ? record.filePath : '', response.bodyBytes)) {
@@ -379,6 +436,9 @@ class Engine {
       }
       logWarn(LOG_TAG, 'chunk attempt ' + String(attempt) + ' failed with status ' + String(response.status));
       await this.sleep(1000 * attempt);
+    }
+    if (this.isStale(queueGeneration, sessionGeneration)) {
+      return false;
     }
     // Out of attempts: leave the saved bytes, mark failed so the user can retry (retry resumes by a new ticket).
     record.status = 'failed';
