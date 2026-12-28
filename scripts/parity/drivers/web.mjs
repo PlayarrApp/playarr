@@ -773,7 +773,7 @@ export async function createDriver({ playwright = chromium, secrets } = {}) {
           const f = await frames({ startWithinSeconds: 30, advanceSeconds: 3 }, { offline: true });
           if (f.state !== "playing" && env.PARITY_DEBUG) { await page.screenshot({ path: `${env.PARITY_DEBUG}/${c.id}.png` }); }
           if (f.state === "playing") return ok(`offline frames advanced ${f.advancedSeconds.toFixed(1)}s`);
-          const seen = await page.evaluate(() => { const v = document.querySelector("video"); return { path: location.pathname, video: v && { source: v.currentSrc.split(":")[0], readyState: v.readyState, networkState: v.networkState, paused: v.paused, time: v.currentTime, error: v.error?.message ?? null }, text: document.body.innerText.replace(/\s+/g, " ").slice(0, 200) }; });
+          const seen = await page.evaluate((includeText) => { const v = document.querySelector("video"); const out = { path: location.pathname, video: v && { source: v.currentSrc.split(":")[0], readyState: v.readyState, networkState: v.networkState, paused: v.paused, time: v.currentTime, error: v.error?.message ?? null } }; if (includeText) out.text = document.body.innerText.replace(/\s+/g, " ").slice(0, 200); return out; }, Boolean(env.PARITY_DEBUG));
           return bad(JSON.stringify({ ...f, ...seen }));
         } finally { await ctx.setOffline(false); }
       }
