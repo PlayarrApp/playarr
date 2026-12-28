@@ -19,6 +19,18 @@ fn tombstone_suffix(id: Uuid) -> String {
     format!("{TOMBSTONE_MARK}{id}")
 }
 
+/// Canonicalises a tombstoned username so it always carries this row's own
+/// `~deleted~<id>` suffix, stripping any existing `~deleted~...` suffix first.
+/// Prevents a remote peer from squatting on another user's predictable tombstone
+/// username (e.g. `alice~deleted~<alice-id>`) via a tombstone of its own user.
+fn canonical_tombstone_username(raw_username: &str, id: Uuid) -> String {
+    let base = raw_username
+        .split_once(TOMBSTONE_MARK)
+        .map(|(prefix, _)| prefix)
+        .unwrap_or(raw_username);
+    format!("{base}{}", tombstone_suffix(id))
+}
+
 /// Sync-only metadata for one row: `updated_at`/`origin_peer_id`/
 /// `deleted_at` -- deliberately kept off `playarr_model::User`/
 /// `playarr_model::Policy` themselves (see this module's own doc
@@ -93,6 +105,20 @@ pub trait UserRepo: Send + Sync {
     /// `docs/architecture/peer-groups.md` §2.2's scope note. A no-op if
     /// the row already has an `origin_peer_id`.
     async fn set_origin_peer_id_if_unset(&self, id: Uuid, peer_id: Uuid) -> Result<(), DbError>;
+
+    /// Atomically sets `origin_peer_id` on a row whose origin is still `NULL`,
+    /// returning `true` if this call claimed the row or `false` if the row
+    /// already had an `origin_peer_id` (or does not exist).
+    async fn assign_origin_peer_id_if_unset(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+    ) -> Result<bool, DbError>;
+
+    /// Resets `updated_at` to `UNIX_EPOCH` so the assigned origin's current
+    /// state (including previously-skipped disables or deletes) applies cleanly
+    /// on the next sync pass even when its timestamp predates local edits.
+    async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError>;
 
     /// Reads `updated_at`/`origin_peer_id`/`deleted_at` for `id`, regardless
     /// of soft-delete state (unlike `find_by_id`, which filters `deleted_at
@@ -348,9 +374,28 @@ impl UserRepo for SqlxUserRepo {
     }
 
     async fn set_origin_peer_id_if_unset(&self, id: Uuid, peer_id: Uuid) -> Result<(), DbError> {
+        let _ = self.assign_origin_peer_id_if_unset(id, peer_id).await?;
+        Ok(())
+    }
+
+    async fn assign_origin_peer_id_if_unset(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+    ) -> Result<bool, DbError> {
         let sql = "UPDATE users SET origin_peer_id = ? WHERE id = ? AND origin_peer_id IS NULL";
-        sqlx::query(sql)
+        let result = sqlx::query(sql)
             .bind(peer_id.to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError> {
+        let sql = "UPDATE users SET updated_at = ? WHERE id = ?";
+        sqlx::query(sql)
+            .bind(format_datetime(DateTime::<Utc>::UNIX_EPOCH))
             .bind(id.to_string())
             .execute(&self.pool)
             .await?;
@@ -387,9 +432,10 @@ impl UserRepo for SqlxUserRepo {
     }
 
     async fn apply_synced(&self, user: &User, metadata: SyncMetadata) -> Result<(), DbError> {
-        // A tombstone from a peer that predates username release still carries the live name; free it.
-        let username = if metadata.deleted_at.is_some() && !user.username.contains(TOMBSTONE_MARK) {
-            format!("{}{}", user.username, tombstone_suffix(user.id))
+        // Always canonicalise tombstoned usernames with this row's own ID suffix so a remote peer
+        // cannot squat on another user's predictable `<name>~deleted~<other-id>` tombstone name.
+        let username = if metadata.deleted_at.is_some() {
+            canonical_tombstone_username(&user.username, user.id)
         } else {
             user.username.clone()
         };
@@ -430,11 +476,7 @@ impl UserRepo for SqlxUserRepo {
         updated_at: DateTime<Utc>,
         deleted_at: DateTime<Utc>,
     ) -> Result<(), DbError> {
-        let username = if !incoming_username.contains(TOMBSTONE_MARK) {
-            format!("{incoming_username}{}", tombstone_suffix(id))
-        } else {
-            incoming_username.to_string()
-        };
+        let username = canonical_tombstone_username(incoming_username, id);
         let sql = "UPDATE users SET username = ?, updated_at = ?, deleted_at = ? WHERE id = ?";
         let result = sqlx::query(sql)
             .bind(username)

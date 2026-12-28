@@ -639,6 +639,27 @@ paths:
       - peer-groups
       summary: Lists peer-sync conflicts that require admin review, newest first.
       operationId: list_sync_conflicts_handler
+      parameters:
+      - name: limit
+        in: query
+        description: Maximum number of conflict entries to return (default 50, max 200).
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+      - name: offset
+        in: query
+        description: Number of conflict entries to skip (default 0).
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
       responses:
         '200':
           description: Sync conflicts requiring admin review

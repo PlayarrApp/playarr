@@ -49,6 +49,20 @@ pub trait PolicyRepo: Send + Sync {
     /// set_origin_peer_id_if_unset`'s doc comment for the full rationale.
     async fn set_origin_peer_id_if_unset(&self, id: Uuid, peer_id: Uuid) -> Result<(), DbError>;
 
+    /// Atomically sets `origin_peer_id` on a row whose origin is still `NULL`,
+    /// returning `true` if this call claimed the row or `false` if the row
+    /// already had an `origin_peer_id` (or does not exist).
+    async fn assign_origin_peer_id_if_unset(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+    ) -> Result<bool, DbError>;
+
+    /// Resets `updated_at` to `UNIX_EPOCH` so the assigned origin's current
+    /// state applies cleanly on the next sync pass even when its timestamp
+    /// predates local edits.
+    async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError>;
+
     /// Reads `updated_at`/`origin_peer_id`/`deleted_at` for `id`, regardless
     /// of soft-delete state -- see `crate::repo::user::UserRepo::
     /// get_sync_metadata`'s doc comment for the full rationale, identical
@@ -283,9 +297,28 @@ impl PolicyRepo for SqlxPolicyRepo {
     }
 
     async fn set_origin_peer_id_if_unset(&self, id: Uuid, peer_id: Uuid) -> Result<(), DbError> {
+        let _ = self.assign_origin_peer_id_if_unset(id, peer_id).await?;
+        Ok(())
+    }
+
+    async fn assign_origin_peer_id_if_unset(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+    ) -> Result<bool, DbError> {
         let sql = "UPDATE policies SET origin_peer_id = ? WHERE id = ? AND origin_peer_id IS NULL";
-        sqlx::query(sql)
+        let result = sqlx::query(sql)
             .bind(peer_id.to_string())
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError> {
+        let sql = "UPDATE policies SET updated_at = ? WHERE id = ?";
+        sqlx::query(sql)
+            .bind(format_datetime(DateTime::<Utc>::UNIX_EPOCH))
             .bind(id.to_string())
             .execute(&self.pool)
             .await?;

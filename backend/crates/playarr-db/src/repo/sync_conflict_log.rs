@@ -31,6 +31,56 @@ use crate::codec::{bool_from_i64, bool_to_i64, format_datetime, parse_datetime, 
 use crate::error::DbError;
 use crate::pool::DbPool;
 
+const SENSITIVE_CONFLICT_KEYS: &[&str] = &[
+    "password_hash",
+    "password",
+    "email",
+    "api_key",
+    "api_key_encrypted",
+    "private_key",
+    "secret",
+    "token",
+    "token_hash",
+    "access_token",
+    "refresh_token",
+];
+
+fn redact_value(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(map) => {
+            map.retain(|k, _| {
+                let lower = k.to_ascii_lowercase();
+                !SENSITIVE_CONFLICT_KEYS.contains(&lower.as_str())
+            });
+            for v in map.values_mut() {
+                redact_value(v);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                redact_value(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Strips credential, PII, and secret fields (`password_hash`, `email`, tokens,
+/// keys) from a JSON-encoded `sync_conflict_log.losing_value_json` payload,
+/// including nested objects such as `{"row": ..., "apply_error": ...}`.
+///
+/// Applied on both write and read so neither newly-logged conflicts nor
+/// pre-existing raw rows in the database can leak credentials over HTTP.
+pub fn redact_conflict_json(raw: &str) -> String {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(mut value) => {
+            redact_value(&mut value);
+            serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())
+        }
+        Err(_) => "{}".to_string(),
+    }
+}
+
 /// One losing write from an LWW conflict resolution -- column-for-column
 /// mirror of the `sync_conflict_log` table
 /// (`backend/migrations/sqlite/0033_peer_sync_state.sql`).
@@ -73,6 +123,14 @@ pub trait SyncConflictLogRepo: Send + Sync {
     /// Every row with `requires_admin_review = true`, most recently
     /// detected first -- the admin "Sync Conflicts" page's read (§3.6).
     async fn list_requiring_review(&self) -> Result<Vec<SyncConflictLog>, DbError>;
+
+    /// Bounded page of rows with `requires_admin_review = true`, most recently
+    /// detected first.
+    async fn list_requiring_review_page(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<SyncConflictLog>, DbError>;
 
     /// Marks one row `requires_admin_review = false`. Idempotent -- marking
     /// an already-reviewed row again still succeeds, since review is a
@@ -146,6 +204,23 @@ impl SyncConflictLogRepo for SqlxSyncConflictLogRepo {
              ORDER BY detected_at DESC"
         );
         let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+        rows.iter().map(from_row).collect()
+    }
+
+    async fn list_requiring_review_page(
+        &self,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<SyncConflictLog>, DbError> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM sync_conflict_log WHERE requires_admin_review = 1 \
+             ORDER BY detected_at DESC LIMIT ? OFFSET ?"
+        );
+        let rows = sqlx::query(&sql)
+            .bind(i64::from(limit))
+            .bind(i64::from(offset))
+            .fetch_all(&self.pool)
+            .await?;
         rows.iter().map(from_row).collect()
     }
 

@@ -32,7 +32,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use base64::Engine;
@@ -40,7 +40,7 @@ use chrono::{DateTime, Duration, Utc};
 use ed25519_dalek::SigningKey;
 use playarr_model::{NodeIdentity, PeerAddress, PeerGroup, PeerNode, PeerNodeStatus, Sensitive};
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
 use crate::auth_extractor::{AdminUser, AuthUser};
@@ -1034,11 +1034,23 @@ impl From<playarr_db::SyncConflictLog> for SyncConflictEntry {
             entity_id: entry.entity_id,
             winning_peer_id: entry.winning_peer_id,
             losing_peer_id: entry.losing_peer_id,
-            losing_value_json: entry.losing_value_json,
+            losing_value_json: playarr_db::redact_conflict_json(&entry.losing_value_json),
             detected_at: entry.detected_at,
             requires_admin_review: entry.requires_admin_review,
         }
     }
+}
+
+pub const DEFAULT_SYNC_CONFLICTS_LIMIT: u32 = 50;
+pub const MAX_SYNC_CONFLICTS_LIMIT: u32 = 200;
+
+/// Query parameters for [`list_sync_conflicts_handler`].
+#[derive(Debug, Default, Deserialize, IntoParams)]
+pub struct ListSyncConflictsQuery {
+    /// Maximum number of conflict entries to return (default 50, max 200).
+    pub limit: Option<u32>,
+    /// Number of conflict entries to skip (default 0).
+    pub offset: Option<u32>,
 }
 
 /// Lists peer-sync conflicts that require admin review, newest first.
@@ -1046,6 +1058,7 @@ impl From<playarr_db::SyncConflictLog> for SyncConflictEntry {
     get,
     path = "/api/v1/admin/peer-groups/conflicts",
     tag = "peer-groups",
+    params(ListSyncConflictsQuery),
     responses(
         (status = 200, description = "Sync conflicts requiring admin review", body = Vec<SyncConflictEntry>),
         (status = 401, description = "Missing or invalid access token"),
@@ -1055,10 +1068,16 @@ impl From<playarr_db::SyncConflictLog> for SyncConflictEntry {
 pub async fn list_sync_conflicts_handler(
     State(state): State<AppState>,
     _admin: AdminUser,
+    Query(query): Query<ListSyncConflictsQuery>,
 ) -> Result<Json<Vec<SyncConflictEntry>>, ApiError> {
+    let limit = query
+        .limit
+        .unwrap_or(DEFAULT_SYNC_CONFLICTS_LIMIT)
+        .clamp(1, MAX_SYNC_CONFLICTS_LIMIT);
+    let offset = query.offset.unwrap_or(0);
     let entries = state
         .sync_conflict_log_repo
-        .list_requiring_review()
+        .list_requiring_review_page(limit, offset)
         .await
         .map_err(|err| ApiError::internal(format!("failed to list sync conflicts: {err}")))?;
     Ok(Json(
@@ -1146,13 +1165,21 @@ pub async fn assign_sync_origin_handler(
         .peer_node_repo
         .get(body.origin_peer_id)
         .await
-        .map_err(|err| ApiError::internal(format!("failed to look up peer node: {err}")))?;
-    if known_peer.is_none() {
+        .map_err(|err| ApiError::internal(format!("failed to look up peer node: {err}")))?
+        .ok_or_else(|| {
+            ApiError::bad_request(format!(
+                "origin_peer_id {} is not a known peer node",
+                body.origin_peer_id
+            ))
+        })?;
+    if known_peer.status != PeerNodeStatus::Active {
         return Err(ApiError::bad_request(format!(
-            "origin_peer_id {} is not a known peer node",
+            "origin_peer_id {} is not an active member of the peer group",
             body.origin_peer_id
         )));
     }
+
+    let reset_for_origin_resync = !known_peer.is_self;
 
     match body.entity_type {
         SyncOriginEntityType::User => {
@@ -1171,13 +1198,29 @@ pub async fn assign_sync_origin_handler(
                     "user already has an assigned origin_peer_id",
                 ));
             }
-            state
+            let assigned = state
                 .user_repo
-                .set_origin_peer_id_if_unset(body.entity_id, body.origin_peer_id)
+                .assign_origin_peer_id_if_unset(body.entity_id, body.origin_peer_id)
                 .await
                 .map_err(|err| {
                     ApiError::internal(format!("failed to assign user origin_peer_id: {err}"))
                 })?;
+            if !assigned {
+                return Err(ApiError::conflict(
+                    "user already has an assigned origin_peer_id",
+                ));
+            }
+            if reset_for_origin_resync {
+                state
+                    .user_repo
+                    .reset_updated_at_for_resync(body.entity_id)
+                    .await
+                    .map_err(|err| {
+                        ApiError::internal(format!(
+                            "failed to reset user updated_at for origin resync: {err}"
+                        ))
+                    })?;
+            }
         }
         SyncOriginEntityType::Policy => {
             let meta = state
@@ -1195,14 +1238,48 @@ pub async fn assign_sync_origin_handler(
                     "policy already has an assigned origin_peer_id",
                 ));
             }
-            state
+            let assigned = state
                 .policy_repo
-                .set_origin_peer_id_if_unset(body.entity_id, body.origin_peer_id)
+                .assign_origin_peer_id_if_unset(body.entity_id, body.origin_peer_id)
                 .await
                 .map_err(|err| {
                     ApiError::internal(format!("failed to assign policy origin_peer_id: {err}"))
                 })?;
+            if !assigned {
+                return Err(ApiError::conflict(
+                    "policy already has an assigned origin_peer_id",
+                ));
+            }
+            if reset_for_origin_resync {
+                state
+                    .policy_repo
+                    .reset_updated_at_for_resync(body.entity_id)
+                    .await
+                    .map_err(|err| {
+                        ApiError::internal(format!(
+                            "failed to reset policy updated_at for origin resync: {err}"
+                        ))
+                    })?;
+            }
         }
+    }
+
+    if reset_for_origin_resync {
+        state
+            .peer_sync_state_repo
+            .upsert(&playarr_db::PeerSyncState {
+                peer_node_id: body.origin_peer_id,
+                entity: "accounts".to_string(),
+                cursor: None,
+                last_synced_at: Some(Utc::now()),
+            })
+            .await
+            .map_err(|err| {
+                ApiError::internal(format!(
+                    "failed to reset accounts sync cursor for origin peer {}: {err}",
+                    body.origin_peer_id
+                ))
+            })?;
     }
 
     Ok(Json(AssignSyncOriginResponse {
@@ -2149,5 +2226,508 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(conflict_resp.status(), StatusCode::CONFLICT);
+    }
+
+    /// F3: A disable and a delete that arrived while `origin_peer_id` was NULL
+    /// must apply cleanly after `PUT /origin` using their original timestamps
+    /// (without needing a newer timestamp on the origin).
+    #[tokio::test]
+    async fn f3_put_origin_recovers_previously_skipped_disable_and_delete() {
+        use chrono::SubsecRound;
+        use playarr_peer_sync::account_sync::{
+            apply_accounts_response, AccountsResponse, UserSyncRow,
+        };
+
+        let (router, state) = test_state().await;
+        let admin_id = Uuid::new_v4();
+        seed_admin_user(&state, admin_id).await;
+        let token = mint_access_token(&state, admin_id);
+
+        router
+            .clone()
+            .oneshot(put_self_request(&token, "home"))
+            .await
+            .unwrap();
+        let found_resp = router
+            .clone()
+            .oneshot(found_group_request(&token, "Home Group"))
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(found_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let founded: FoundPeerGroupResponse = serde_json::from_slice(&bytes).unwrap();
+        let self_peer_id = founded.self_node.id;
+
+        let mut peer_a = founded.self_node.clone();
+        peer_a.id = Uuid::new_v4();
+        peer_a.name = "peer-a".to_string();
+        peer_a.is_self = false;
+        peer_a.status = PeerNodeStatus::Active;
+        state.app.peer_node_repo.upsert(&peer_a).await.unwrap();
+
+        let t0 = (Utc::now() - Duration::minutes(10)).trunc_subsecs(3);
+        let t1 = t0 + Duration::minutes(1);
+        let t2 = t0 + Duration::minutes(2);
+
+        let policy = playarr_model::Policy {
+            id: Uuid::new_v4(),
+            name: "Legacy Policy".to_string(),
+            library_allow: vec![],
+            group_library_allow: vec![],
+            blocked_folders: vec![],
+            max_rating: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
+            can_transcode: true,
+            can_download: false,
+            can_delete: false,
+            can_share_public: false,
+            can_request: false,
+            device_allow: vec![],
+            max_concurrent_sessions: None,
+            household: Default::default(),
+            access_schedule: None,
+            can_stream: true,
+            is_admin: false,
+        };
+        state
+            .policy_repo
+            .apply_synced(
+                &policy,
+                playarr_db::SyncMetadata {
+                    updated_at: t0,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut u_disable = playarr_model::User {
+            id: Uuid::new_v4(),
+            username: "legacy-disable".to_string(),
+            display_name: "Legacy Disable".to_string(),
+            email: None,
+            password_hash: Sensitive::new("hash".to_string()),
+            policy_id: policy.id,
+            created_at: t0,
+            disabled: false,
+            preferred_audio_language: "en".to_string(),
+        };
+        let u_delete = playarr_model::User {
+            id: Uuid::new_v4(),
+            username: "legacy-delete".to_string(),
+            display_name: "Legacy Delete".to_string(),
+            email: None,
+            password_hash: Sensitive::new("hash".to_string()),
+            policy_id: policy.id,
+            created_at: t0,
+            disabled: false,
+            preferred_audio_language: "en".to_string(),
+        };
+        for u in [&u_disable, &u_delete] {
+            state
+                .user_repo
+                .apply_synced(
+                    u,
+                    playarr_db::SyncMetadata {
+                        updated_at: t0,
+                        origin_peer_id: None,
+                        deleted_at: None,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+
+        // Origin A disables `u_disable` at t1 and deletes `u_delete` at t2 while
+        // both rows still have `origin_peer_id = NULL` on this node.
+        u_disable.disabled = true;
+        let origin_page = AccountsResponse {
+            policies: vec![],
+            users: vec![
+                UserSyncRow {
+                    user: u_disable.clone(),
+                    updated_at: t1,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: None,
+                },
+                UserSyncRow {
+                    user: u_delete.clone(),
+                    updated_at: t2,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: Some(t2),
+                },
+            ],
+            server_time: "cursor-after-t2".to_string(),
+        };
+        apply_accounts_response(
+            origin_page.clone(),
+            peer_a.id,
+            self_peer_id,
+            &state.user_repo,
+            &state.policy_repo,
+            &state.app.peer_sync_state_repo,
+            &state.app.sync_conflict_log_repo,
+        )
+        .await
+        .unwrap();
+
+        // Both were skipped while NULL-origin, and cursor moved past t2.
+        assert!(
+            !state
+                .user_repo
+                .find_by_id(u_disable.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .disabled
+        );
+        assert!(state
+            .user_repo
+            .find_by_id(u_delete.id)
+            .await
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            state
+                .app
+                .peer_sync_state_repo
+                .get(peer_a.id, "accounts")
+                .await
+                .unwrap()
+                .unwrap()
+                .cursor
+                .as_deref(),
+            Some("cursor-after-t2")
+        );
+
+        // Admin repairs both rows via PUT /api/v1/admin/peer-groups/origin.
+        for entity_id in [u_disable.id, u_delete.id] {
+            let body = serde_json::to_string(&AssignSyncOriginRequest {
+                entity_type: SyncOriginEntityType::User,
+                entity_id,
+                origin_peer_id: peer_a.id,
+            })
+            .unwrap();
+            let resp = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/api/v1/admin/peer-groups/origin")
+                        .header("content-type", "application/json")
+                        .header("Authorization", bearer_header(&token))
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        // Accounts sync cursor for `peer_a` is reset to None for full re-pull.
+        assert_eq!(
+            state
+                .app
+                .peer_sync_state_repo
+                .get(peer_a.id, "accounts")
+                .await
+                .unwrap()
+                .unwrap()
+                .cursor,
+            None
+        );
+
+        // Next sync from origin A delivers the EXACT SAME original timestamps (t1, t2).
+        apply_accounts_response(
+            origin_page,
+            peer_a.id,
+            self_peer_id,
+            &state.user_repo,
+            &state.policy_repo,
+            &state.app.peer_sync_state_repo,
+            &state.app.sync_conflict_log_repo,
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            state
+                .user_repo
+                .find_by_id(u_disable.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .disabled,
+            "previously-skipped disable must apply after PUT /origin with original timestamp"
+        );
+        assert!(
+            state
+                .user_repo
+                .find_by_id(u_delete.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "previously-skipped delete must apply after PUT /origin with original timestamp"
+        );
+    }
+
+    /// F4 (read-side): `GET /api/v1/admin/peer-groups/conflicts` must never
+    /// expose `password_hash` or raw email values, even for pre-existing raw DB rows
+    /// or nested apply-failure envelopes.
+    #[tokio::test]
+    async fn f4_get_conflicts_redacts_password_hash_and_email_even_for_preexisting_rows() {
+        let (router, state) = test_state().await;
+        let admin_id = Uuid::new_v4();
+        seed_admin_user(&state, admin_id).await;
+        let token = mint_access_token(&state, admin_id);
+
+        let raw_top_level = playarr_db::SyncConflictLog {
+            id: Uuid::new_v4(),
+            entity_type: "user".to_string(),
+            entity_id: Uuid::new_v4(),
+            winning_peer_id: Uuid::new_v4(),
+            losing_peer_id: Uuid::new_v4(),
+            losing_value_json: serde_json::json!({
+                "id": Uuid::new_v4(),
+                "username": "alice",
+                "email": "alice-raw@example.com",
+                "password_hash": "$argon2id$v=19$m=19456$preexisting-secret-hash",
+                "disabled": false
+            })
+            .to_string(),
+            detected_at: Utc::now(),
+            requires_admin_review: true,
+        };
+        let raw_nested = playarr_db::SyncConflictLog {
+            id: Uuid::new_v4(),
+            entity_type: "user".to_string(),
+            entity_id: Uuid::new_v4(),
+            winning_peer_id: Uuid::new_v4(),
+            losing_peer_id: Uuid::new_v4(),
+            losing_value_json: serde_json::json!({
+                "row": {
+                    "id": Uuid::new_v4(),
+                    "username": "bob",
+                    "email": "bob-nested@example.com",
+                    "password_hash": "$argon2id$v=19$m=19456$nested-secret-hash"
+                },
+                "apply_error": "UNIQUE constraint failed: users.username"
+            })
+            .to_string(),
+            detected_at: Utc::now(),
+            requires_admin_review: true,
+        };
+        state
+            .app
+            .sync_conflict_log_repo
+            .create(&raw_top_level)
+            .await
+            .unwrap();
+        state
+            .app
+            .sync_conflict_log_repo
+            .create(&raw_nested)
+            .await
+            .unwrap();
+
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/admin/peer-groups/conflicts")
+                    .header("Authorization", bearer_header(&token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body_str = String::from_utf8(bytes.to_vec()).unwrap();
+        for forbidden in [
+            "password_hash",
+            "preexisting-secret-hash",
+            "nested-secret-hash",
+            "alice-raw@example.com",
+            "bob-nested@example.com",
+        ] {
+            assert!(
+                !body_str.contains(forbidden),
+                "GET /conflicts leaked `{forbidden}`: {body_str}"
+            );
+        }
+        assert!(body_str.contains("alice"));
+        assert!(body_str.contains("apply_error"));
+    }
+
+    /// F6 & F7: `PUT /origin` rejects non-active peers, `GET /conflicts` supports
+    /// bounded pagination, and all 3 admin endpoints enforce 401/403 auth.
+    #[tokio::test]
+    async fn f6_f7_admin_conflicts_and_origin_hardening_and_auth() {
+        let (router, state) = test_state().await;
+        let admin_id = Uuid::new_v4();
+        seed_admin_user(&state, admin_id).await;
+        let admin_token = mint_access_token(&state, admin_id);
+
+        let normal_user_id = Uuid::new_v4();
+        crate::test_support::seed_streaming_user(&state, normal_user_id).await;
+        let user_token = mint_access_token(&state, normal_user_id);
+
+        // 401 / 403 checks for all 3 endpoints.
+        let sample_conflict_id = Uuid::new_v4();
+        let origin_payload = serde_json::to_string(&AssignSyncOriginRequest {
+            entity_type: SyncOriginEntityType::User,
+            entity_id: Uuid::new_v4(),
+            origin_peer_id: Uuid::new_v4(),
+        })
+        .unwrap();
+
+        for (method, uri, body) in [
+            (
+                "GET",
+                "/api/v1/admin/peer-groups/conflicts".to_string(),
+                None,
+            ),
+            (
+                "POST",
+                format!("/api/v1/admin/peer-groups/conflicts/{sample_conflict_id}/review"),
+                None,
+            ),
+            (
+                "PUT",
+                "/api/v1/admin/peer-groups/origin".to_string(),
+                Some(origin_payload.clone()),
+            ),
+        ] {
+            let mut unauth_req = Request::builder().method(method).uri(&uri);
+            if body.is_some() {
+                unauth_req = unauth_req.header("content-type", "application/json");
+            }
+            let unauth_resp = router
+                .clone()
+                .oneshot(
+                    unauth_req
+                        .body(body.clone().map(Body::from).unwrap_or_else(Body::empty))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                unauth_resp.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {uri} without token must return 401"
+            );
+
+            let mut user_req = Request::builder()
+                .method(method)
+                .uri(&uri)
+                .header("Authorization", bearer_header(&user_token));
+            if body.is_some() {
+                user_req = user_req.header("content-type", "application/json");
+            }
+            let user_resp = router
+                .clone()
+                .oneshot(
+                    user_req
+                        .body(body.map(Body::from).unwrap_or_else(Body::empty))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                user_resp.status(),
+                StatusCode::FORBIDDEN,
+                "{method} {uri} with non-admin token must return 403"
+            );
+        }
+
+        // F6: PUT /origin rejects departed (Left) peers with 400 Bad Request.
+        router
+            .clone()
+            .oneshot(put_self_request(&admin_token, "home"))
+            .await
+            .unwrap();
+        let found_resp = router
+            .clone()
+            .oneshot(found_group_request(&admin_token, "Home Group"))
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(found_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let founded: FoundPeerGroupResponse = serde_json::from_slice(&bytes).unwrap();
+        let mut departed = founded.self_node.clone();
+        departed.id = Uuid::new_v4();
+        departed.name = "departed-peer".to_string();
+        departed.is_self = false;
+        departed.status = PeerNodeStatus::Left;
+        state.app.peer_node_repo.upsert(&departed).await.unwrap();
+
+        let departed_resp = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/admin/peer-groups/origin")
+                    .header("content-type", "application/json")
+                    .header("Authorization", bearer_header(&admin_token))
+                    .body(Body::from(
+                        serde_json::to_string(&AssignSyncOriginRequest {
+                            entity_type: SyncOriginEntityType::User,
+                            entity_id: normal_user_id,
+                            origin_peer_id: departed.id,
+                        })
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(departed_resp.status(), StatusCode::BAD_REQUEST);
+
+        // F7: Bounded pagination on GET /conflicts.
+        let base_time = Utc::now();
+        for i in 0..5 {
+            state
+                .app
+                .sync_conflict_log_repo
+                .create(&playarr_db::SyncConflictLog {
+                    id: Uuid::new_v4(),
+                    entity_type: "user".to_string(),
+                    entity_id: Uuid::new_v4(),
+                    winning_peer_id: founded.self_node.id,
+                    losing_peer_id: departed.id,
+                    losing_value_json: format!(r#"{{"index":{i}}}"#),
+                    detected_at: base_time + Duration::seconds(i),
+                    requires_admin_review: true,
+                })
+                .await
+                .unwrap();
+        }
+        let page_resp = router
+            .oneshot(
+                Request::builder()
+                    .method("GET")
+                    .uri("/api/v1/admin/peer-groups/conflicts?limit=2&offset=1")
+                    .header("Authorization", bearer_header(&admin_token))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page_resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(page_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let page: Vec<SyncConflictEntry> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(page.len(), 2);
+        // Ordered newest-first: indices 4, 3, 2, 1, 0 -> offset 1, limit 2 returns 3 and 2.
+        assert!(page[0].losing_value_json.contains("3"));
+        assert!(page[1].losing_value_json.contains("2"));
     }
 }

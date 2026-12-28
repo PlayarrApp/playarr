@@ -495,7 +495,7 @@ fn conflict_log(
         entity_id,
         winning_peer_id,
         losing_peer_id,
-        losing_value_json,
+        losing_value_json: playarr_db::redact_conflict_json(&losing_value_json),
         detected_at: Utc::now(),
         requires_admin_review,
     }
@@ -714,11 +714,19 @@ pub async fn apply_accounts_response(
                     continue;
                 };
                 let merged = merge_non_privileged_policy_fields(&local_policy, &row.policy);
+                // Keep `UNIX_EPOCH` on an unhealed relayed stub or repaired row so
+                // repeated non-origin relay deliveries cannot advance `updated_at`
+                // and block the real origin's authoritative row at the same timestamp.
+                let stored_updated_at = if local_meta.updated_at == DateTime::<Utc>::UNIX_EPOCH {
+                    DateTime::<Utc>::UNIX_EPOCH
+                } else {
+                    row.updated_at
+                };
                 let apply_result = policy_repo
                     .apply_synced(
                         &merged,
                         SyncMetadata {
-                            updated_at: row.updated_at,
+                            updated_at: stored_updated_at,
                             // Privileged fields didn't move -- keep the local
                             // origin claim (including unresolved `None`) and
                             // deletion state unchanged.
@@ -915,11 +923,19 @@ pub async fn apply_accounts_response(
                     continue;
                 };
                 let merged = merge_non_privileged_user_fields(&local_user, &row.user);
+                // Keep `UNIX_EPOCH` on a repaired row awaiting authoritative resync
+                // from its assigned origin so non-origin deliveries cannot advance
+                // `updated_at` and block the real origin's current state.
+                let stored_updated_at = if local_meta.updated_at == DateTime::<Utc>::UNIX_EPOCH {
+                    DateTime::<Utc>::UNIX_EPOCH
+                } else {
+                    row.updated_at
+                };
                 let apply_result = user_repo
                     .apply_synced(
                         &merged,
                         SyncMetadata {
-                            updated_at: row.updated_at,
+                            updated_at: stored_updated_at,
                             // Privileged fields didn't move -- keep the local
                             // origin claim (including unresolved `None`) and
                             // deletion state unchanged.
@@ -3516,5 +3532,250 @@ mod tests {
             "clamped updated_at should be near now, got {:?}",
             user_meta.updated_at
         );
+    }
+
+    /// F1: Hostile peer tombstones its own user with another user's predictable
+    /// tombstone username (`alice~deleted~<alice-id>`). Receiver must always
+    /// canonicalise tombstone usernames with the row's own ID so neither Alice's
+    /// origin delete nor a local delete hits a `UNIQUE constraint failed` error.
+    #[tokio::test]
+    async fn f1_hostile_tombstone_username_squat_must_not_block_origin_or_local_delete() {
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let t1 = t0 + Duration::minutes(1);
+        let t2 = t0 + Duration::minutes(2);
+        let (p_a, p_c) = (sample_policy(Uuid::new_v4()), sample_policy(Uuid::new_v4()));
+        let mut alice = sample_user(Uuid::new_v4(), p_a.id);
+        alice.username = "alice".to_string();
+        let mut c_user = sample_user(Uuid::new_v4(), p_c.id);
+        c_user.username = "mallory".to_string();
+
+        // Case 1: origin delete of Alice after C tombstones its own user as `alice~deleted~<alice.id>`.
+        let b1 = harness().await;
+        rk_apply(
+            &b1,
+            a_id,
+            b_id,
+            vec![rk_p(&p_a, t0, a_id, None)],
+            vec![rk_u(&alice, t0, a_id, None)],
+        )
+        .await;
+        rk_apply(
+            &b1,
+            c_id,
+            b_id,
+            vec![rk_p(&p_c, t0, c_id, None)],
+            vec![rk_u(&c_user, t0, c_id, None)],
+        )
+        .await;
+
+        let mut hostile_tombstone = c_user.clone();
+        hostile_tombstone.username = format!("{}~deleted~{}", alice.username, alice.id);
+        rk_apply(
+            &b1,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&hostile_tombstone, t1, c_id, Some(t1))],
+        )
+        .await;
+
+        // C's tombstone must be canonicalised under `c_user.id`, not `alice.id`.
+        let rows = b1.user_repo.list_updated_since(None).await.unwrap();
+        let stored_c = rows.iter().find(|(u, _)| u.id == c_user.id).unwrap();
+        assert_eq!(
+            stored_c.0.username,
+            format!("alice~deleted~{}", c_user.id),
+            "tombstone username must always use the row's own id suffix"
+        );
+
+        // Alice's origin delete must succeed cleanly.
+        let mut alice_tombstone = alice.clone();
+        alice_tombstone.username = format!("{}~deleted~{}", alice.username, alice.id);
+        let o = rk_apply(
+            &b1,
+            a_id,
+            b_id,
+            vec![],
+            vec![rk_u(&alice_tombstone, t2, a_id, Some(t2))],
+        )
+        .await;
+        assert_eq!(o.users_applied, 1);
+        assert_eq!(o.conflicts_logged, 0);
+        assert!(b1.user_repo.find_by_id(alice.id).await.unwrap().is_none());
+
+        // Case 2: local delete of Alice on a node that received C's hostile tombstone.
+        let b2 = harness().await;
+        b2.policy_repo.upsert(&p_a).await.unwrap();
+        b2.user_repo.upsert(&alice).await.unwrap();
+        rk_apply(
+            &b2,
+            c_id,
+            b_id,
+            vec![rk_p(&p_c, t0, c_id, None)],
+            vec![rk_u(&c_user, t0, c_id, None)],
+        )
+        .await;
+        rk_apply(
+            &b2,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&hostile_tombstone, t1, c_id, Some(t1))],
+        )
+        .await;
+        b2.user_repo
+            .delete(alice.id)
+            .await
+            .expect("local delete of Alice must not fail with UNIQUE constraint");
+        assert!(b2.user_repo.find_by_id(alice.id).await.unwrap().is_none());
+    }
+
+    /// F2: Duplicate relay delivery of a third-party policy must not advance the
+    /// stub's `updated_at` off `UNIX_EPOCH`, so the real origin's row at the same
+    /// millisecond-precision timestamp still heals the stub completely.
+    #[tokio::test]
+    async fn f2_duplicate_relay_delivery_does_not_prevent_policy_stub_healing() {
+        use chrono::SubsecRound;
+
+        let b = harness_with_fk_enforcement().await;
+        let (a_id, b_id, c_id, d_id) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let t0 = (Utc::now() - Duration::minutes(10)).trunc_subsecs(3);
+        let mut p = sample_policy(Uuid::new_v4());
+        p.can_stream = true;
+        p.is_admin = true;
+
+        // First relay delivery from A -> creates stripped stub at UNIX_EPOCH.
+        rk_apply(&b, a_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        let meta1 = b
+            .policy_repo
+            .get_sync_metadata(p.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta1.updated_at, DateTime::<Utc>::UNIX_EPOCH);
+        assert!(
+            !b.policy_repo
+                .find_by_id(p.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .can_stream
+        );
+
+        // Second relay delivery from A (e.g. push + pull) and third from relay D ->
+        // must keep updated_at at UNIX_EPOCH and keep privileges stripped.
+        rk_apply(&b, a_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        rk_apply(&b, d_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        let meta2 = b
+            .policy_repo
+            .get_sync_metadata(p.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            meta2.updated_at,
+            DateTime::<Utc>::UNIX_EPOCH,
+            "duplicate relay delivery must not advance unhealed stub updated_at"
+        );
+        assert!(
+            !b.policy_repo
+                .find_by_id(p.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_admin
+        );
+
+        // Real origin C delivers the same policy at the exact same millisecond timestamp t0 -> heals!
+        rk_apply(&b, c_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        let healed = b.policy_repo.find_by_id(p.id).await.unwrap().unwrap();
+        assert!(healed.can_stream, "stub must heal can_stream from origin C");
+        assert!(healed.is_admin, "stub must heal is_admin from origin C");
+        let meta3 = b
+            .policy_repo
+            .get_sync_metadata(p.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta3.updated_at, t0);
+    }
+
+    /// F4 (write-side): Conflict log entries written by `apply_accounts_response`
+    /// must redact `password_hash` and `email`, including inside nested `row`
+    /// envelopes for apply-failure conflicts.
+    #[tokio::test]
+    async fn f4_conflict_log_write_redacts_password_hash_and_email() {
+        let b = harness().await;
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let p = sample_policy(Uuid::new_v4());
+        let mut alice = sample_user(Uuid::new_v4(), p.id);
+        alice.username = "alice".to_string();
+        alice.email = Some("alice@example.com".to_string());
+        alice.password_hash =
+            Sensitive::new("$argon2id$v=19$m=19456$super-secret-hash".to_string());
+        rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p, t0, a_id, None)],
+            vec![rk_u(&alice, t0, a_id, None)],
+        )
+        .await;
+
+        // Non-origin peer C attempts a privileged update -> logged directly.
+        let mut spoofed = alice.clone();
+        spoofed.disabled = true;
+        rk_apply(
+            &b,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&spoofed, t0 + Duration::minutes(1), c_id, None)],
+        )
+        .await;
+
+        // Also trigger an apply-failure conflict (duplicate username with different user id).
+        let mut colliding = sample_user(Uuid::new_v4(), p.id);
+        colliding.username = "alice".to_string();
+        colliding.email = Some("colliding@example.com".to_string());
+        colliding.password_hash =
+            Sensitive::new("$argon2id$v=19$m=19456$another-secret-hash".to_string());
+        rk_apply(
+            &b,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&colliding, t0 + Duration::minutes(2), c_id, None)],
+        )
+        .await;
+
+        let conflicts = b.conflict_log_repo.list_requiring_review().await.unwrap();
+        assert_eq!(conflicts.len(), 2);
+        for c in &conflicts {
+            assert!(
+                !c.losing_value_json.contains("password_hash"),
+                "conflict log must not contain password_hash key: {}",
+                c.losing_value_json
+            );
+            assert!(
+                !c.losing_value_json.contains("super-secret-hash")
+                    && !c.losing_value_json.contains("another-secret-hash"),
+                "conflict log must not contain password hash value: {}",
+                c.losing_value_json
+            );
+            assert!(
+                !c.losing_value_json.contains("alice@example.com")
+                    && !c.losing_value_json.contains("colliding@example.com"),
+                "conflict log must not contain raw email: {}",
+                c.losing_value_json
+            );
+        }
     }
 }

@@ -113,7 +113,9 @@ pub use rendition::{RenditionRepo, SqlxRenditionRepo};
 pub use resume_dismissal::{ResumeDismissalRepo, SqlxResumeDismissalRepo};
 pub use routing_rule::{RoutingRuleRepo, SqlxRoutingRuleRepo};
 pub use source_instance::{SourceInstanceRepo, SqlxSourceInstanceRepo};
-pub use sync_conflict_log::{SqlxSyncConflictLogRepo, SyncConflictLog, SyncConflictLogRepo};
+pub use sync_conflict_log::{
+    redact_conflict_json, SqlxSyncConflictLogRepo, SyncConflictLog, SyncConflictLogRepo,
+};
 pub use system_settings::{SqlxSystemSettingsRepo, SystemSettingsRepo};
 pub use tdarr_connection::{SqlxTdarrConnectionRepo, TdarrConnectionRepo};
 pub use user::{SqlxUserRepo, SyncMetadata, UserRepo, TOMBSTONE_MARK};
