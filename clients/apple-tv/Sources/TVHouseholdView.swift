@@ -17,6 +17,7 @@ extension EnvironmentValues {
 /// (web `HouseholdBlockedScreen`): the profile cannot watch outside its schedule or past its budget.
 struct TVHouseholdBlockedView: View {
     @Environment(TVAppEnvironment.self) private var environment
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @Environment(\.openProfiles) private var openProfiles
 
     private var block: HouseholdBlockState {
@@ -24,11 +25,28 @@ struct TVHouseholdBlockedView: View {
     }
 
     private var titleText: String {
-        HouseholdCopy.title(for: block)
+        switch block {
+        case .budgetExhausted:
+            return displayPreferences.t("household.blocked.budgetTitle", fallback: HouseholdCopy.title(for: block))
+        case .outsideSchedule:
+            return displayPreferences.t("household.blocked.scheduleTitle", fallback: HouseholdCopy.title(for: block))
+        }
     }
 
     private var descriptionText: String {
-        HouseholdCopy.description(for: block, formattedUntil: HouseholdFormat.instant(block.until))
+        let formattedUntil = HouseholdFormat.instant(block.until, locale: displayPreferences.locale)
+        switch block {
+        case .budgetExhausted:
+            if let formattedUntil {
+                return displayPreferences.tf("household.blocked.budgetDescription", ["time": formattedUntil], fallback: HouseholdCopy.description(for: block, formattedUntil: formattedUntil))
+            }
+            return displayPreferences.t("household.blocked.budgetDescriptionNoTime", fallback: HouseholdCopy.description(for: block, formattedUntil: nil))
+        case .outsideSchedule:
+            if let formattedUntil {
+                return displayPreferences.tf("household.blocked.scheduleDescription", ["time": formattedUntil], fallback: HouseholdCopy.description(for: block, formattedUntil: formattedUntil))
+            }
+            return displayPreferences.t("household.blocked.scheduleDescriptionNoTime", fallback: HouseholdCopy.description(for: block, formattedUntil: nil))
+        }
     }
 
     var body: some View {
@@ -57,7 +75,7 @@ struct TVHouseholdBlockedView: View {
             Button {
                 Task { await environment.askGuardianForMoreTime() }
             } label: {
-                actionPill(HouseholdCopy.askGuardian, width: 300.7)
+                actionPill(displayPreferences.t("household.blocked.askGuardian", fallback: HouseholdCopy.askGuardian), width: 300.7)
             }
             .buttonStyle(.plain)
             .disabled(environment.householdRequestState == .sending || environment.householdRequestState == .sent)
@@ -65,12 +83,12 @@ struct TVHouseholdBlockedView: View {
             Button {
                 openProfiles()
             } label: {
-                actionPill(HouseholdCopy.switchProfile, width: 165.2)
+                actionPill(displayPreferences.t("household.blocked.switchProfile", fallback: HouseholdCopy.switchProfile), width: 165.2)
             }
             .buttonStyle(.plain)
             .placed(x: 1033.8, y: 313.6, w: 165.2, h: 50)
             if environment.householdRequestState == .sent {
-                Text(HouseholdCopy.requestSent)
+                Text(displayPreferences.t("household.blocked.requestSent", fallback: HouseholdCopy.requestSent))
                     .font(TVTheme.font(size: 13, weight: .regular))
                     .foregroundStyle(DesignTokens.Color.textDisabled)
                     .placed(x: 721.1, y: 382, w: 600, h: 24)
@@ -97,10 +115,11 @@ struct TVHouseholdBlockedView: View {
 
 /// "N min left" warning badge shown in the last hour of a budget or schedule window.
 struct TVHouseholdRemainingBadge: View {
+    @Environment(\.tvLanguage) private var language
     let minutes: Int
 
     var body: some View {
-        Text(HouseholdCopy.remaining(minutes: minutes))
+        Text(TVLocalization.tf("household.remaining", ["minutes": String(minutes)], language: language, fallback: HouseholdCopy.remaining(minutes: minutes)))
             .font(TVTheme.font(size: 13, weight: .semibold))
             .foregroundStyle(DesignTokens.Color.textPrimary)
             .padding(.horizontal, 14)

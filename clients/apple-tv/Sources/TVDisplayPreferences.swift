@@ -123,10 +123,48 @@ final class TVDisplayPreferences {
 
     /// Trigger caption: shows preference name (System / Light / Dark), matching
     /// the web ThemeDropdown trigger.
-    var themeTriggerLabel: String { themePreference.menuLabel }
+    var themeTriggerLabel: String {
+        switch themePreference {
+        case .system: return t("components.themeDropdown.optionSystem", fallback: "System")
+        case .light: return t("components.themeDropdown.optionLight", fallback: "Light")
+        case .dark: return t("components.themeDropdown.optionDark", fallback: "Dark")
+        }
+    }
 
     /// Trigger caption: Auto / English / 日本語 / ไทย.
-    var languageTriggerLabel: String { languagePreference.menuLabel }
+    var languageTriggerLabel: String {
+        switch languagePreference {
+        case .system: return t("settings.language.optionSystem", fallback: "Auto")
+        case .en: return "English"
+        case .ja: return "日本語"
+        case .th: return "ไทย"
+        }
+    }
+
+    /// Resolved UI language (`en`, `th`, or `ja`) honoring `.system` via `Locale.preferredLanguages`.
+    var resolvedLanguage: TVLanguage {
+        TVLanguage.resolve(preference: languagePreference)
+    }
+
+    /// BCP 47 locale for date/time/number formatters (`en_GB`, `th_TH`, or `ja_JP`).
+    var locale: Locale {
+        resolvedLanguage.locale
+    }
+
+    /// True when the resolved UI language is Thai.
+    var isThai: Bool {
+        resolvedLanguage.isThai
+    }
+
+    /// Look up a localised string in the currently selected language.
+    func t(_ key: String, fallback: String = "") -> String {
+        TVLocalization.t(key, language: resolvedLanguage, fallback: fallback)
+    }
+
+    /// Look up a localised string with `{{param}}` interpolation in the currently selected language.
+    func tf(_ key: String, _ params: [String: String], fallback: String = "") -> String {
+        TVLocalization.tf(key, params, language: resolvedLanguage, fallback: fallback)
+    }
 }
 
 /// Web auth stage wash — measured from `.login-profile-page` / `.profiles-page`.

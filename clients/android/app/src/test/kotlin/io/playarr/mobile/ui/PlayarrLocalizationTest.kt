@@ -110,6 +110,16 @@ class PlayarrLocalizationTest {
     }
 
     @Test
+    fun `resolved languages map to full BCP 47 locale tags`() {
+        assertEquals("en-GB", PlayarrResolvedLanguage.English.locale.toLanguageTag())
+        assertEquals("th-TH", PlayarrResolvedLanguage.Thai.locale.toLanguageTag())
+        assertEquals("ja-JP", PlayarrResolvedLanguage.Japanese.locale.toLanguageTag())
+        assertEquals("en-GB", PlayarrLanguageState("en", PlayarrResolvedLanguage.English).locale.toLanguageTag())
+        assertEquals("th-TH", PlayarrLanguageState("th", PlayarrResolvedLanguage.Thai).locale.toLanguageTag())
+        assertEquals("ja-JP", PlayarrLanguageState("ja", PlayarrResolvedLanguage.Japanese).locale.toLanguageTag())
+    }
+
+    @Test
     fun `every locale has nonblank text and matching interpolation tokens`() {
         val tokenPattern = "\\{\\{(\\w+)\\}\\}".toRegex()
         PlayarrString.entries.forEach { key ->
@@ -120,5 +130,29 @@ class PlayarrLocalizationTest {
             assertEquals("${key.name} Thai tokens", expected, tokenPattern.findAll(key.thai).map { it.groupValues[1] }.toSet())
             assertEquals("${key.name} Japanese tokens", expected, tokenPattern.findAll(key.japanese).map { it.groupValues[1] }.toSet())
         }
+    }
+
+    @Test
+    fun `thai covers every UI term except universal templates and abbreviations`() {
+        val allowedIdentical = setOf(
+            PlayarrString.CalendarSourceProblem,
+            PlayarrString.CalendarSourceProblemDetail,
+            PlayarrString.CalendarEntryDescription,
+            PlayarrString.HomeEpisodeProvider,
+            PlayarrString.HomeKindGenre,
+            PlayarrString.LibraryCollectionCount,
+            PlayarrString.LibrarySortAscAlpha,
+            PlayarrString.LibrarySortDescAlpha,
+            PlayarrString.SearchLibraryFilter,
+            PlayarrString.PlaylistsOrderAscending,
+            PlayarrString.PlaylistsOrderDescending,
+            PlayarrString.MusicTrackCount,
+            PlayarrString.PlayerQueueCount,
+            PlayarrString.PlayerSeasonEpisodeLabel,
+            PlayarrString.SettingsQualityBitrate,
+            PlayarrString.ProfilesAvatarLabel,
+        )
+        val unexpected = PlayarrString.entries.filter { it.thai == it.english && it !in allowedIdentical }
+        assertTrue("Untranslated Thai strings: ${unexpected.map { it.name }}", unexpected.isEmpty())
     }
 }

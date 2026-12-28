@@ -25,9 +25,33 @@ KEYS = {k for path in (ROOT / "harmony/entry/src/main/ets").rglob("*.ets") for k
 ENTRY = re.compile(r'^  "([A-Za-z0-9_.]+)":\s*("(?:[^"\\]|\\.)*")\s*,?\s*$', re.M | re.S)
 
 
+HARMONY_EXTRAS = {
+    "en": {
+        "remote.playOn.retry": "Refresh devices",
+        "remote.playOn.stop": "Stop casting",
+        "remote.playOn.unavailable": "Casting is not available on this device right now.",
+        "remote.playOn.unknown": "Could not send playback to that device.",
+    },
+    "th": {
+        "remote.playOn.retry": "รีเฟรชอุปกรณ์",
+        "remote.playOn.stop": "หยุดการแคสต์",
+        "remote.playOn.unavailable": "ไม่สามารถแคสต์บนอุปกรณ์นี้ได้ในขณะนี้",
+        "remote.playOn.unknown": "ไม่สามารถส่งการเล่นไปยังอุปกรณ์นั้นได้",
+    },
+    "ja": {
+        "remote.playOn.retry": "デバイスを更新",
+        "remote.playOn.stop": "キャストを停止",
+        "remote.playOn.unavailable": "このデバイスでは現在キャストを利用できません。",
+        "remote.playOn.unknown": "そのデバイスに再生を送信できませんでした。",
+    },
+}
+
+
 def load(lang):
     text = (SRC / f"{lang}.ts").read_text(encoding="utf-8")
-    return {k: json.loads(v) for k, v in ENTRY.findall(text) if k.startswith(PREFIXES) or k in KEYS}
+    merged = {k: json.loads(v) for k, v in ENTRY.findall(text) if k.startswith(PREFIXES) or k in KEYS}
+    merged.update(HARMONY_EXTRAS.get(lang, {}))
+    return merged
 
 
 tables = {lang: load(lang) for lang in ("en", "th", "ja")}

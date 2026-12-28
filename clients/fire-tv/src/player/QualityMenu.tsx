@@ -5,6 +5,7 @@
 import React, {useState} from 'react';
 import {Pressable, View} from 'react-native';
 import type {PlaybackQualityOption} from '@playarr-tv/api-client';
+import {useLanguage} from '../i18n/LanguageProvider';
 import {QUALITY_LEVELS, QUALITY_TIERS} from '../lib/qualityMatrix';
 import {Icon} from '../shell/icons';
 import {mix} from '../theme/color';
@@ -32,15 +33,20 @@ export interface QualityMenuProps {
 
 export function QualityMenu({options, selectedId, onSelect, onClose}: QualityMenuProps): React.ReactElement {
   const {colour} = useTheme();
+  const {t} = useLanguage();
   useBackLayer(true, onClose);
   const original = options.find((option) => option.id === 'original');
   const byId = new Map(options.map((option) => [option.id, option]));
+  const origBps = original?.video_bitrate_bps;
+  const origText = typeof origBps === 'number' && origBps >= 50_000
+    ? t('components.player.controls.originalWithBitrate', {bitrate: (origBps / 1_000_000).toFixed(1)})
+    : t('components.player.controls.original');
   return (
     <Box x={1076} y={541} w={618} h={406} r={16} style={{backgroundColor: mix(colour.surfaceStrong, 0.96), borderWidth: 1, borderColor: colour.lineStrong}}>
       <TvFocusScope autoFocus trap={['up', 'down', 'left', 'right']}>
         <View style={{position: 'absolute', left: u(20), top: u(17)}}>
-          <T size={8.64} weight={760} ls={1.1} color={colour.inkMuted} upper>
-            Quality
+          <T size={8.64} weight={760} lh={13} ls={1.1} color={colour.inkMuted} upper>
+            {t('components.player.controls.qualityHeading')}
           </T>
         </View>
         <Cell
@@ -54,11 +60,11 @@ export function QualityMenu({options, selectedId, onSelect, onClose}: QualityMen
           hasTVPreferredFocus={selectedId === 'original'}
           wide
         >
-          <T size={11.52} weight={650} color={colour.ink}>
-            {originalLabel(original)}
+          <T size={11.52} weight={650} lh={16.5} color={colour.ink}>
+            {origText}
           </T>
-          <T size={8.448} weight={400} color={colour.inkMuted}>
-            Source quality
+          <T size={8.448} weight={400} lh={12.5} color={colour.inkMuted}>
+            {t('components.player.controls.sourceQuality')}
           </T>
         </Cell>
         {QUALITY_LEVELS.map((level, column) => (

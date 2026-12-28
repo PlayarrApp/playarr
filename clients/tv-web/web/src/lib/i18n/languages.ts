@@ -13,7 +13,8 @@ const LOCALE_TAGS: Record<ResolvedLanguage, string> = { en: "en-GB", th: "th-TH"
 
 /** The BCP 47 tag the UI formats dates, times and numbers with for a language. */
 export function localeTagFor(language: string): string {
-  return LOCALE_TAGS[language as ResolvedLanguage] ?? LOCALE_TAGS.en;
+  const subtag = language.toLowerCase().split(/[-_]/)[0] ?? "";
+  return LOCALE_TAGS[subtag as ResolvedLanguage] ?? LOCALE_TAGS.en;
 }
 
 const DEFAULT_LANGUAGE: ResolvedLanguage = "en";

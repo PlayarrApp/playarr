@@ -9,7 +9,7 @@ import {TokenStore} from '@playarr-tv/device-auth';
 import {useApiBaseUrl, useApiClient} from '../../api/ApiClientProvider';
 import {ProfileAvatar} from '../../components/ProfileAvatar';
 import {PROFILE_AVATAR_PRESETS, type ProfileAvatarPresetId} from '../../components/profileAvatarPresets';
-import {useLanguage} from '../../i18n/LanguageProvider';
+import {LANGUAGE_NAMES, SUPPORTED_LANGUAGES, useLanguage} from '../../i18n/LanguageProvider';
 import {readPlayerDefaults, writePlayerDefaults, type PlayerDefaults} from '../../lib/playerDefaults';
 import {QUALITY_TIERS} from '../../lib/qualityMatrix';
 import {saveAvatarPreset} from '../../lib/profileAvatarPref';
@@ -225,23 +225,27 @@ function AvatarChoice(props: {
 }
 
 export function LanguagePanel(): React.ReactElement {
-  const {preference, language, setPreference, t} = useLanguage();
-  const options = [{id: 'system', label: t('settings.language.optionSystem')}];
+  const {preference, detectedLanguage, setPreference, t} = useLanguage();
+  const options = [
+    {id: 'system', label: t('settings.language.optionSystem')},
+    ...SUPPORTED_LANGUAGES.map((code) => ({id: code, label: LANGUAGE_NAMES[code]})),
+  ];
+  const selectedLabel = preference === 'system' ? t('settings.language.optionSystem') : LANGUAGE_NAMES[preference];
   return (
     <>
       <Dropdown
         x={773.8}
         y={210}
-        w={168}
+        w={216}
         icon="sites"
-        label={preference === 'system' ? t('settings.language.optionSystem') : String(preference)}
+        label={selectedLabel}
         options={options}
-        selectedId={preference === 'system' ? 'system' : String(preference)}
+        selectedId={preference}
         onSelect={(id) => setPreference(id as typeof preference)}
         accessibilityLabel={t('settings.index.language.title')}
       />
       <Box x={773.8} y={288.2} w={995}>
-        <Hint>{t('settings.language.autoHint', {language: String(language)} as never)}</Hint>
+        <Hint>{t('settings.language.autoHint', {language: LANGUAGE_NAMES[detectedLanguage]})}</Hint>
       </Box>
     </>
   );

@@ -7,13 +7,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import java.util.Locale
 
-internal enum class PlayarrResolvedLanguage(val code: String) {
-    English("en"),
-    Thai("th"),
-    Japanese("ja"),
+internal enum class PlayarrResolvedLanguage(val code: String, val localeTag: String) {
+    English("en", "en-GB"),
+    Thai("th", "th-TH"),
+    Japanese("ja", "ja-JP"),
     ;
 
-    val locale: Locale get() = Locale.forLanguageTag(code)
+    val locale: Locale get() = Locale.forLanguageTag(localeTag)
 }
 
 internal enum class PlayarrString(
@@ -505,7 +505,7 @@ internal enum class PlayarrString(
     LibraryNoLanguages("No languages indexed yet", "ยังไม่มีข้อมูลภาษา", "言語はまだインデックスされていません"),
     LibraryNoMatches("No titles match these filters", "ไม่มีรายการที่ตรงกับตัวกรองเหล่านี้", "条件に一致する作品はありません"),
     LibraryView("View", "มุมมอง", "表示"),
-    LibraryViewCoverFlow("Cover Flow", "Cover Flow", "Cover Flow"),
+    LibraryViewCoverFlow("Cover Flow", "คัฟเวอร์โฟลว์", "Cover Flow"),
     LibraryViewList("list", "รายการ", "リスト"),
     LibraryViewScreen("screen", "หน้าจอ", "スクリーン"),
     LibraryViewCover("cover", "ปก", "カバー"),

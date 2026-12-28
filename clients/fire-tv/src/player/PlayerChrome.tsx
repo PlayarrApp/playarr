@@ -8,6 +8,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Animated, Easing, Pressable, StyleSheet, View} from 'react-native';
 import LinearGradient from '@amazon-devices/react-linear-gradient';
+import {useLanguage} from '../i18n/LanguageProvider';
 import {Icon, type IconName} from '../shell/icons';
 import {mix} from '../theme/color';
 import {useTheme} from '../theme/ThemeProvider';
@@ -75,6 +76,7 @@ const SCRUB_TOP = 914;
 
 export function PlayerChrome(props: PlayerChromeProps): React.ReactElement {
   const {colour} = useTheme();
+  const {t} = useLanguage();
   const rise = useRef(new Animated.Value(props.visible ? 1 : 0)).current;
   useEffect(() => {
     Animated.timing(rise, {toValue: props.visible ? 1 : 0, duration: 200, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE_DRIVER}).start();
@@ -98,14 +100,14 @@ export function PlayerChrome(props: PlayerChromeProps): React.ReactElement {
       </Animated.View>
 
       <Animated.View key={props.visible ? 'shown' : 'hidden'} style={{...StyleSheet.absoluteFillObject, opacity: rise}} pointerEvents={props.visible ? 'box-none' : 'none'}>
-        <RoundButton icon="close" label="Close" web="Close player" size={48} x={1814} y={37.8} iconSize={14} control="close" {...props} onPress={props.onClose} />
-        <MinimisePill />
+        <RoundButton icon="close" label={t('components.player.surface.closeButtonAriaLabel')} web="Close player" size={48} x={1814} y={37.8} iconSize={14} control="close" {...props} onPress={props.onClose} />
+        <MinimisePill label={t('components.player.surface.minimiseButtonLabel')} />
 
-        <Scrubber {...props} played={played} buffered={buffered} targetShown={props.seekTargetSeconds !== null} shownSeconds={shown} />
+        <Scrubber {...props} played={played} buffered={buffered} targetShown={props.seekTargetSeconds !== null} shownSeconds={shown} seekLabel={t('components.player.controls.seek')} />
 
-        <RoundButton icon="skipPrev" label="Previous episode" size={64} x={70} y={958} iconSize={20} control="prev" {...props} onPress={props.onPrev} bare focusable={props.hasPrev} dim={!props.hasPrev} />
-        <RoundButton icon="skipNext" label="Next episode" size={64} x={225.19} y={958} iconSize={20} control="next" {...props} onPress={props.onNext} bare focusable={props.hasNext} dim={!props.hasNext} />
-        <RoundButton icon={props.playing ? 'pause' : 'play'} label={props.playing ? 'Pause' : 'Play'} web={props.playing ? 'Pause' : 'Play'} size={64} x={147.59} y={958} iconSize={20} control="play" {...props} nodeRef={props.playRef} onPress={props.onTogglePlay} filled />
+        <RoundButton icon="skipPrev" label={t('components.player.controls.previousEpisode')} size={64} x={70} y={958} iconSize={20} control="prev" {...props} onPress={props.onPrev} bare focusable={props.hasPrev} dim={!props.hasPrev} />
+        <RoundButton icon="skipNext" label={t('components.player.controls.nextEpisode')} size={64} x={225.19} y={958} iconSize={20} control="next" {...props} onPress={props.onNext} bare focusable={props.hasNext} dim={!props.hasNext} />
+        <RoundButton icon={props.playing ? 'pause' : 'play'} label={props.playing ? t('components.player.controls.pause') : t('components.player.controls.play')} web={props.playing ? 'Pause' : 'Play'} size={64} x={147.59} y={958} iconSize={20} control="play" {...props} nodeRef={props.playRef} onPress={props.onTogglePlay} filled />
         <View style={{position: 'absolute', left: u(302.78), top: u(978.7), flexDirection: 'row'}} pointerEvents="none">
           <T size={10.88} weight={400} color="#ffffff" lh={22} lines={1}>
             {formatTime(shown)}
@@ -121,15 +123,15 @@ export function PlayerChrome(props: PlayerChromeProps): React.ReactElement {
         </View>
 
         {/* The group at the web's positions (64 px buttons 77.59 px apart). Mute and Fullscreen are in the control row as in the web's xbox user-agent session; the volume slider is not focusable there. */}
-        <RoundButton icon={props.muted || props.volume === 0 ? 'volumeOff' : 'volume'} label={props.muted ? 'Unmute' : 'Mute'} web={props.muted ? 'Unmute' : 'Mute'} size={64} x={374.77} y={958} iconSize={20} control="mute" {...props} onPress={props.onToggleMute} bare />
-        <VolumeSlider {...props} />
-        <RoundButton icon="audio" label={`Audio: ${props.audioLabel ?? 'Unavailable'}`} size={64} x={1223.98} y={958} iconSize={20} control="audio" {...props} onPress={props.onOpenAudio} bare focusable={props.audioLabel !== null} dim={props.audioLabel === null} />
-        <RoundButton icon="subtitles" label="Subtitles" web={`Subtitles: ${props.subtitlesOn ? 'On' : 'Off'}`} size={64} x={1301.58} y={958} iconSize={20} control="subtitles" {...props} nodeRef={props.subtitlesRef} onPress={props.onOpenSubtitles} dim={!props.subtitlesOn} />
-        <RoundButton icon="queue" label={`Playlist: ${props.queueCount} item${props.queueCount === 1 ? '' : 's'}`} size={64} x={1379.17} y={958} iconSize={20} control="playlist" {...props} onPress={props.onOpenPlaylist} bare />
-        <QualityPill {...props} />
+        <RoundButton icon={props.muted || props.volume === 0 ? 'volumeOff' : 'volume'} label={props.muted ? t('components.player.controls.unmute') : t('components.player.controls.mute')} web={props.muted ? 'Unmute' : 'Mute'} size={64} x={374.77} y={958} iconSize={20} control="mute" {...props} onPress={props.onToggleMute} bare />
+        <VolumeSlider {...props} volumeLabel={t('components.player.controls.volume')} />
+        <RoundButton icon="audio" label={t('components.player.controls.audioButtonLabel', {label: props.audioLabel ?? t('components.player.controls.unavailable')})} size={64} x={1223.98} y={958} iconSize={20} control="audio" {...props} onPress={props.onOpenAudio} bare focusable={props.audioLabel !== null} dim={props.audioLabel === null} />
+        <RoundButton icon="subtitles" label={t('components.player.controls.subtitlesButtonLabel', {label: props.subtitlesOn ? 'On' : t('components.player.controls.off')})} web={`Subtitles: ${props.subtitlesOn ? 'On' : 'Off'}`} size={64} x={1301.58} y={958} iconSize={20} control="subtitles" {...props} nodeRef={props.subtitlesRef} onPress={props.onOpenSubtitles} dim={!props.subtitlesOn} />
+        <RoundButton icon="queue" label={props.queueCount === 1 ? t('components.player.controls.playlistLabelSingular', {count: props.queueCount}) : t('components.player.controls.playlistLabelPlural', {count: props.queueCount})} size={64} x={1379.17} y={958} iconSize={20} control="playlist" {...props} onPress={props.onOpenPlaylist} bare />
+        <QualityPill {...props} qualityAriaLabel={t('components.player.controls.qualityButtonLabel', {label: props.qualityLabel})} />
         <RoundButton icon="info" label="Info and playback health" size={64} x={1630.81} y={958} iconSize={20} control="info" {...props} onPress={props.onOpenInfo} bare />
-        <RoundButton icon="cast" label="Play on another device" size={64} x={1708.41} y={958} iconSize={20} control="cast" {...props} onPress={props.onOpenCast} bare />
-        <RoundButton icon="fullscreen" label="Enter fullscreen" size={64} x={1786} y={958} iconSize={20} control="fullscreen" {...props} onPress={props.onToggleFullscreen} bare />
+        <RoundButton icon="cast" label={t('components.player.cast.button')} size={64} x={1708.41} y={958} iconSize={20} control="cast" {...props} onPress={props.onOpenCast} bare />
+        <RoundButton icon="fullscreen" label={t('components.player.controls.enterFullscreen')} size={64} x={1786} y={958} iconSize={20} control="fullscreen" {...props} onPress={props.onToggleFullscreen} bare />
       </Animated.View>
     </View>
   );
@@ -150,7 +152,7 @@ function RoundButton(props: PlayerChromeProps & {nodeRef?: React.RefObject<View>
   // The web skips a disabled button when it walks the control row (rowControls filters `disabled`): it is drawn, never focused.
   if (props.focusable === false) {
     return (
-      <View accessibilityRole="button" accessibilityLabel={props.label} {...lx('button', props.web ?? props.label, 50)} style={innerStyle}>
+      <View {...lx('button', props.label, 50)} style={innerStyle}>
         <Icon name={props.icon} size={u(props.iconSize ?? 16)} color={props.dim ? colour.inkMuted : '#ffffff'} strokeWidth={2} />
       </View>
     );
@@ -158,9 +160,7 @@ function RoundButton(props: PlayerChromeProps & {nodeRef?: React.RefObject<View>
   return (
     <Pressable
       ref={props.nodeRef}
-      accessibilityRole="button"
-      accessibilityLabel={props.label}
-      {...lx('button', props.web ?? props.label, 50)}
+      {...lx('button', props.label, 50)}
       focusable={props.focusable}
       hasTVPreferredFocus={props.control === 'play'}
       onFocus={() => {
@@ -176,13 +176,11 @@ function RoundButton(props: PlayerChromeProps & {nodeRef?: React.RefObject<View>
   );
 }
 
-function Scrubber(props: PlayerChromeProps & {played: number; buffered: number; targetShown: boolean; shownSeconds: number}): React.ReactElement {
+function Scrubber(props: PlayerChromeProps & {played: number; buffered: number; targetShown: boolean; shownSeconds: number; seekLabel: string}): React.ReactElement {
   const focused = props.focused === 'scrubber';
   return (
     <Pressable
-      accessibilityRole="adjustable"
-      accessibilityLabel="Seek"
-      {...lx('slider', 'Seek')}
+      {...lx('slider', props.seekLabel)}
       onFocus={() => {
         reportFocus('Seek');
         props.onFocusControl('scrubber');
@@ -214,16 +212,14 @@ function Scrubber(props: PlayerChromeProps & {played: number; buffered: number; 
   );
 }
 
-function QualityPill(props: PlayerChromeProps): React.ReactElement {
+function QualityPill(props: PlayerChromeProps & {qualityAriaLabel: string}): React.ReactElement {
   const focused = props.focused === 'quality';
   const [pressed, setPressed] = useState(false);
   void pressed;
   return (
     <Pressable
       ref={props.qualityRef}
-      accessibilityRole="button"
-      accessibilityLabel={`Quality: ${props.qualityLabel}`}
-      {...lx('button', `Quality: ${props.qualityLabel}`, 999)}
+      {...lx('button', props.qualityAriaLabel, 999)}
       onFocus={() => {
         reportFocus(`Quality: ${props.qualityLabel}`);
         props.onFocusControl('quality');
@@ -256,15 +252,13 @@ function QualityPill(props: PlayerChromeProps): React.ReactElement {
 }
 
 /** The web's volume range (130 x 44 at 448.77, 968): left and right on the remote step it, Select mutes. */
-function VolumeSlider(props: PlayerChromeProps): React.ReactElement {
+function VolumeSlider(props: PlayerChromeProps & {volumeLabel: string}): React.ReactElement {
   const focused = props.focused === 'volume';
   const level = props.muted ? 0 : props.volume;
   return (
     <View
-      accessibilityRole="adjustable"
-      accessibilityLabel="Volume"
+      {...lx('textbox', props.volumeLabel)}
       accessibilityValue={{min: 0, max: 100, now: Math.round(level * 100)}}
-      {...lx('textbox', 'Volume')}
       style={{position: 'absolute', left: u(448.77), top: u(968), width: u(130), height: u(44), justifyContent: 'center'}}
     >
       <View style={{height: u(focused ? 6 : 4), borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.22)', overflow: 'hidden'}}>
@@ -274,16 +268,16 @@ function VolumeSlider(props: PlayerChromeProps): React.ReactElement {
   );
 }
 
-function MinimisePill(): React.ReactElement {
+function MinimisePill({label}: {label: string}): React.ReactElement {
   return (
     <View
       pointerEvents="none"
-      style={{position: 'absolute', left: u(1678), top: u(37.8), width: u(124), height: u(48), borderRadius: u(24), borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center'}}
+      style={{position: 'absolute', left: u(1678), top: u(37.8), minWidth: u(124), minHeight: u(48), paddingHorizontal: u(14), borderRadius: u(24), borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center'}}
     >
       <Icon name="minimise" size={u(20)} color="#ffffff" strokeWidth={2} />
-      <View style={{marginLeft: u(10)}}>
+      <View style={{marginLeft: u(10), flexShrink: 1}}>
         <T size={11.2} weight={700} color="#ffffff" lh={20} lines={1}>
-          Minimise
+          {label}
         </T>
       </View>
     </View>

@@ -13,11 +13,9 @@
  * has no build-time-baked server address concept at all (`appConfig.ts`
  * carries no such field), so this screen always takes the hosted-link path.
  *
- * i18n is deliberately NOT wired in here -- `src/i18n/LanguageProvider.tsx`
- * does not exist yet in this pass (design doc's build order places it in a
- * later, Features-phase step alongside navigation/HomeScreen); every string
- * below is plain English, matching this pass's honest scope rather than
- * pre-guessing a translation-key naming scheme nobody has settled on yet.
+ * Wire protocol lives in `../auth/hostedLink`, server-claim and session
+ * persistence live in `../auth/session`; this file drives that state
+ * machine and renders localised copy via `useLanguage()`.
  */
 import * as React from 'react';
 import {useCallback, useEffect, useState} from 'react';
@@ -28,6 +26,7 @@ import {requestFireTvHostedLinkCode, pollHostedDeviceLink, type HostedLinkCode} 
 import {classifyPairingFailure, retryTransientPairing} from '../auth/pairingRetry';
 import {commitLinkedSession, completeServerDeviceLink} from '../auth/session';
 import {QrCode} from '../components/QrCode';
+import {useLanguage} from '../i18n/LanguageProvider';
 import {ROUTES} from '../navigation/routes';
 import {TvFocusScope, useBackHandler} from '../platform';
 import {colour, spacing} from '../theme/tokens';
@@ -61,6 +60,7 @@ function errorMessage(reason: unknown): string {
 }
 
 export function LinkScreen(): React.ReactElement {
+  const {t} = useLanguage();
   const navigation = useNavigation<LinkScreenNavigation>();
   const [, setApiBaseUrl] = useApiBaseUrl();
   const [state, setState] = useState<LinkState>({status: 'creating'});
@@ -128,7 +128,7 @@ export function LinkScreen(): React.ReactElement {
 
   return (
     <View style={[layout.appScreen, styles.centered]}>
-      <Text style={[text.subtitle, styles.kicker]}>PAIR THIS DEVICE</Text>
+      <Text style={[text.subtitle, styles.kicker]}>{t('components.deviceLogin.kicker')}</Text>
       <Text style={text.display}>
         <Text style={styles.brandAccent}>Play</Text>arr
       </Text>
@@ -136,26 +136,28 @@ export function LinkScreen(): React.ReactElement {
       {state.status === 'creating' && (
         <View style={styles.statusBlock}>
           <ActivityIndicator color={colour.focusRing} size="large" />
-          <Text style={[text.body, styles.statusText]}>Getting your Playarr code…</Text>
+          <Text style={[text.body, styles.statusText]}>{t('components.deviceLogin.creatingCode')}</Text>
         </View>
       )}
 
       {state.status === 'ready' && (
         <View style={styles.linkBlock}>
-          <QrCode value={state.code.verificationUriComplete} size={220} accessibilityLabel="Pairing QR code" />
+          <QrCode
+            value={state.code.verificationUriComplete}
+            size={220}
+            accessibilityLabel={t('components.deviceLogin.title')}
+          />
           <View style={styles.linkInstructions}>
-            <Text style={[text.body, styles.mutedText]}>
-              Scan the QR code, or visit this address on your phone or computer:
-            </Text>
+            <Text style={[text.body, styles.mutedText]}>{t('components.deviceLogin.scanQr')}</Text>
             <Text style={[text.bodyEmphasis, styles.linkUrl]}>{state.code.verificationUri}</Text>
-            <Text style={[text.body, styles.mutedText]}>and enter this code:</Text>
+            <Text style={[text.body, styles.mutedText]}>{t('components.deviceLogin.enterCode')}</Text>
             <Text
               style={[text.display, styles.userCode]}
-              accessibilityLabel={`Pairing code ${state.code.userCode}`}
+              accessibilityLabel={t('components.deviceLogin.pairingCode', {code: state.code.userCode})}
             >
               {state.code.userCode}
             </Text>
-            <Text style={[text.caption, styles.mutedText]}>Waiting for approval…</Text>
+            <Text style={[text.caption, styles.mutedText]}>{t('components.deviceLogin.waitingApproval')}</Text>
           </View>
         </View>
       )}
@@ -165,7 +167,9 @@ export function LinkScreen(): React.ReactElement {
           <Text style={[text.body, styles.errorText]}>{state.message}</Text>
           <TvFocusScope autoFocus>
             <TouchableOpacity accessibilityRole="button" onPress={retry} style={styles.retryButton}>
-              <Text style={[text.bodyEmphasis, styles.retryButtonText]}>Try again</Text>
+              <Text style={[text.bodyEmphasis, styles.retryButtonText]} ellipsizeMode="tail">
+                {t('components.deviceLogin.tryAgain')}
+              </Text>
             </TouchableOpacity>
           </TvFocusScope>
         </View>
@@ -182,6 +186,7 @@ const styles = {
   kicker: {
     color: colour.inkMuted,
     letterSpacing: 2,
+    lineHeight: Math.round((text.subtitle.fontSize ?? 16) * 1.4),
     marginBottom: sh(spacing.xs),
   },
   brandAccent: {
@@ -194,6 +199,7 @@ const styles = {
   },
   statusText: {
     color: colour.inkSoft,
+    lineHeight: Math.round((text.body.fontSize ?? 16) * 1.4),
   },
   linkBlock: {
     marginTop: sh(spacing.xl),
@@ -203,13 +209,16 @@ const styles = {
   },
   linkInstructions: {
     maxWidth: sw(560),
+    flexShrink: 1,
     gap: sh(spacing.xs),
   },
   mutedText: {
     color: colour.inkSoft,
+    lineHeight: Math.round((text.body.fontSize ?? 16) * 1.4),
   },
   linkUrl: {
     color: colour.ink,
+    lineHeight: Math.round((text.bodyEmphasis.fontSize ?? 16) * 1.4),
   },
   userCode: {
     color: colour.ink,
@@ -218,6 +227,7 @@ const styles = {
   errorText: {
     color: colour.danger,
     textAlign: 'center' as const,
+    lineHeight: Math.round((text.body.fontSize ?? 16) * 1.4),
     maxWidth: sw(640),
   },
   retryButton: {
@@ -229,5 +239,6 @@ const styles = {
   },
   retryButtonText: {
     color: colour.onAccent,
+    lineHeight: Math.round((text.bodyEmphasis.fontSize ?? 16) * 1.4),
   },
 };

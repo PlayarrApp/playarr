@@ -1108,6 +1108,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Added Thai (`th`), `en-GB` and Japanese (`ja`) localisation and typography tolerance to the Apple TV and macOS client (`mo-ckh6wq`), with a generated string table (`clients/apple-tv/tools/make-strings.py`), reactive `TVLocalization` and locale-aware date/time formatting across views and settings.
+- Localised the remaining Fire TV screens, navigation rail, shell clock/rail, player chrome, quality menu, and language settings panel for `en-GB`, `th`, and `ja`, with Thai line-height and wrapping tolerance (`mo-ckh6wq`).
 - Add remote capability advertisement, handoff DTO/API alignment, and honest unsupported-role acknowledgements across iOS, Apple TV, Fire TV Vega, Xbox, Harmony, and Roku (mo-acjoju, 32.172).
 - Add smart Start/Resume chooser dialogs, choice recording, and reset support on series detail screens across iOS, Apple TV, Fire TV Vega, HarmonyOS, and Roku (mo-hja6bd, 27.415).
 - Continue Watching now shows a stacked card with a resume-options badge when `/api/v1/playback/resume-plans` reports multiple choices for a series across Fire TV, Xbox, iOS, Apple TV, HarmonyOS, and Roku (`mo-9dgtq9`, `27.416`).
@@ -1378,6 +1380,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Completed Thai (`th`) and `en-GB` localisation polish across `tv-web`, regenerated `harmony` and `xbox` string tables, added `html[lang^="th"]` Thai typography/wrapping rules, set full BCP 47 `document.documentElement.lang` and Android `PlayarrResolvedLanguage.localeTag` values, and strengthened i18n parity tests (`mo-ckh6wq`).
 - Match the Android phone and TV artist page layout to Playarr Web with a circular perspective album cover flow, details placed below the art on phone and beside it on TV, an inline transport band with playback controls and scrubbing, theme-aware dark and light colours, and initial D-pad focus on the selected album (0.10979, mo-tj24e4).
 - Kill the spawned download ffmpeg process and return `TranscodeError::NoCapacity` when suspension fails after preemption (for example on Windows) instead of letting it run without a permit (mo-pr6jzo, 17.10981).
 - Extend the parity workflow secret guard to reject `secrets[...]` lookups other than the VNC password form, with unit test coverage (mo-pr6jzo, 17.10981).
