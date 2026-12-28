@@ -49,6 +49,7 @@ enum PlayarrLocalizedFormatting {
         return formatter.string(from: NSNumber(value: value)) ?? "\(value)"
     }
 
+    @MainActor
     static func languageOptionLabel(
         _ preference: PlayarrLanguagePreference,
         localization: PlayarrLocalizationStore

@@ -156,14 +156,8 @@ struct ProfilesView: View {
     }
 
     private var languageLabel: String {
-        Self.languages.first(where: { $0.0 == language })?.1 ?? "Auto"
+        PlayarrLocalizedFormatting.languageOptionLabel(localization.preference, localization: localization)
     }
-
-    private static let languages: [(String, String)] = [
-        ("system", "Auto"), ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"),
-        ("it", "Italian"), ("pt", "Portuguese"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"),
-        ("hi", "Hindi"), ("ar", "Arabic"), ("th", "Thai"),
-    ]
 
     /// Web mobile profile picker (numbers from the web layout): theme and language dropdowns,
     /// a centred heading and the profile avatars with the "Sign in" tile.
@@ -196,8 +190,10 @@ struct ProfilesView: View {
                 Button("Dark") { appearance = "dark" }
             }
             dropdown(x: 264, icon: "globe", label: languageLabel) {
-                ForEach(Array(Self.languages.enumerated()), id: \.offset) { _, entry in
-                    Button(entry.1) { language = entry.0 }
+                ForEach(PlayarrLanguagePreference.allCases) { option in
+                    Button(PlayarrLocalizedFormatting.languageOptionLabel(option, localization: localization)) {
+                        localization.preference = option
+                    }
                 }
             }
 
@@ -363,8 +359,10 @@ struct ProfilesView: View {
                 Button("Dark") { appearance = "dark" }
             }
             dropdown(x: 1169, y: 47, width: 166, height: 47, icon: "globe", label: languageLabel) {
-                ForEach(Array(Self.languages.enumerated()), id: \.offset) { _, entry in
-                    Button(entry.1) { language = entry.0 }
+                ForEach(PlayarrLanguagePreference.allCases) { option in
+                    Button(PlayarrLocalizedFormatting.languageOptionLabel(option, localization: localization)) {
+                        localization.preference = option
+                    }
                 }
             }
 
