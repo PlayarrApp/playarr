@@ -359,7 +359,7 @@ export const th: Translations = {
   "pages.library.libraryControls": "ตัวควบคุมไลบรารี",
   "pages.library.closeFilters": "ปิดตัวกรอง",
   "pages.library.view": "มุมมอง",
-  "pages.library.viewCoverFlow": "Cover Flow",
+  "pages.library.viewCoverFlow": "คัฟเวอร์โฟลว์",
   "pages.library.viewList": "รายการ",
   "pages.library.viewScreen": "หน้าจอ",
   "pages.library.viewCover": "ปก",
@@ -1054,7 +1054,7 @@ export const th: Translations = {
   "pages.clients.serverPage.systemdDescription":
     "แตกไฟล์ tarball จากนั้น install.sh จะติดตั้งไบนารี playarr-server, UI ผู้ดูแล, ผู้ใช้ playarr ที่ไม่มีสิทธิ์พิเศษ และไฟล์ยูนิต โดยไม่เปิดหรือเริ่มบริการให้จนกว่าคุณจะสั่ง ตั้งค่า DATABASE_URL ในไฟล์ env ก่อน เช่น sqlite:///var/lib/playarr/playarr.db",
   "pages.clients.serverPage.helmTitle":
-    "Kubernetes (Helm chart)",
+    "Kubernetes (ชาร์ต Helm)",
   "pages.clients.serverPage.helmDescription":
     "chart playarr-standalone รันหนึ่ง Pod ด้วยกลยุทธ์ Recreate สำหรับเซิร์ฟเวอร์ที่ใช้ SQLite เพียงตัวเดียว ชี้ไปที่อิมเมจสาธารณะ Secret ที่มีอยู่ และที่เก็บข้อมูลถาวร chart ไม่สร้าง Secret และไม่มี hook สำหรับ migration หรือการลบ ควร render และตรวจทานก่อนใช้งาน",
   "pages.clients.serverPage.connectKicker":

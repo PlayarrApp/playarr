@@ -1496,7 +1496,7 @@ internal fun CalendarMonth(
 ) {
     val counts = remember(entries) { calendarEntryCountsByDay(entries, emptySet()) }
     val rows = remember(state.window) { calendarGridRows(state.window) }
-    val firstDay = remember(locale) { firstDayOfWeek(locale) }
+    val firstDay = remember(rows, locale) { rows.firstOrNull()?.firstOrNull()?.dayOfWeek ?: firstDayOfWeek(locale) }
     val selected = state.selectedDay
     val dayItems = remember(entries, selected) {
         selected?.let { day -> groupSeriesEpisodes(entries.filter { it.date == day }.sortedBy { it.releaseAt }, zone) }.orEmpty()
@@ -1651,7 +1651,7 @@ private fun CalendarMonthChips(
 ) {
     val rows = remember(state.window) { calendarGridRows(state.window) }
     val cells = remember(rows) { rows.flatten() }
-    val firstDay = remember(locale) { firstDayOfWeek(locale) }
+    val firstDay = remember(rows, locale) { rows.firstOrNull()?.firstOrNull()?.dayOfWeek ?: firstDayOfWeek(locale) }
     val byDay = remember(entries, zone) {
         entries.groupBy { it.date }.mapValues { (_, day) -> groupSeriesEpisodes(day.sortedBy { it.releaseAt }, zone) }
     }
