@@ -239,8 +239,27 @@ impl PolicyRepo for SqlxPolicyRepo {
         // see `SqlxUserRepo::delete`'s doc comment for the full rationale,
         // including why `AND deleted_at IS NULL` keeps a double-delete
         // returning `NotFound` exactly like the hard delete this replaced.
+        let existing = sqlx::query("SELECT updated_at, deleted_at FROM policies WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(row) = existing else {
+            return Err(DbError::NotFound);
+        };
+        let existing_deleted_at: Option<String> = row.try_get("deleted_at")?;
+        if existing_deleted_at.is_some() {
+            return Err(DbError::NotFound);
+        }
+        let existing_updated_at: Option<String> = row.try_get("updated_at")?;
+        let mut deleted_at_dt = chrono::Utc::now();
+        if let Some(raw) = existing_updated_at.as_deref() {
+            let prev = parse_datetime(raw)?;
+            if deleted_at_dt <= prev {
+                deleted_at_dt = prev + chrono::Duration::milliseconds(1);
+            }
+        }
         let sql = "UPDATE policies SET updated_at = ?, deleted_at = ? WHERE id = ? AND deleted_at IS NULL";
-        let deleted_at = format_datetime(chrono::Utc::now());
+        let deleted_at = format_datetime(deleted_at_dt);
         let result = sqlx::query(sql)
             .bind(&deleted_at)
             .bind(&deleted_at)

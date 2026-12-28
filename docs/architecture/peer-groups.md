@@ -662,14 +662,20 @@ response was lost and retried is safe.
   its private key), and even a legitimately-owned row's privilege fields
   cannot propagate through a third, uninvolved peer without review.
 - **Origin-only delete authority for `users` and `policies`.** Local
-  soft-deletes advance both `updated_at` and `deleted_at` so tombstones
-  propagate across pull and push sync cursors. Receiving peers only apply
-  `deleted_at` when the authenticated sending peer is the row's origin
-  (`origin_peer_id` matches both the incoming row and any recorded local
-  origin). Non-origin peers cannot delete an existing account or policy,
-  cannot resurrect a locally deleted row, and cannot pre-tombstone an
-  unknown relayed policy; such attempts keep the local `deleted_at` state
-  and log a conflict with `requires_admin_review = 1`.
+  soft-deletes advance both `updated_at` (strictly past any existing
+  `updated_at`) and `deleted_at` so tombstones propagate across pull and
+  push sync cursors. Receiving peers only apply `deleted_at` when the
+  authenticated sending peer is the row's origin (`origin_peer_id` matches
+  both the incoming row and the recorded local origin; a `NULL` local
+  origin is treated as owned by the local node itself). Authenticated
+  origin tombstones are final and apply regardless of a later local
+  `updated_at`, storing `max(local.updated_at, incoming.updated_at)` so
+  incremental cursors stay monotonic. Non-origin peers cannot delete an
+  existing account or policy, cannot overwrite `username`, cannot
+  resurrect a locally deleted row, and cannot insert relayed unknown
+  policies (which are rejected for admin review, matching relayed unknown
+  users); non-origin delete attempts are skipped without merging fields or
+  advancing `updated_at` and log a conflict with `requires_admin_review = 1`.
 - **`UserInvite` double-redemption.** Two people redeem the same token
   against two different peers during a partition. Each peer enforces
   single-use locally at redemption time (no double account creation on one
