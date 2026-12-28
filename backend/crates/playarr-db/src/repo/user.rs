@@ -13,7 +13,7 @@ use crate::pool::DbPool;
 /// would reserve it forever; a deleted row is renamed `<name>~deleted~<id>` (unique by id) so the
 /// name can be registered again. Migration 0077 renames tombstones that
 /// predate this.
-const TOMBSTONE_MARK: &str = "~deleted~";
+pub const TOMBSTONE_MARK: &str = "~deleted~";
 
 fn tombstone_suffix(id: Uuid) -> String {
     format!("{TOMBSTONE_MARK}{id}")
@@ -113,6 +113,19 @@ pub trait UserRepo: Send + Sync {
     /// write should win before calling this -- this method itself does no
     /// comparison and unconditionally overwrites.
     async fn apply_synced(&self, user: &User, metadata: SyncMetadata) -> Result<(), DbError>;
+
+    /// Applies an authenticated origin tombstone to an existing local user row
+    /// without overwriting `policy_id` or other FK-sensitive fields. Only
+    /// `username` (appending `~deleted~<id>` if needed), `updated_at`, and
+    /// `deleted_at` are updated. Returns [`DbError::NotFound`] if the row does
+    /// not exist.
+    async fn apply_synced_tombstone(
+        &self,
+        id: Uuid,
+        incoming_username: &str,
+        updated_at: DateTime<Utc>,
+        deleted_at: DateTime<Utc>,
+    ) -> Result<(), DbError>;
 
     /// Every row whose `updated_at` is strictly greater than `since` (every
     /// row, oldest first, when `since` is `None`), paired with its
@@ -407,6 +420,32 @@ impl UserRepo for SqlxUserRepo {
             .bind(metadata.deleted_at.map(format_datetime))
             .execute(&self.pool)
             .await?;
+        Ok(())
+    }
+
+    async fn apply_synced_tombstone(
+        &self,
+        id: Uuid,
+        incoming_username: &str,
+        updated_at: DateTime<Utc>,
+        deleted_at: DateTime<Utc>,
+    ) -> Result<(), DbError> {
+        let username = if !incoming_username.contains(TOMBSTONE_MARK) {
+            format!("{incoming_username}{}", tombstone_suffix(id))
+        } else {
+            incoming_username.to_string()
+        };
+        let sql = "UPDATE users SET username = ?, updated_at = ?, deleted_at = ? WHERE id = ?";
+        let result = sqlx::query(sql)
+            .bind(username)
+            .bind(format_datetime(updated_at))
+            .bind(format_datetime(deleted_at))
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
+        if result.rows_affected() == 0 {
+            return Err(DbError::NotFound);
+        }
         Ok(())
     }
 

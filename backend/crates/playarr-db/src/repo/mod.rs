@@ -116,7 +116,7 @@ pub use source_instance::{SourceInstanceRepo, SqlxSourceInstanceRepo};
 pub use sync_conflict_log::{SqlxSyncConflictLogRepo, SyncConflictLog, SyncConflictLogRepo};
 pub use system_settings::{SqlxSystemSettingsRepo, SystemSettingsRepo};
 pub use tdarr_connection::{SqlxTdarrConnectionRepo, TdarrConnectionRepo};
-pub use user::{SqlxUserRepo, SyncMetadata, UserRepo};
+pub use user::{SqlxUserRepo, SyncMetadata, UserRepo, TOMBSTONE_MARK};
 pub use user_invite::{SqlxUserInviteRepo, UserInviteRepo};
 pub use user_invite_request::{SqlxUserInviteRequestRepo, UserInviteRequestRepo};
 pub use watch_progress::{SqlxWatchProgressRepo, WatchProgressRepo};
