@@ -79,18 +79,21 @@ private struct TVTabPage<Content: View>: View {
 /// Downloads: Apple TV streams from the server and keeps no offline copies, so the page says so
 /// (the web shows the device storage bar and its downloaded titles).
 struct TVDownloadsView: View {
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
+
     var body: some View {
-        TVTabPage(title: "Downloads", detail: "0 MB of 2.00 GB used on this device") {
-            Text("0 MB of 2.00 GB used on this device")
+        let storage = displayPreferences.tf("pages.downloads.storageUsed", ["used": "0 MB", "quota": "2.00 GB"], fallback: "0 MB of 2.00 GB used on this device")
+        TVTabPage(title: displayPreferences.t("pages.downloads.title", fallback: "Downloads"), detail: storage) {
+            Text(storage)
                 .font(TVTheme.font(size: 10.88, weight: .regular))
                 .foregroundStyle(DesignTokens.Color.textDisabled)
-                .parityLayout(text: "0 MB of 2.00 GB used on this device", size: 10.88, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
-                .placed(x: 787.2, y: 57.6, w: 1075.2, h: 16.3)
+                .parityLayout(text: storage, size: 10.88, weight: Int(TVTheme.cssWeight(.regular)), color: DesignTokens.Color.textDisabled)
+                .placed(x: 787.2, y: 57.6, w: 1075.2, h: displayPreferences.isThai ? 24 : 16.3)
             Capsule()
                 .fill(DesignTokens.Color.backgroundRaised)
                 .placed(x: 787.2, y: 81.9, w: 1075.2, h: 4)
             TVEmptyStateBlock(
-                title: "No downloads yet",
+                title: displayPreferences.t("pages.downloads.emptyTitle", fallback: "No downloads yet"),
                 detail: "Apple TV streams from your server and keeps no offline copies.",
                 top: 139.9
             )
@@ -100,10 +103,11 @@ struct TVDownloadsView: View {
 
 struct TVWatchlistView: View {
     @Environment(TVAppEnvironment.self) private var environment
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var items: [WatchlistItem]?
 
     var body: some View {
-        TVTabPage(title: "Watchlist") {
+        TVTabPage(title: displayPreferences.t("pages.watchlist.title", fallback: "Watchlist")) {
             if let items, !items.isEmpty {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
@@ -120,8 +124,8 @@ struct TVWatchlistView: View {
                 .placed(x: 881.6, y: 162, w: 1000, h: 820, alignment: .topLeading)
             } else if items != nil {
                 TVEmptyStateBlock(
-                    title: "Your watchlist is empty",
-                    detail: "Add titles from search or a title page to keep them here on every device.",
+                    title: displayPreferences.t("pages.watchlist.emptyTitle", fallback: "Your watchlist is empty"),
+                    detail: displayPreferences.t("pages.watchlist.emptyDescription", fallback: "Add titles from search or a title page to keep them here on every device."),
                     top: 89.6
                 )
             }
@@ -134,24 +138,26 @@ struct TVWatchlistView: View {
 
 struct TVRequestsView: View {
     @Environment(TVAppEnvironment.self) private var environment
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var requests: [RequestSummary]?
 
     var body: some View {
-        TVTabPage(title: "Requests") {
+        TVTabPage(title: displayPreferences.t("pages.requests.title", fallback: "Requests")) {
             if let requests, !requests.isEmpty {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
                         ForEach(requests) { request in
+                            let statusLabel = displayPreferences.t("pages.requests.status.\(request.status)", fallback: request.status.replacingOccurrences(of: "_", with: " ")).uppercased()
                             HStack(spacing: 16) {
                                 Text([request.title, request.year.map(String.init)].compactMap { $0 }.joined(separator: " \u{00B7} "))
                                     .font(TVTheme.font(size: 19.2, weight: .semibold))
                                     .foregroundStyle(DesignTokens.Color.textPrimary)
                                     .parityLayout(text: [request.title, request.year.map(String.init)].compactMap { $0 }.joined(separator: " \u{00B7} "), size: 19.2, weight: Int(TVTheme.cssWeight(.semibold)), color: DesignTokens.Color.textPrimary)
-                                Text(request.status.replacingOccurrences(of: "_", with: " ").uppercased())
+                                Text(statusLabel)
                                     .font(TVTheme.font(size: 10.9, weight: .bold))
                                     .tracking(0.7)
                                     .foregroundStyle(DesignTokens.Color.textDisabled)
-                                    .parityLayout(text: request.status.replacingOccurrences(of: "_", with: " ").uppercased(), size: 10.9, weight: Int(TVTheme.cssWeight(.bold)), color: DesignTokens.Color.textDisabled, tracking: 0.7)
+                                    .parityLayout(text: statusLabel, size: 10.9, weight: Int(TVTheme.cssWeight(.bold)), color: DesignTokens.Color.textDisabled, tracking: 0.7)
                             }
                         }
                     }
@@ -161,8 +167,8 @@ struct TVRequestsView: View {
                 .placed(x: 881.6, y: 162, w: 1000, h: 820, alignment: .topLeading)
             } else if requests != nil {
                 TVEmptyStateBlock(
-                    title: "No requests yet",
-                    detail: "Request a title that is not in the library and its progress shows up here.",
+                    title: displayPreferences.t("pages.requests.emptyTitle", fallback: "No requests yet"),
+                    detail: displayPreferences.t("pages.requests.emptyDescription", fallback: "Request a title that is not in the library and its progress shows up here."),
                     top: 89.6
                 )
             }

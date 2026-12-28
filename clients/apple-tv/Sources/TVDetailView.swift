@@ -7,6 +7,7 @@ struct TVWorkDetailView: View {
     let work: Work
     let apiClient: PlayarrAPIClient
     @Environment(\.requestNavFocus) private var requestNavFocus
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var viewModel: TVWorkDetailViewModel
     @State private var showDownloadNote = false
     @State private var showingResumeChooser = false
@@ -56,13 +57,13 @@ struct TVWorkDetailView: View {
             }
             .ignoresSafeArea() // the overlay must reach the physical bottom edge (tvOS insets it by the TV safe area)
             #endif
-            .alert("Downloads", isPresented: $showDownloadNote) {
+            .alert(TVLocalization.t("shell.nav.downloads", language: displayPreferences.resolvedLanguage, fallback: "Downloads"), isPresented: $showDownloadNote) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text("Apple TV keeps no offline copies. Download this title from the web or a phone or tablet app.")
             }
             .confirmationDialog(
-                "Resume \(work.title)",
+                displayPreferences.tf("pages.workDetail.resumeSeriesTitle", ["title": work.title], fallback: "Resume \(work.title)"),
                 isPresented: $showingResumeChooser,
                 titleVisibility: .visible
             ) {
@@ -78,7 +79,9 @@ struct TVWorkDetailView: View {
                         }
                     }
                 }
-                Button("Cancel", role: .cancel) {}
+                Button(role: .cancel) {} label: {
+                    Text(displayPreferences.t("pages.workDetail.cancel", fallback: "Cancel"))
+                }
             } message: {
                 Text("Where would you like to continue?")
             }
@@ -112,9 +115,10 @@ struct TVWorkDetailView: View {
                 switch viewModel.state {
                 case .idle, .loading:
                     // Skeleton loading (owner rule): the page frame with its header, never a spinner screen.
-                    TVPageHeader(title: work.kind == .series ? "Series" : "Movies", detail: work.title, backName: "Back to \(work.kind == .series ? "Series" : "Movies")", backRole: "button")
+                    let kindLabel = displayPreferences.t(work.kind == .series ? "shell.nav.series" : "shell.nav.movies", fallback: work.kind == .series ? "Series" : "Movies")
+                    TVPageHeader(title: kindLabel, detail: work.title, backName: displayPreferences.tf("pages.workDetail.backTo", ["destination": kindLabel], fallback: "Back to \(kindLabel)"), backRole: "button")
                 case .failed(let message):
-                    TVErrorView(title: "Couldn’t load this title", message: message) {
+                    TVErrorView(title: displayPreferences.t("pages.player.couldNotStart", fallback: "Couldn\u{2019}t load this title"), message: message) {
                         Task { await viewModel.load() }
                     }
                 case .loaded:
@@ -237,7 +241,9 @@ struct TVWorkDetailView: View {
         var parts: [(String, Bool)] = [(work.kind.rawValue.capitalized, true)]
         if let runtime = TVWebFormat.runtime(ms: detail.runtimeMs) { parts.append((runtime, false)) }
         if let year = TVWebFormat.year(work.releaseDate) { parts.append((year, false)) }
-        if let date = TVWebFormat.date(work.releaseDate) { parts.append(("Released  \(date)", false)) }
+        if let date = TVWebFormat.date(work.releaseDate, locale: displayPreferences.locale) {
+            parts.append(("\(displayPreferences.t("pages.workDetail.dateReleased", fallback: "Released"))  \(date)", false))
+        }
         parts += work.genres.map { ($0, false) }
         let synopsis = work.overview ?? ""
         let synopsisLines = synopsis.isEmpty ? 0 : min(5, max(1, TVTextWrap.lines(synopsis, weight: 400, size: TVWeb.synopsisSize, kern: 0, width: 336).count))
@@ -286,8 +292,11 @@ struct TVWorkDetailView: View {
         let airDate = episode?.episode.airDate ?? work.releaseDate
         // Web (static refs): the year is the series' own, the date below is the episode's.
         if let year = TVWebFormat.year(work.releaseDate ?? airDate) { parts.append((year, false)) }
-        if let date = TVWebFormat.date(airDate) {
-            parts.append(("\(episode?.episode.airDate != nil ? "Aired" : "Premiered")  \(date)", false))
+        if let date = TVWebFormat.date(airDate, locale: displayPreferences.locale) {
+            let label = episode?.episode.airDate != nil
+                ? displayPreferences.t("pages.workDetail.dateAired", fallback: "Aired")
+                : displayPreferences.t("pages.workDetail.datePremiered", fallback: "Premiered")
+            parts.append(("\(label)  \(date)", false))
         }
         if let genre = work.genres.first { parts.append((genre, false)) }
         let synopsis = episode?.episode.overview ?? work.overview ?? ""

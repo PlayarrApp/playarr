@@ -14,6 +14,9 @@ struct PlayarrTVApp: App {
             TVRootView()
                 .environment(environment)
                 .environment(displayPreferences)
+                .environment(\.tvLanguage, displayPreferences.resolvedLanguage)
+                .environment(\.locale, displayPreferences.locale)
+                .tvThaiTypography(displayPreferences.resolvedLanguage)
                 .preferredColorScheme(TVParityLaunch.theme ?? displayPreferences.colorScheme)
                 .onChange(of: scenePhase) { _, newPhase in
                     environment.setLiveEventsActive(newPhase == .active)

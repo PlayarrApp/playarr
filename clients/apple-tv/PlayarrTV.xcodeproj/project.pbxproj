@@ -73,6 +73,10 @@
 		D78810CAA824CE5479E67804 /* TVParityArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C9E5548A58EDC968449C063 /* TVParityArtwork.swift */; };
 		D8E01E5D4DE84CE0919B8F93 /* NunitoSans-wght-web.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 428807A834AC49027A995EE5 /* NunitoSans-wght-web.ttf */; };
 		DE5373DB4E681A1AA39B5719 /* TVDisplayPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1924B5B48CE922D766369127 /* TVDisplayPreferences.swift */; };
+		D181A0010000000000000002 /* TVLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = D181A0010000000000000001 /* TVLocalization.swift */; };
+		D181A0010000000000000003 /* TVLocalization.swift in Sources */ = {isa = PBXBuildFile; fileRef = D181A0010000000000000001 /* TVLocalization.swift */; };
+		D181A0010000000000000012 /* TVStrings.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = D181A0010000000000000011 /* TVStrings.generated.swift */; };
+		D181A0010000000000000013 /* TVStrings.generated.swift in Sources */ = {isa = PBXBuildFile; fileRef = D181A0010000000000000011 /* TVStrings.generated.swift */; };
 		E0C8F7293F385CFD4520421D /* TVViewModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3BE36C32CF04D86B4AE838A /* TVViewModels.swift */; };
 		E4C3410C2FDF62E37BCB4C6E /* TVPlayerChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41CBB70290F711C18FE4F7D2 /* TVPlayerChrome.swift */; };
 		E767AB886D58490C7EEB8970 /* TVDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12E4DA2002EFA25EC8BDF5D8 /* TVDetailView.swift */; };
@@ -108,6 +112,8 @@
 		12FAD6061A7EC7A3F76D02CF /* TVServerAddressTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVServerAddressTests.swift; sourceTree = "<group>"; };
 		CC33DD44EE55FF6600000201 /* TVWebTokensTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVWebTokensTests.swift; sourceTree = "<group>"; };
 		1924B5B48CE922D766369127 /* TVDisplayPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVDisplayPreferences.swift; sourceTree = "<group>"; };
+		D181A0010000000000000001 /* TVLocalization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVLocalization.swift; sourceTree = "<group>"; };
+		D181A0010000000000000011 /* TVStrings.generated.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVStrings.generated.swift; sourceTree = "<group>"; };
 		1E0407D09C4DFEB24B19FA7B /* TVWebLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVWebLayout.swift; sourceTree = "<group>"; };
 		CC33DD44EE55FF6600000200 /* TVWebTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVWebTokens.swift; sourceTree = "<group>"; };
 		241A992A98612B3F0FFD67A1 /* PlayarrAvatarAsset.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayarrAvatarAsset.swift; sourceTree = "<group>"; };
@@ -281,6 +287,8 @@
 				268D27B3AE00D6970A501DE3 /* TVCalendarView.swift */,
 				12E4DA2002EFA25EC8BDF5D8 /* TVDetailView.swift */,
 				1924B5B48CE922D766369127 /* TVDisplayPreferences.swift */,
+				D181A0010000000000000001 /* TVLocalization.swift */,
+				D181A0010000000000000011 /* TVStrings.generated.swift */,
 				001803E02BF7072969FB6832 /* TVEndOfPlaybackView.swift */,
 				AA11BB22CC33DD44EE550003 /* TVParityLayout.swift */,
 				E06F9596C88F40ABC2BD98A7 /* TVHouseholdView.swift */,
@@ -501,6 +509,8 @@
 				71C9DC8E7131BF3A04F8BD06 /* TVCalendarView.swift in Sources */,
 				6F5A36FFB57C2C1E17D2D9A8 /* TVDetailView.swift in Sources */,
 				DE5373DB4E681A1AA39B5719 /* TVDisplayPreferences.swift in Sources */,
+				D181A0010000000000000002 /* TVLocalization.swift in Sources */,
+				D181A0010000000000000012 /* TVStrings.generated.swift in Sources */,
 				1D8A16240B1443F2FA25D9C9 /* TVEndOfPlaybackView.swift in Sources */,
 				AA11BB22CC33DD44EE550001 /* TVParityLayout.swift in Sources */,
 				984330250A689C49E788C710 /* TVHouseholdView.swift in Sources */,
@@ -560,6 +570,8 @@
 				58E20C867B1C773319CE2385 /* TVCalendarView.swift in Sources */,
 				E767AB886D58490C7EEB8970 /* TVDetailView.swift in Sources */,
 				9B585CD0E75FC8DEA810B5D2 /* TVDisplayPreferences.swift in Sources */,
+				D181A0010000000000000003 /* TVLocalization.swift in Sources */,
+				D181A0010000000000000013 /* TVStrings.generated.swift in Sources */,
 				B8BB4DB695155CAD66215459 /* TVEndOfPlaybackView.swift in Sources */,
 				AA11BB22CC33DD44EE550002 /* TVParityLayout.swift in Sources */,
 				398B276AED34960B6D1EA1A6 /* TVHouseholdView.swift in Sources */,

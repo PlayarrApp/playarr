@@ -8,6 +8,7 @@ struct TVSettingsPanel: View {
     /// The section list on the left holds the focus: a scrolled panel goes back to its top.
     var menuFocused = false
     @Environment(TVAppEnvironment.self) private var environment
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var avatarOverride: String?
     @AppStorage(DeviceMediaCaps.forceDirectVideoKey) private var forceDirectVideo = false
     @AppStorage(DeviceMediaCaps.forceDirectAudioKey) private var forceDirectAudio = false
@@ -178,8 +179,8 @@ struct TVSettingsPanel: View {
                 .offset(x: centreX - side / 2, y: centreY - side / 2)
             }
             text(
-                "Custom photo selection is not available here, but a photo already saved to your profile will still appear.",
-                x: left, y: 591.4, w: 995, h: 28.8, size: 19.2, css: 400, color: muted
+                displayPreferences.t("settings.profileAvatar.presetsOnly", fallback: "Custom photo selection is not available here, but a photo already saved to your profile will still appear."),
+                x: left, y: 591.4, w: 995, h: displayPreferences.isThai ? 38 : 28.8, size: 19.2, css: 400, color: muted
             )
         }
     }
@@ -187,21 +188,41 @@ struct TVSettingsPanel: View {
     // MARK: 03 Language
 
     private var language: some View {
-        let name = Locale.current.localizedString(forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en") ?? "English"
+        let deviceLocale = Locale(identifier: Locale.preferredLanguages.first ?? "en_GB")
+        let name = displayPreferences.locale.localizedString(forLanguageCode: deviceLocale.language.languageCode?.identifier ?? "en") ?? "English"
         return ZStack(alignment: .topLeading) {
-            box(x: left, y: 210, w: 168, h: 48, fill: Stage.bg, border: Stage.controlBorder)
-            Image(systemName: "globe")
-                .font(.system(size: 14, weight: .regular))
-                .foregroundStyle(soft)
-                .frame(width: 16, height: 16)
-                .offset(x: 793.1, y: 226)
-            text("Auto", x: 818.7, y: 225.4, w: 82, h: 17.3, size: 11.52, css: 720, color: ink)
-            Image(systemName: "chevron.down")
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(muted)
-                .frame(width: 12, height: 12)
-                .offset(x: 910.4, y: 228)
-            hint("Playarr detected \(name) from this device. Choose a language above to override it.", y: 288.2)
+            Menu {
+                ForEach(TVDisplayPreferences.LanguagePreference.allCases) { option in
+                    Button {
+                        displayPreferences.languagePreference = option
+                    } label: {
+                        if displayPreferences.languagePreference == option {
+                            Label(option == .system ? displayPreferences.t("settings.language.optionSystem", fallback: "Auto") : option.menuLabel, systemImage: "checkmark")
+                        } else {
+                            Text(option == .system ? displayPreferences.t("settings.language.optionSystem", fallback: "Auto") : option.menuLabel)
+                        }
+                    }
+                }
+            } label: {
+                ZStack(alignment: .topLeading) {
+                    box(x: 0, y: 0, w: 184, h: 48, fill: Stage.bg, border: Stage.controlBorder)
+                    Image(systemName: "globe")
+                        .font(.system(size: 14, weight: .regular))
+                        .foregroundStyle(soft)
+                        .frame(width: 16, height: 16)
+                        .offset(x: 19.3, y: 16)
+                    text(displayPreferences.languageTriggerLabel, x: 44.9, y: 15.4, w: 98, h: displayPreferences.isThai ? 24 : 17.3, size: 11.52, css: 720, color: ink)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(muted)
+                        .frame(width: 12, height: 12)
+                        .offset(x: 152.6, y: 18)
+                }
+                .frame(width: 184, height: 48, alignment: .topLeading)
+            }
+            .buttonStyle(.plain)
+            .pinned(x: left, y: 210, w: 184, h: 48)
+            hint(displayPreferences.tf("settings.language.autoHint", ["language": name], fallback: "Playarr detected \(name) from this device. Choose a language above to override it."), y: 288.2)
         }
     }
 
@@ -232,14 +253,18 @@ struct TVSettingsPanel: View {
     }
 
     private var player: some View {
-        let columns: [(String, CGFloat)] = [("Low", 968.8), ("Medium", 1237.5), ("High", 1506.1)]
+        let columns: [(String, CGFloat)] = [
+            (displayPreferences.t("quality.level.low", fallback: "Low"), 968.8),
+            (displayPreferences.t("quality.level.medium", fallback: "Medium"), 1237.5),
+            (displayPreferences.t("quality.level.high", fallback: "High"), 1506.1),
+        ]
         return ZStack(alignment: .topLeading) {
             Group {
-            text("Default quality", x: left, y: 210, w: 995, h: 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
-            text("Start playback at this quality when the server can provide it.", x: left, y: 255.2, w: 995, h: 20.3, size: 13.12, css: 400, color: muted)
+            text(displayPreferences.t("settings.playerPreferences.qualityTitle", fallback: "Default quality"), x: left, y: 210, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
+            text(displayPreferences.t("settings.playerPreferences.qualityDescription", fallback: "Start playback at this quality when the server can provide it."), x: left, y: 255.2, w: 995, h: displayPreferences.isThai ? 28 : 20.3, size: 13.12, css: 400, color: muted)
             choiceBox(x: left, y: 295, w: 995, h: 60, selected: true, radius: 10)
-            text("Original", x: 784.7, y: 307.7, w: 200, h: 18.7, size: 12.48, css: 700, color: ink)
-            text("Best available source", x: 784.7, y: 328.3, w: 300, h: 13.9, size: 9.28, css: 400, color: muted)
+            text(displayPreferences.t("components.player.controls.original", fallback: "Original"), x: 784.7, y: 307.7, w: 200, h: displayPreferences.isThai ? 24 : 18.7, size: 12.48, css: 700, color: ink)
+            text(displayPreferences.t("quality.originalDetail", fallback: "Best available source"), x: 784.7, y: 328.3, w: 300, h: displayPreferences.isThai ? 20 : 13.9, size: 9.28, css: 400, color: muted)
             text("\u{2713}", x: 1741.8, y: 316.1, w: 16, h: 17.8, size: 11.84, css: 400, color: Stage.brandPink)
             }
             Group {
@@ -252,23 +277,27 @@ struct TVSettingsPanel: View {
                 text(tier.1, x: 777.8, y: top + 33.1, w: 181.1, h: 13.9, size: 9.28, css: 400, color: muted)
                 ForEach(Array(columns.enumerated()), id: \.offset) { index, column in
                     choiceBox(x: column.1, y: top, w: 262.6, h: 60, selected: false, radius: 10)
-                    text("\(tier.2[index]) Mbps", x: column.1 + 11, y: top + 12.7, w: 200, h: 18.7, size: 12.48, css: 700, color: soft)
+                    text(displayPreferences.tf("components.player.controls.bitrateMbps", ["bitrate": String(tier.2[index])], fallback: "\(tier.2[index]) Mbps"), x: column.1 + 11, y: top + 12.7, w: 200, h: 18.7, size: 12.48, css: 700, color: soft)
                     text(column.0, x: column.1 + 11, y: top + 33.3, w: 200, h: 13.9, size: 9.28, css: 400, color: muted)
                 }
             }
             }
             Group {
-            text("Default subtitles", x: left, y: 716, w: 995, h: 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
-            text("Keep subtitles off, show forced dialogue only, or turn them on automatically.", x: left, y: 761.2, w: 995, h: 20.3, size: 13.12, css: 400, color: muted)
-            ForEach(Array(["Off", "Forced only", "Always on"].enumerated()), id: \.offset) { index, title in
+            text(displayPreferences.t("settings.playerPreferences.subtitlesTitle", fallback: "Default subtitles"), x: left, y: 716, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
+            text(displayPreferences.t("settings.playerPreferences.subtitlesDescription", fallback: "Keep subtitles off, show forced dialogue only, or turn them on automatically."), x: left, y: 761.2, w: 995, h: displayPreferences.isThai ? 28 : 20.3, size: 13.12, css: 400, color: muted)
+            ForEach(Array([
+                displayPreferences.t("settings.playerPreferences.subtitlesOff", fallback: "Off"),
+                displayPreferences.t("settings.playerPreferences.subtitlesForced", fallback: "Forced only"),
+                displayPreferences.t("settings.playerPreferences.subtitlesAlways", fallback: "Always on"),
+            ].enumerated()), id: \.offset) { index, title in
                 let x = left + CGFloat(index) * 251.7
                 choiceBox(x: x, y: 800.9, w: 239.7, h: 68, selected: index == 0, radius: 0, bar: 4)
-                text(title, x: x + 15.3, y: 824.4, w: 209, h: 21.1, size: 14.08, css: 700, color: index == 0 ? ink : soft)
+                text(title, x: x + 15.3, y: 824.4, w: 209, h: displayPreferences.isThai ? 28 : 21.1, size: 14.08, css: 700, color: index == 0 ? ink : soft)
             }
             }
             Group {
-            text("Default audio track", x: left, y: 930.4, w: 995, h: 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
-            text("Prefer this audio language whenever a matching track is available.", x: left, y: 975.6, w: 995, h: 20.3, size: 13.12, css: 400, color: muted)
+            text(displayPreferences.t("settings.playerPreferences.audioTitle", fallback: "Default audio track"), x: left, y: 930.4, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
+            text(displayPreferences.t("settings.playerPreferences.audioDescription", fallback: "Prefer this audio language whenever a matching track is available."), x: left, y: 975.6, w: 995, h: displayPreferences.isThai ? 28 : 20.3, size: 13.12, css: 400, color: muted)
             ForEach(Array([("English", "en"), ("Spanish", "es")].enumerated()), id: \.offset) { index, item in
                 let x = left + CGFloat(index) * 503.4
                 choiceBox(x: x, y: 1015.4, w: 491.5, h: 62, selected: index == 0, radius: 0, bar: 4)
@@ -277,41 +306,42 @@ struct TVSettingsPanel: View {
             }
             }
             Group {
-            text("Advanced", x: left, y: 1110, w: 995, h: 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
-            text("Send the original video or audio even when the server could convert it. Off by default.", x: left, y: 1155.2, w: 995, h: 20.3, size: 13.12, css: 400, color: muted)
-            advancedToggle("Force direct video", isOn: $forceDirectVideo, y: 1195)
-            advancedToggle("Force direct audio", isOn: $forceDirectAudio, y: 1270)
+            text(displayPreferences.t("settings.playerPreferences.advancedTitle", fallback: "Advanced"), x: left, y: 1110, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
+            text(displayPreferences.t("settings.playerPreferences.advancedDescription", fallback: "Send the original video or audio even when the server could convert it. Off by default."), x: left, y: 1155.2, w: 995, h: displayPreferences.isThai ? 62 : 54, size: 13.12, css: 400, color: muted, lines: 3, lineHeight: displayPreferences.isThai ? 21 : 18)
+            advancedToggle(displayPreferences.t("settings.playerPreferences.forceDirectVideoTitle", fallback: "Force direct video"), isOn: $forceDirectVideo, y: 1216)
+            advancedToggle(displayPreferences.t("settings.playerPreferences.forceDirectAudioTitle", fallback: "Force direct audio"), isOn: $forceDirectAudio, y: 1290)
             }
             Group {
-                text("Resume prompts", x: left, y: 1365, w: 995, h: 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
-                text("Forget every recorded Start/Resume answer across all series so Playarr asks again when needed.", x: left, y: 1410, w: 995, h: 20.3, size: 13.12, css: 400, color: muted)
+                text(displayPreferences.t("settings.playerPreferences.resumeAnswersTitle", fallback: "Resume prompts"), x: left, y: 1378, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
+                text(displayPreferences.t("settings.playerPreferences.resumeAnswersDescription", fallback: "Forget every recorded Start/Resume answer across all series so Playarr asks again when needed."), x: left, y: 1426, w: 995, h: displayPreferences.isThai ? 28 : 20.3, size: 13.12, css: 400, color: muted)
                 Button {
                     guard !resumeResetBusy else { return }
                     resumeResetBusy = true
                     Task {
                         do {
                             try await environment.apiClient.clearAllResumeChoices()
-                            resumeResetMessage = "Resume answers cleared. Playarr will ask again."
+                            resumeResetMessage = displayPreferences.t("settings.playerPreferences.resumeAnswersDone", fallback: "Resume answers cleared. Playarr will ask again.")
                         } catch {
-                            resumeResetMessage = "Could not clear recorded resume answers."
+                            resumeResetMessage = displayPreferences.tf("settings.playerPreferences.resumeAnswersError", ["message": error.localizedDescription], fallback: "Could not clear recorded resume answers.")
                         }
                         resumeResetBusy = false
                     }
                 } label: {
                     ZStack {
                         choiceBox(x: 0, y: 0, w: 380, h: 62, selected: false, radius: 0, bar: 4)
-                        Text("Forget recorded resume answers")
+                        let resetLabel = displayPreferences.t("settings.playerPreferences.resumeAnswersAction", fallback: "Forget recorded resume answers")
+                        Text(resetLabel)
                             .font(TVTheme.font(size: 14.08, css: 700))
                             .foregroundStyle(ink)
-                            .parityLayout(text: "Forget recorded resume answers", size: 14.08, weight: Int(700), color: ink)
+                            .parityLayout(text: resetLabel, size: 14.08, weight: Int(700), color: ink)
                     }
                     .frame(width: 380, height: 62)
                 }
                 .buttonStyle(TVFocusableCardButtonStyle())
                 .disabled(resumeResetBusy)
-                .pinned(x: left, y: 1448, w: 380, h: 62) // not an offset: focus scrolls to the layout position
+                .pinned(x: left, y: 1464, w: 380, h: 62) // not an offset: focus scrolls to the layout position
                 if let message = resumeResetMessage {
-                    text(message, x: left, y: 1524, w: 995, h: 22, size: 13.12, css: 400, color: soft)
+                    text(message, x: left, y: 1540, w: 995, h: displayPreferences.isThai ? 28 : 22, size: 13.12, css: 400, color: soft)
                 }
             }
         }
@@ -320,8 +350,11 @@ struct TVSettingsPanel: View {
     /// One Off / On control of the Advanced group (web "Force direct video" / "Force direct audio").
     private func advancedToggle(_ title: String, isOn: Binding<Bool>, y: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            text(title, x: left, y: y + 20, w: 480, h: 22.1, size: 14.72, css: 680, color: ink)
-            ForEach(Array(["Off", "On"].enumerated()), id: \.offset) { index, label in
+            text(title, x: left, y: y + 20, w: 480, h: displayPreferences.isThai ? 28 : 22.1, size: 14.72, css: 680, color: ink)
+            ForEach(Array([
+                displayPreferences.t("settings.playerPreferences.forceOff", fallback: "Off"),
+                displayPreferences.t("settings.playerPreferences.forceOn", fallback: "On"),
+            ].enumerated()), id: \.offset) { index, label in
                 let x = left + 503.4 + CGFloat(index) * 251.7
                 let selected = isOn.wrappedValue == (index == 1)
                 Button { isOn.wrappedValue = index == 1 } label: {
@@ -350,25 +383,25 @@ struct TVSettingsPanel: View {
             text(address, x: 793.1, y: 278, w: 400, h: 15.8, size: 10.56, css: 400, color: muted)
             ZStack {
                 Rectangle().strokeBorder(Stage.fieldFill, lineWidth: 1)
-                Text("PRIMARY").font(TVTheme.mono(size: 10.56, css: 400)).foregroundStyle(muted)
+                Text(displayPreferences.t("settings.server.primaryBadge", fallback: "PRIMARY").uppercased()).font(TVTheme.mono(size: 10.56, css: 400)).foregroundStyle(muted)
             }
             .frame(width: 67.1, height: 31.3)
             .offset(x: 1587.2, y: 244.8)
             }
             Group {
-            label("Add another server", y: 341.1, w: 900)
-            field("Server address or URL", x: left, y: 365.1, w: 399.5)
+            label(displayPreferences.t("settings.server.addAnotherServer", fallback: "Add another server"), y: 341.1, w: 900)
+            field(displayPreferences.t("settings.server.serverAddressPlaceholder", fallback: "Server address or URL"), x: left, y: 365.1, w: 399.5)
             field("", value: environment.profileName ?? "", x: 1174.3, y: 365.1, w: 199.8)
-            field("Password", x: 1375, y: 365.1, w: 199.8)
-            pill("Connect", x: 1575.8, y: 365.1, w: 98, h: 62, primary: true)
-            hint("Credentials and requests go directly from this browser to that server.", y: 427.1, w: 900)
+            field(displayPreferences.t("settings.server.passwordPlaceholder", fallback: "Password"), x: 1375, y: 365.1, w: 199.8)
+            pill(displayPreferences.t("settings.server.connect", fallback: "Connect"), x: 1575.8, y: 365.1, w: 98, h: 62, primary: true)
+            hint(displayPreferences.t("settings.server.credentialsHint", fallback: "Credentials and requests go directly from this browser to that server."), y: 427.1, w: 900)
             }
             Group {
-            pill("Test connection", x: left, y: 476, w: 114.6, h: 38, primary: false)
-            hint("\(address) remains the primary server for profile and player preferences.", y: 544.3)
+            pill(displayPreferences.t("settings.server.testConnection", fallback: "Test connection"), x: left, y: 476, w: 134, h: 38, primary: false)
+            hint(displayPreferences.tf("settings.server.primaryServerHint", ["apiBaseUrl": address], fallback: "\(address) remains the primary server for profile and player preferences."), y: 544.3)
             Rectangle().fill(Stage.cellBorder).frame(width: 900, height: 1).offset(x: left, y: 592.2)
             text("\u{25B8}", x: left, y: 610.2, w: 12, h: 17.3, size: 9, css: 400, color: soft)
-            text("TV app connection details", x: left + 12.4, y: 610.2, w: 600, h: 17.3, size: 11.52, css: 720, color: soft)
+            text(displayPreferences.t("settings.server.tvDetailsSummary", fallback: "TV app connection details"), x: left + 12.4, y: 610.2, w: 600, h: displayPreferences.isThai ? 24 : 17.3, size: 11.52, css: 720, color: soft)
             }
         }
     }
@@ -377,13 +410,13 @@ struct TVSettingsPanel: View {
 
     private var lock: some View {
         ZStack(alignment: .topLeading) {
-            label("New PIN", y: 210, w: 420)
+            label(displayPreferences.t("settings.profileLock.newPinLabel", fallback: "New PIN"), y: 210, w: 420)
             field("", x: left, y: 234, w: 325.2)
             ForEach(0..<4, id: \.self) { dot in
                 Circle().fill(muted).frame(width: 8, height: 8).offset(x: 789 + CGFloat(dot) * 18.2, y: 261)
             }
-            pill("Set PIN", x: 1099.9, y: 234, w: 93.8, h: 62, primary: true, opacity: 0.45)
-            muted19("PIN lock is off.", y: 329.8)
+            pill(displayPreferences.t("settings.profileLock.setPin", fallback: "Set PIN"), x: 1099.9, y: 234, w: 93.8, h: 62, primary: true, opacity: 0.45)
+            muted19(displayPreferences.t("settings.profileLock.lockOff", fallback: "PIN lock is off."), y: 329.8)
         }
     }
 
@@ -391,12 +424,12 @@ struct TVSettingsPanel: View {
 
     private var invite: some View {
         ZStack(alignment: .topLeading) {
-            muted19("You have not requested an invite yet.", y: 210)
-            label("Who is this for, and what should they have access to? (optional)", y: 269)
+            muted19(displayPreferences.t("settings.invite.statusNone", fallback: "You have not requested an invite yet."), y: 210)
+            label(displayPreferences.t("settings.invite.messageLabel", fallback: "Who is this for, and what should they have access to? (optional)"), y: 269)
             box(x: left, y: 285.8, w: 995, h: 62, fill: Color.clear, border: Stage.inputBorder)
-            text("For example: For Sam \u{2014} films and television series, please.", x: left + 17, y: 292, w: 900, h: 18.7, size: 12.48, css: 400, color: muted)
-            pill("Request invite QR", x: left, y: 391, w: 995, h: 58, primary: true)
-            pill("Enable approval notifications", x: left, y: 479.3, w: 187.3, h: 38, primary: false)
+            text(displayPreferences.t("settings.invite.messagePlaceholder", fallback: "For example: For Sam \u{2014} films and television series, please."), x: left + 17, y: 292, w: 900, h: displayPreferences.isThai ? 26 : 18.7, size: 12.48, css: 400, color: muted)
+            pill(displayPreferences.t("settings.invite.requestQr", fallback: "Request invite QR"), x: left, y: 391, w: 995, h: 58, primary: true)
+            pill(displayPreferences.t("settings.invite.enablePush", fallback: "Enable approval notifications"), x: left, y: 479.3, w: 215, h: 38, primary: false)
         }
     }
 
@@ -437,14 +470,14 @@ struct TVSettingsPanel: View {
 
     private var remote: some View {
         ZStack(alignment: .topLeading) {
-            heading("This device", y: 210)
+            heading(displayPreferences.t("remote.host.title", fallback: "This device"), y: 210)
             checkbox(checked: true, x: 776, y: 280.5)
-            text("Allow my other devices to control this one", x: 805.8, y: 273.9, w: 600, h: 28.8, size: 19.2, css: 400, color: ink)
-            hint("Devices must be signed in to your account, and you approve every pairing on this screen.", y: 333)
-            heading("Control another device", y: 447.7)
-            muted19("No other devices are available. Turn on remote control on the other device first.", y: 511.6)
-            heading("Paired remotes", y: 666.7)
-            muted19("No remotes are paired.", y: 730.6)
+            text(displayPreferences.t("remote.host.toggle", fallback: "Allow my other devices to control this one"), x: 805.8, y: 273.9, w: 600, h: displayPreferences.isThai ? 38 : 28.8, size: 19.2, css: 400, color: ink)
+            hint(displayPreferences.t("remote.host.hint", fallback: "Devices must be signed in to your account, and you approve every pairing on this screen."), y: 333)
+            heading(displayPreferences.t("remote.targets.title", fallback: "Control another device"), y: 447.7)
+            muted19(displayPreferences.t("remote.targets.empty", fallback: "No other devices are available. Turn on remote control on the other device first."), y: 511.6)
+            heading(displayPreferences.t("remote.pairings.title", fallback: "Paired remotes"), y: 666.7)
+            muted19(displayPreferences.t("remote.pairings.empty", fallback: "No remotes are paired."), y: 730.6)
         }
     }
 
@@ -453,33 +486,33 @@ struct TVSettingsPanel: View {
     private var yourData: some View {
         ZStack(alignment: .topLeading) {
             Group {
-            heading("Export my data", y: 210)
+            heading(displayPreferences.t("settings.yourData.exportTitle", fallback: "Export my data"), y: 210)
             muted19(
-                "Creates one ZIP with your watch progress, personal playlists (in order) and audio-language preference. Open the CSV files in a spreadsheet, or keep the file to import elsewhere.",
+                displayPreferences.t("settings.yourData.exportDescription", fallback: "Creates one ZIP with your watch progress, personal playlists (in order) and audio-language preference. Open the CSV files in a spreadsheet, or keep the file to import elsewhere."),
                 y: 273.9, lines: 2
             )
-            hint("The file contains only this profile's data. It never contains passwords, tokens, file paths, other people's activity or the media itself.", y: 361.8)
-            pill("Prepare my data", x: left, y: 410.7, w: 155.2, h: 58, primary: true)
+            hint(displayPreferences.t("settings.yourData.scopeNote", fallback: "The file contains only this profile's data. It never contains passwords, tokens, file paths, other people's activity or the media itself."), y: 361.8)
+            pill(displayPreferences.t("settings.yourData.exportStart", fallback: "Prepare my data"), x: left, y: 410.7, w: 175, h: 58, primary: true)
             }
             Group {
-            heading("Import data", y: 564.7)
+            heading(displayPreferences.t("settings.yourData.importTitle", fallback: "Import data"), y: 564.7)
             muted19(
-                "Choose a Playarr export. You will see what it would change before anything is saved. Nothing is deleted, and your account, permissions and other profiles are never touched.",
+                displayPreferences.t("settings.yourData.importDescription", fallback: "Choose a Playarr export. You will see what it would change before anything is saved. Nothing is deleted, and your account, permissions and other profiles are never touched."),
                 y: 628.7, lines: 2
             )
-            pill("Upload from another device", x: left, y: 716.5, w: 232.9, h: 58, primary: true)
+            pill(displayPreferences.t("settings.yourData.transferStartUpload", fallback: "Upload from another device"), x: left, y: 716.5, w: 260, h: 58, primary: true)
             }
             Group {
-            label("If progress already exists", y: 804.7)
+            label(displayPreferences.t("settings.yourData.conflictsLabel", fallback: "If progress already exists"), y: 804.7)
             box(x: left, y: 822, w: 995, h: 62, fill: Color.clear, border: Stage.inputBorder)
-            text("Keep whichever is newer", x: left + 17, y: 843, w: 500, h: 17.3, size: 11.52, css: 700, color: ink)
+            text(displayPreferences.t("settings.yourData.conflictsNewest", fallback: "Keep whichever is newer"), x: left + 17, y: 843, w: 500, h: displayPreferences.isThai ? 24 : 17.3, size: 11.52, css: 700, color: ink)
             Image(systemName: "chevron.down")
                 .font(.system(size: 8, weight: .semibold))
                 .foregroundStyle(ink)
                 .offset(x: 1759, y: 848)
             checkbox(checked: false, x: left, y: 921)
-            text("ALSO APPLY MY AUDIO-LANGUAGE PREFERENCE", x: left + 23, y: 920.9, w: 700, h: 21.8, size: 11.2, css: 720, color: muted, tracking: 0.896)
-            pill("Preview import", x: left, y: 980.2, w: 147.2, h: 58, primary: false, opacity: 0.55)
+            text(displayPreferences.t("settings.yourData.includePreferences", fallback: "Also apply my audio-language preference").uppercased(), x: left + 23, y: 920.9, w: 700, h: displayPreferences.isThai ? 28 : 21.8, size: 11.2, css: 720, color: muted, tracking: 0.896)
+            pill(displayPreferences.t("settings.yourData.previewButton", fallback: "Preview import"), x: left, y: 980.2, w: 165, h: 58, primary: false, opacity: 0.55)
             }
         }
     }

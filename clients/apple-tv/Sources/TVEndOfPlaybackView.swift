@@ -21,6 +21,7 @@ struct TVEndOfPlaybackView: View {
 
     @FocusState private var focus: Focus?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
 
     var body: some View {
         ZStack {
@@ -53,9 +54,9 @@ struct TVEndOfPlaybackView: View {
 
     private var dialogLabel: String {
         if case .upNext = controller.phase, let next = controller.nextEntry {
-            return "Up next: \(next.title)"
+            return displayPreferences.tf("components.player.endScreen.upNextLabel", ["title": next.title], fallback: "Up next: \(next.title)")
         }
-        return "Finished playing \(title)"
+        return displayPreferences.tf("components.player.endScreen.finishedLabel", ["title": title], fallback: "Finished playing \(title)")
     }
 
     private func primaryAction() {
@@ -68,16 +69,17 @@ struct TVEndOfPlaybackView: View {
             if isFirst { AccessibilityNotification.Announcement(dialogLabel).post() }
             return
         }
+        let countdown = displayPreferences.tf("components.player.endScreen.playingIn", ["seconds": String(remaining)], fallback: "Playing in \(remaining)")
         if isFirst {
-            AccessibilityNotification.Announcement("\(dialogLabel). Playing in \(remaining)").post()
+            AccessibilityNotification.Announcement("\(dialogLabel). \(countdown)").post()
         } else if remaining == 5 || remaining == 1 {
-            AccessibilityNotification.Announcement("Playing in \(remaining)").post()
+            AccessibilityNotification.Announcement(countdown).post()
         }
     }
 
     private var endCard: some View {
         VStack(spacing: DesignTokens.Spacing.md) {
-            Text("Finished")
+            Text(displayPreferences.t("components.player.endScreen.finished", fallback: "Finished"))
                 .font(TVTheme.captionFont())
                 .textCase(.uppercase)
                 .foregroundStyle(DesignTokens.Color.textSecondary)
@@ -91,18 +93,18 @@ struct TVEndOfPlaybackView: View {
                     .foregroundStyle(DesignTokens.Color.textSecondary)
             }
             HStack(spacing: DesignTokens.Spacing.lg) {
-                primaryButton("Replay") { controller.replay() }
+                primaryButton(displayPreferences.t("components.player.endScreen.replay", fallback: "Replay")) { controller.replay() }
                 if controller.nextEntry != nil {
-                    TVSecondaryButton(label: "Play next") { controller.playNow() }
+                    TVSecondaryButton(label: displayPreferences.t("components.player.controls.nextEpisode", fallback: "Play next")) { controller.playNow() }
                 }
-                TVSecondaryButton(label: "Back to details") { controller.exit() }
+                TVSecondaryButton(label: displayPreferences.t("pages.player.backToDetails", fallback: "Back to details")) { controller.exit() }
             }
         }
     }
 
     private func upNext(_ next: PlaybackQueueEntry, remaining: Int) -> some View {
         VStack(spacing: DesignTokens.Spacing.md) {
-            Text("Up next")
+            Text(displayPreferences.t("components.player.endScreen.upNext", fallback: "Up next"))
                 .font(TVTheme.captionFont())
                 .textCase(.uppercase)
                 .foregroundStyle(DesignTokens.Color.textSecondary)
@@ -127,18 +129,18 @@ struct TVEndOfPlaybackView: View {
                         .frame(width: 520)
                         .accessibilityHidden(true)
                     }
-                    Text("Playing in \(remaining)")
+                    Text(displayPreferences.tf("components.player.endScreen.playingIn", ["seconds": String(remaining)], fallback: "Playing in \(remaining)"))
                         .font(TVTheme.bodyFont(emphasis: true))
                         .foregroundStyle(DesignTokens.Color.textSecondary)
                 }
             }
             HStack(spacing: DesignTokens.Spacing.lg) {
-                primaryButton("Play now") { controller.playNow() }
+                primaryButton(displayPreferences.t("components.player.endScreen.playNow", fallback: "Play now")) { controller.playNow() }
                 if controller.machine.autoplaysNext {
-                    TVSecondaryButton(label: "Cancel") { controller.cancelCountdown() }
+                    TVSecondaryButton(label: displayPreferences.t("components.player.endScreen.cancel", fallback: "Cancel")) { controller.cancelCountdown() }
                 }
-                TVSecondaryButton(label: "Replay") { controller.replay() }
-                TVSecondaryButton(label: "Back to details") { controller.exit() }
+                TVSecondaryButton(label: displayPreferences.t("components.player.endScreen.replay", fallback: "Replay")) { controller.replay() }
+                TVSecondaryButton(label: displayPreferences.t("pages.player.backToDetails", fallback: "Back to details")) { controller.exit() }
             }
         }
     }
@@ -150,7 +152,7 @@ struct TVEndOfPlaybackView: View {
 
     private var suggestionsRail: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-            Text("More like this")
+            Text(displayPreferences.t("components.player.endScreen.suggestions", fallback: "More like this"))
                 .font(TVTheme.bodyFont(emphasis: true))
                 .foregroundStyle(DesignTokens.Color.textPrimary)
             ScrollView(.horizontal, showsIndicators: false) {

@@ -5,6 +5,7 @@ import SwiftUI
 /// agenda for the window. All filtering and grouping comes from `CalendarViewModel` (shared with iOS).
 struct TVCalendarView: View {
     @Environment(TVAppEnvironment.self) private var environment
+    @Environment(TVDisplayPreferences.self) private var displayPreferences
     @State private var viewModel: CalendarViewModel?
     /// The open side panel (web: the action column's Calendar link and Filters drawers).
     @State private var panel: Panel?
@@ -31,12 +32,15 @@ struct TVCalendarView: View {
         .onChange(of: viewModel?.mode) { _, mode in TVParityState.setCalendarView(mode?.rawValue) }
         .onChange(of: panel) { _, p in TVParityState.setPanel(p == .filters ? "filters" : nil) }
         #endif
-        .task(id: environment.serverURL) {
+        .task(id: "\(environment.serverURL.absoluteString)-\(displayPreferences.resolvedLanguage.rawValue)") {
             // Parity captures freeze the clock and the zone (the web reference does the same); users get their own.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.locale = displayPreferences.locale
+            let firstWeekday = TVParityLaunch.pinnedClock ? 2 : calendar.firstWeekday
             let model = CalendarViewModel(
                 transport: environment.apiClient,
                 zone: TVParityLaunch.pinnedClock ? (TimeZone(identifier: "UTC") ?? .current) : .current,
-                firstWeekday: 2,
+                firstWeekday: firstWeekday,
                 now: { TVParityLaunch.pinnedClock ? TVParityLaunch.frozenNow : Date() }
             )
             viewModel = model
@@ -55,20 +59,20 @@ struct TVCalendarView: View {
             agendaDetail(entry, item: item, today: model.today, model: model)
         }
 
-        TVPageHeader(title: "Calendar", backName: "Back to home")
+        TVPageHeader(title: displayPreferences.t("pages.calendar.title", fallback: "Calendar"), backName: displayPreferences.t("pages.calendar.backToHome", fallback: "Back to home"))
 
         // Web header controls, top right: the date range button, previous, Today, next (one group).
         rangeButton(model)
-        roundControl("\u{2190}", name: "Previous", x: 1628.5) { Task { await model.step(-1) } }
-        pillControl("Today", x: 1693.8, width: 84) { Task { await model.goToToday() } }
-        roundControl("\u{2192}", name: "Next", x: 1793.2) { Task { await model.step(1) } }
+        roundControl("\u{2190}", name: displayPreferences.t("pages.calendar.previous", fallback: "Previous"), x: 1628.5) { Task { await model.step(-1) } }
+        pillControl(displayPreferences.t("pages.calendar.today", fallback: "Today"), x: 1693.8, width: displayPreferences.isThai ? 104 : 84, focusId: Self.todayFocus, isToday: true) { Task { await model.goToToday() } }
+        roundControl("\u{2192}", name: displayPreferences.t("pages.calendar.next", fallback: "Next"), x: 1793.2) { Task { await model.step(1) } }
 
         // Side-panel buttons stack in the shell action column, in registration order.
-        pill("Calendar link", symbol: "bell", slot: 0) {
+        pill(displayPreferences.t("pages.calendar.subscription.title", fallback: "Calendar link"), symbol: "bell", slot: 0, focusId: "calendar-pill-link") {
             panel = .link
             Task { await model.loadFeedStatus() }
         }
-        pill("Filters", symbol: "slider.horizontal.3", slot: 1) { panel = .filters }
+        pill(displayPreferences.t("pages.library.filters", fallback: "Filters"), symbol: "slider.horizontal.3", slot: 1, focusId: Self.filtersFocus, isFilters: true) { panel = .filters }
 
         switch model.loadState {
         case .loading:
@@ -83,11 +87,12 @@ struct TVCalendarView: View {
             switch model.mode {
             case .agenda:
                 if model.filteredEntries.isEmpty {
-                    Text("Nothing scheduled")
+                    let emptyText = displayPreferences.t("pages.calendar.emptyTitle", fallback: "Nothing scheduled")
+                    Text(emptyText)
                         .font(TVTheme.font(size: 22.4, weight: .bold))
                         .foregroundStyle(DesignTokens.Color.textPrimary)
-                        .parityLayout(text: "Nothing scheduled", size: 22.4, weight: Int(TVTheme.cssWeight(.bold)), color: DesignTokens.Color.textPrimary)
-                        .placed(x: TVWeb.gridLeft, y: 170, w: 600, h: 33.6)
+                        .parityLayout(text: emptyText, size: 22.4, weight: Int(TVTheme.cssWeight(.bold)), color: DesignTokens.Color.textPrimary)
+                        .placed(x: TVWeb.gridLeft, y: 170, w: 600, h: displayPreferences.isThai ? 42 : 33.6)
                 } else {
                     agendaList(model)
                 }
@@ -104,16 +109,20 @@ struct TVCalendarView: View {
         }
         switch panel {
         case .filters:
-            TVDrawer(kicker: "Calendar", title: "Filters", onClose: { panel = nil }) {
+            TVDrawer(kicker: displayPreferences.t("pages.calendar.title", fallback: "Calendar"), title: displayPreferences.t("pages.library.filters", fallback: "Filters"), onClose: { panel = nil }) {
                 TVChoiceSection(
-                    title: "View",
-                    options: [(CalendarViewMode.agenda, "Agenda"), (.week, "Week"), (.month, "Month")],
+                    title: displayPreferences.t("pages.calendar.viewsLabel", fallback: "View"),
+                    options: [
+                        (CalendarViewMode.agenda, displayPreferences.t("pages.calendar.viewAgenda", fallback: "Agenda")),
+                        (.week, displayPreferences.t("pages.calendar.viewWeek", fallback: "Week")),
+                        (.month, displayPreferences.t("pages.calendar.viewMonth", fallback: "Month")),
+                    ],
                     selection: Binding(get: { model.mode }, set: { mode in Task { await model.setMode(mode) } })
                 )
             }
             .zIndex(30)
         case .link:
-            TVDrawer(kicker: "Calendar", title: "Calendar link", onClose: { panel = nil }) {
+            TVDrawer(kicker: displayPreferences.t("pages.calendar.title", fallback: "Calendar"), title: displayPreferences.t("pages.calendar.subscription.title", fallback: "Calendar link"), onClose: { panel = nil }) {
                 calendarLink(model)
             }
             .zIndex(30)
@@ -125,27 +134,27 @@ struct TVCalendarView: View {
     // MARK: Header
 
     /// Web `formatRangeButtonLabel`: "11 Oct \u{2013} 9 Nov" (agenda), "5 \u{2013} 11 Oct" (week), "Oct 2026" (month).
-    private static func rangeLabel(_ model: CalendarViewModel) -> String {
+    private static func rangeLabel(_ model: CalendarViewModel, locale: Locale = Locale(identifier: "en_GB")) -> String {
         guard let start = CalendarDays.displayDate(model.window.start),
               let end = CalendarDays.displayDate(model.window.end) else { return model.windowTitle }
         switch model.mode {
         case .month:
-            return CalendarDays.displayDate(model.anchor).map { format($0, "MMM yyyy") } ?? model.windowTitle
+            return CalendarDays.displayDate(model.anchor).map { format($0, "MMM yyyy", locale: locale) } ?? model.windowTitle
         case .week:
-            let sameMonth = format(start, "MMM") == format(end, "MMM")
-            return sameMonth ? "\(format(start, "d")) \u{2013} \(format(end, "d MMM"))"
-                : "\(format(start, "d MMM")) \u{2013} \(format(end, "d MMM"))"
+            let sameMonth = format(start, "MMM", locale: locale) == format(end, "MMM", locale: locale)
+            return sameMonth ? "\(format(start, "d", locale: locale)) \u{2013} \(format(end, "d MMM", locale: locale))"
+                : "\(format(start, "d MMM", locale: locale)) \u{2013} \(format(end, "d MMM", locale: locale))"
         case .agenda:
-            return "\(format(start, "d MMM")) \u{2013} \(format(end, "d MMM"))"
+            return "\(format(start, "d MMM", locale: locale)) \u{2013} \(format(end, "d MMM", locale: locale))"
         }
     }
 
     /// The range button cycles the view (Agenda, Week, Month); the Filters drawer sets it directly.
     private func rangeButton(_ model: CalendarViewModel) -> some View {
-        let label = Self.rangeLabel(model)
+        let label = Self.rangeLabel(model, locale: displayPreferences.locale)
         let font = TVFontLoader.uiFont(mono: false, size: 14.72, weight: 720)
         let width = ceil((label as NSString).size(withAttributes: [.font: font]).width) + 40
-        return pillControl(label, x: 1628.5 - 15.4 - width, width: width) {
+        return pillControl(label, x: 1628.5 - 15.4 - width, width: width, focusId: "calendar-range") {
             let next: CalendarViewMode = model.mode == .agenda ? .week : model.mode == .week ? .month : .agenda
             Task { await model.setMode(next) }
         }
@@ -169,7 +178,7 @@ struct TVCalendarView: View {
         .placed(x: x, y: 56.2, w: 50, h: 50)
     }
 
-    private func pillControl(_ label: String, x: CGFloat, width: CGFloat, action: @escaping () -> Void) -> some View {
+    private func pillControl(_ label: String, x: CGFloat, width: CGFloat, focusId: String? = nil, isToday: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             TVHeaderPill(label: label, symbol: "", width: width, control: true)
         }
@@ -178,13 +187,13 @@ struct TVCalendarView: View {
         .disabled(TVParityLaunch.frozen)
         #if os(macOS)
         // Web `data-tv-focus-default`: the Today button takes the page's first focus.
-        .macPreferredFocus(label == "Today")
-        .environment(\.macDownTo, label == "Today" ? "calendar-filters" : nil)
+        .macPreferredFocus(isToday)
+        .environment(\.macDownTo, isToday ? "calendar-filters" : nil)
         #else
-        .focused($focusedEntry, equals: label == "Today" ? Self.todayFocus : "calendar-control-\(label)")
+        .focused($focusedEntry, equals: focusId ?? "calendar-control-\(label)")
         // Web: Down from Today goes to Filters.
         #if os(tvOS)
-        .onMoveCommand { if label == "Today", $0 == .down { focusedEntry = Self.filtersFocus } }
+        .onMoveCommand { if isToday, $0 == .down { focusedEntry = Self.filtersFocus } }
         #endif
         #endif
         .placed(x: x, y: 56.2, w: width, h: 50)
@@ -226,19 +235,21 @@ struct TVCalendarView: View {
     }
 
     private func dayHeading(_ day: String, today: String) -> some View {
-        HStack(spacing: 10) {
-            Text(Self.dayHeading(day))
+        let headingText = Self.dayHeading(day, locale: displayPreferences.locale)
+        let todayBadge = displayPreferences.t("pages.calendar.today", fallback: "TODAY").uppercased()
+        return HStack(spacing: 10) {
+            Text(headingText)
                 .font(TVTheme.font(size: 18.4, css: 640))
                 .foregroundStyle(DesignTokens.Stage.accent)
-                .parityLayout(text: Self.dayHeading(day), size: 18.4, weight: Int(640), color: DesignTokens.Stage.accent)
+                .parityLayout(text: headingText, size: 18.4, weight: Int(640), color: DesignTokens.Stage.accent)
             if day == today {
-                Text("TODAY")
+                Text(todayBadge)
                     .font(TVTheme.font(size: 11.2, css: 640))
                     .tracking(0.896)
                     .foregroundStyle(DesignTokens.Stage.accent)
-                    .parityLayout(text: "TODAY", size: 11.2, weight: Int(640), color: DesignTokens.Stage.accent, tracking: 0.896, radius: 11)
+                    .parityLayout(text: todayBadge, size: 11.2, weight: Int(640), color: DesignTokens.Stage.accent, tracking: 0.896, radius: 11)
                     .padding(.horizontal, 9)
-                    .frame(height: 22)
+                    .frame(height: displayPreferences.isThai ? 26 : 22)
                     .overlay(Capsule().stroke(DesignTokens.Stage.accent.opacity(0.6), lineWidth: 1))
             }
         }
@@ -250,9 +261,9 @@ struct TVCalendarView: View {
         startPoint: .top, endPoint: .bottom
     )
 
-    static func dayHeading(_ day: String) -> String {
+    static func dayHeading(_ day: String, locale: Locale = Locale(identifier: "en_GB")) -> String {
         guard let date = CalendarDays.displayDate(day) else { return day }
-        return format(date, "EEEE d MMMM")
+        return format(date, "EEEE d MMMM", locale: locale)
     }
 
     /// A focusable entry card (web `.calendar-entry`, a solid media card): the card focus (lift, shadow, glow).
@@ -286,7 +297,7 @@ struct TVCalendarView: View {
             ? (item.entries.count == 1 ? nil : "\(item.entries.count) episodes")
             : entry.flatMap { Self.episodeCode($0) }
         let subtitle = [code, item.entries.count > 1 ? nil : entry?.subtitle].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        let cardName = [Self.title(of: item), subtitle, entry?.releaseAt.map { Self.format($0, "HH:mm") } ?? "All day", entry.map { Self.releaseLabel($0) } ?? "", entry.map { Self.kindLabel($0) } ?? "", TVStatusPill.label(Self.tone(of: item, today: today))].filter { !$0.isEmpty }.joined(separator: " ")
+        let cardName = [Self.title(of: item), subtitle, entry?.releaseAt.map { Self.format($0, "HH:mm", locale: displayPreferences.locale) } ?? displayPreferences.t("pages.calendar.allDay", fallback: "All day"), entry.map { releaseLabel($0) } ?? "", entry.map { kindLabel($0) } ?? "", TVStatusPill.label(Self.tone(of: item, today: today), language: displayPreferences.resolvedLanguage)].filter { !$0.isEmpty }.joined(separator: " ")
         let available = item.entries.allSatisfy(\.hasFile)
         return HStack(alignment: .center, spacing: 14.4) {
             posterView(entry)
@@ -309,12 +320,13 @@ struct TVCalendarView: View {
                         .frame(height: 28.8)
                 }
                 HStack(alignment: .top, spacing: 12) {
-                    Text(entry?.releaseAt.map { Self.format($0, "HH:mm") } ?? "All day")
-                        .parityLayout(text: entry?.releaseAt.map { Self.format($0, "HH:mm") } ?? "All day", size: 12.8, weight: 400, color: DesignTokens.Color.textDisabled)
-                    Text(entry.map { Self.releaseLabel($0) } ?? "")
-                        .parityLayout(text: entry.map { Self.releaseLabel($0) } ?? "", size: 12.8, weight: 400, color: DesignTokens.Color.textDisabled)
-                    Text(entry.map { Self.kindLabel($0) } ?? "")
-                        .parityLayout(text: entry.map { Self.kindLabel($0) } ?? "", size: 12.8, weight: 400, color: DesignTokens.Color.textDisabled)
+                    let timeText = entry?.releaseAt.map { Self.format($0, "HH:mm", locale: displayPreferences.locale) } ?? displayPreferences.t("pages.calendar.allDay", fallback: "All day")
+                    Text(timeText)
+                        .parityLayout(text: timeText, size: 12.8, weight: 400, color: DesignTokens.Color.textDisabled)
+                    Text(entry.map { releaseLabel($0) } ?? "")
+                        .parityLayout(text: entry.map { releaseLabel($0) } ?? "", size: 12.8, weight: 400, color: DesignTokens.Color.textDisabled)
+                    Text(entry.map { kindLabel($0) } ?? "")
+                        .parityLayout(text: entry.map { kindLabel($0) } ?? "", size: 12.8, weight: 400, color: DesignTokens.Color.textDisabled)
                     // Web: the pill sits 2.8 below the text line it shares (baseline alignment with the larger pill type)
                     TVStatusPill(tone: Self.tone(of: item, today: today))
                         .padding(.top, 2.8)
@@ -367,10 +379,11 @@ struct TVCalendarView: View {
                             .padding(.bottom, -15.2) // 6.4 to the first card (spacing 13.6, list inset 8)
                         let items = byDay[day] ?? []
                         if items.isEmpty {
-                            Text("Nothing scheduled")
+                            let emptyText = displayPreferences.t("pages.calendar.emptyTitle", fallback: "Nothing scheduled")
+                            Text(emptyText)
                                 .font(TVTheme.font(size: 19.2, css: 400))
                                 .foregroundStyle(DesignTokens.Color.textDisabled)
-                                .parityLayout(text: "Nothing scheduled", size: 19.2, weight: Int(400), color: DesignTokens.Color.textDisabled)
+                                .parityLayout(text: emptyText, size: 19.2, weight: Int(400), color: DesignTokens.Color.textDisabled)
                                 .padding(.top, 9)
                         }
                         ScrollView(.vertical, showsIndicators: false) {
@@ -408,15 +421,16 @@ struct TVCalendarView: View {
         let cellH = (961.3 - 204.8) / CGFloat(rows)
         let byDay = Dictionary(uniqueKeysWithValues: model.dayGroups.map { ($0.day, $0.items) })
         let month = String(model.anchor.prefix(7))
+        let weekdays = Self.weekdayHeaders(locale: displayPreferences.locale, pinnedMonday: TVParityLaunch.pinnedClock)
         return ZStack(alignment: .topLeading) {
-            ForEach(Array(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].enumerated()), id: \.offset) { index, name in
+            ForEach(Array(weekdays.enumerated()), id: \.offset) { index, name in
                 Text(name.uppercased())
                     .font(TVTheme.font(size: 12, css: 400))
                     .tracking(0.96)
                     .foregroundStyle(DesignTokens.Color.textDisabled)
                     .parityLayout(text: name.uppercased(), size: 12, weight: Int(400), color: DesignTokens.Color.textDisabled, tracking: 0.96)
-                    .frame(width: 237.6, height: 30.8)
-                    .placed(x: 153.6 + 237.6 * CGFloat(index), y: 174, w: 237.6, h: 30.8)
+                    .frame(width: 237.6, height: displayPreferences.isThai ? 34 : 30.8)
+                    .placed(x: 153.6 + 237.6 * CGFloat(index), y: 174, w: 237.6, h: displayPreferences.isThai ? 34 : 30.8)
             }
             ForEach(Array(days.enumerated()), id: \.element) { index, day in
                 monthCell(day: day, items: byDay[day] ?? [], outside: !day.hasPrefix(month), height: cellH, model: model)
@@ -462,10 +476,11 @@ struct TVCalendarView: View {
                         .foregroundStyle(outside ? DesignTokens.Stage.inkMuted : DesignTokens.Stage.ink)
                         .parityLayout(text: String(Int(day.suffix(2)) ?? 0), size: 12.8, weight: 640, color: outside ? DesignTokens.Stage.inkMuted : DesignTokens.Stage.ink)
                     if items.count > shown.count {
-                        Text("+\(items.count - shown.count) more")
+                        let moreText = displayPreferences.tf("pages.calendar.more", ["count": String(items.count - shown.count)], fallback: "+\(items.count - shown.count) more")
+                        Text(moreText)
                             .font(TVTheme.font(size: 12.48, css: 400))
                             .foregroundStyle(DesignTokens.Color.textSecondary)
-                            .parityLayout(text: "+\(items.count - shown.count) more", size: 12.48, weight: Int(400), color: DesignTokens.Color.textSecondary)
+                            .parityLayout(text: moreText, size: 12.48, weight: Int(400), color: DesignTokens.Color.textSecondary)
                     }
                 }
                 .padding(.leading, 8.8)
@@ -522,32 +537,38 @@ struct TVCalendarView: View {
     @ViewBuilder
     private func calendarLink(_ model: CalendarViewModel) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text.parityWrapped("Add your releases to Google, Apple or Outlook Calendar with this private link. Anyone with the link can see your releases, so keep it secret.")
+            Text.parityWrapped(displayPreferences.t("pages.calendar.subscription.description", fallback: "Add your releases to Google, Apple or Outlook Calendar with this private link. Anyone with the link can see your releases, so keep it secret."))
                 .font(TVTheme.font(size: 12.48, css: 400))
                 .foregroundStyle(DesignTokens.Color.textSecondary)
-                .parityLayout(text: "Add your releases to Google, Apple or Outlook Calendar with this private link. Anyone with the link can see your releases, so keep it secret.", size: 12.48, weight: Int(400), color: DesignTokens.Color.textSecondary)
+                .parityLayout(text: displayPreferences.t("pages.calendar.subscription.description", fallback: "Add your releases to Google, Apple or Outlook Calendar with this private link. Anyone with the link can see your releases, so keep it secret."), size: 12.48, weight: Int(400), color: DesignTokens.Color.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             switch model.feedState {
             case .unknown, .loading:
-                Text("Checking subscription\u{2026}").font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled).parityLayout(text: "Checking subscription\u{2026}", size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
+                let loading = displayPreferences.t("pages.calendar.subscription.loading", fallback: "Checking subscription\u{2026}")
+                Text(loading).font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled).parityLayout(text: loading, size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
             case .inactive:
-                Text("No subscription link").font(TVTheme.font(size: 12.48, css: 640)).foregroundStyle(DesignTokens.Color.textPrimary).parityLayout(text: "No subscription link", size: 12.48, weight: Int(640), color: DesignTokens.Color.textPrimary)
-                linkButton("Create subscription link") { Task { await model.createFeed() } }
+                let inactive = displayPreferences.t("pages.calendar.subscription.statusInactive", fallback: "No subscription link")
+                Text(inactive).font(TVTheme.font(size: 12.48, css: 640)).foregroundStyle(DesignTokens.Color.textPrimary).parityLayout(text: inactive, size: 12.48, weight: Int(640), color: DesignTokens.Color.textPrimary)
+                linkButton(displayPreferences.t("pages.calendar.subscription.create", fallback: "Create subscription link")) { Task { await model.createFeed() } }
             case .active:
-                Text("Subscription link active").font(TVTheme.font(size: 12.48, css: 640)).foregroundStyle(DesignTokens.Color.textPrimary).parityLayout(text: "Subscription link active", size: 12.48, weight: Int(640), color: DesignTokens.Color.textPrimary)
-                Text.parityWrapped("For security the link is not shown again. Regenerate it to get a new one.")
+                let active = displayPreferences.t("pages.calendar.subscription.statusActive", fallback: "Subscription link active")
+                let hidden = displayPreferences.t("pages.calendar.subscription.urlHidden", fallback: "For security the link is not shown again. Regenerate it to get a new one.")
+                Text(active).font(TVTheme.font(size: 12.48, css: 640)).foregroundStyle(DesignTokens.Color.textPrimary).parityLayout(text: active, size: 12.48, weight: Int(640), color: DesignTokens.Color.textPrimary)
+                Text.parityWrapped(hidden)
                     .font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled)
-                    .parityLayout(text: "For security the link is not shown again. Regenerate it to get a new one.", size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
+                    .parityLayout(text: hidden, size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
                     .fixedSize(horizontal: false, vertical: true)
-                linkButton("Reset link") { Task { await model.createFeed() } }
-                linkButton("Revoke link") { Task { await model.revokeFeed() } }
+                linkButton(displayPreferences.t("pages.calendar.subscription.regenerate", fallback: "Reset link")) { Task { await model.createFeed() } }
+                linkButton(displayPreferences.t("pages.calendar.subscription.revoke", fallback: "Revoke link")) { Task { await model.revokeFeed() } }
             case .created(let url):
-                Text("Scan to add to your phone's calendar").font(TVTheme.font(size: 12.48, css: 640)).foregroundStyle(DesignTokens.Color.textPrimary).parityLayout(text: "Scan to add to your phone's calendar", size: 12.48, weight: Int(640), color: DesignTokens.Color.textPrimary)
+                let qrLabel = displayPreferences.t("pages.calendar.subscription.qrLabel", fallback: "Scan to add to your phone's calendar")
+                Text(qrLabel).font(TVTheme.font(size: 12.48, css: 640)).foregroundStyle(DesignTokens.Color.textPrimary).parityLayout(text: qrLabel, size: 12.48, weight: Int(640), color: DesignTokens.Color.textPrimary)
                 TVLocalQRCodeImage(value: url).frame(width: 200, height: 200)
                 Text(url).font(TVTheme.mono(size: 10, css: 500)).foregroundStyle(DesignTokens.Color.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             case .unsupported:
-                Text("This server does not offer calendar links.").font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled).parityLayout(text: "This server does not offer calendar links.", size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
+                let unsupported = displayPreferences.t("pages.calendar.link.errorUnsupported", fallback: "This server does not offer calendar links.")
+                Text(unsupported).font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.textDisabled).parityLayout(text: unsupported, size: 12.48, weight: Int(400), color: DesignTokens.Color.textDisabled)
             case .failed(let message):
                 Text(message).font(TVTheme.font(size: 12.48, css: 400)).foregroundStyle(DesignTokens.Color.stateError).parityLayout(text: message, size: 12.48, weight: Int(400), color: DesignTokens.Color.stateError)
             }
@@ -574,22 +595,22 @@ struct TVCalendarView: View {
         return String(format: "S%02dE%02d", season, episode)
     }
 
-    private static func releaseLabel(_ entry: CalendarEntry) -> String {
+    private func releaseLabel(_ entry: CalendarEntry) -> String {
         switch entry.releaseType {
-        case "air": return "Airs"
-        case "cinema": return "In cinemas"
-        case "digital": return "Digital release"
-        case "physical": return "Physical release"
-        default: return "Release"
+        case "air": return displayPreferences.t("pages.calendar.releaseAir", fallback: "Airs")
+        case "cinema": return displayPreferences.t("pages.calendar.releaseCinema", fallback: "In cinemas")
+        case "digital": return displayPreferences.t("pages.calendar.releaseDigital", fallback: "Digital release")
+        case "physical": return displayPreferences.t("pages.calendar.releasePhysical", fallback: "Physical release")
+        default: return displayPreferences.t("pages.calendar.releaseGeneric", fallback: "Release")
         }
     }
 
-    private static func kindLabel(_ entry: CalendarEntry) -> String {
+    private func kindLabel(_ entry: CalendarEntry) -> String {
         switch entry.mediaKind {
-        case "episode": return "Episodes"
-        case "movie": return "Movies"
-        case "album": return "Albums"
-        case "book": return "Books"
+        case "episode": return displayPreferences.t("pages.calendar.kindEpisode", fallback: "Episodes")
+        case "movie": return displayPreferences.t("pages.calendar.kindMovie", fallback: "Movies")
+        case "album": return displayPreferences.t("pages.calendar.kindAlbum", fallback: "Albums")
+        case "book": return displayPreferences.t("pages.calendar.kindBook", fallback: "Books")
         default: return entry.mediaKind.capitalized
         }
     }
@@ -602,15 +623,15 @@ struct TVCalendarView: View {
         let metaY = 307.5 + TVWeb.titleLine * CGFloat(lines) + 27
         let code = item.entries.count > 1 ? "\(item.entries.count) episodes" : Self.episodeCode(entry)
         let codeLine = [code, item.entries.count > 1 ? nil : (entry.subtitle ?? "TBA")].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        let when = entry.releaseAt.map { Self.format($0, "EEEE, d MMMM yyyy 'at' HH:mm") }
-            ?? CalendarDays.displayDate(entry.date).map { Self.format($0, "EEEE, d MMMM yyyy") } ?? entry.date
+        let when = entry.releaseAt.map { Self.formatFullDateTime($0, locale: displayPreferences.locale) }
+            ?? CalendarDays.displayDate(entry.date).map { Self.format($0, "EEEE, d MMMM yyyy", locale: displayPreferences.locale) } ?? entry.date
         let soft = DesignTokens.Stage.detailsSoft
         return ZStack(alignment: .topLeading) {
-            Text("\(Self.kindLabel(entry)) \u{00B7} \(Self.releaseLabel(entry))".uppercased())
+            Text("\(kindLabel(entry)) \u{00B7} \(releaseLabel(entry))".uppercased())
                 .font(TVTheme.font(size: TVWeb.kickerSize, css: TVWeb.detailsKickerWeight))
                 .tracking(0.98)
                 .foregroundStyle(DesignTokens.Stage.brandInk)
-                .parityLayout(text: "\(Self.kindLabel(entry)) \u{00B7} \(Self.releaseLabel(entry))".uppercased(), size: TVWeb.kickerSize, weight: Int(TVWeb.detailsKickerWeight), color: DesignTokens.Stage.brandInk, tracking: 0.98)
+                .parityLayout(text: "\(kindLabel(entry)) \u{00B7} \(releaseLabel(entry))".uppercased(), size: TVWeb.kickerSize, weight: Int(TVWeb.detailsKickerWeight), color: DesignTokens.Stage.brandInk, tracking: 0.98)
                 .placed(x: 153.6, y: 263.2, w: 455, h: 18.4)
             TVHeroTitle(title: title, role: "text")
                 .placed(x: 153.6, y: 307.5, w: TVWeb.titleWrapWidth, h: TVWeb.titleLine * CGFloat(lines), alignment: .topLeading)
@@ -645,19 +666,19 @@ struct TVCalendarView: View {
         let play = entry.action(.play) ?? entry.action(.resume)
         if let play, play.enabled {
             let resume = play.kind == .resume
-            plan.append((resume ? "Resume" : "Play", resume ? 96 : 72, true, true, resume ? "resume" : "play"))
+            plan.append((resume ? displayPreferences.t("pages.workDetail.resumeSeries", fallback: "Resume") : displayPreferences.t("components.player.controls.play", fallback: "Play"), resume ? 96 : 72, true, true, resume ? "resume" : "play"))
         }
         let open = entry.actions.isEmpty ? (entry.workID != nil ? CalendarAction(action: "open") : nil) : entry.action(.open)
         let hasOpen = open?.enabled == true
         if hasOpen {
-            let label = entry.mediaKind == "episode" ? "Open series" : "Open"
+            let label = entry.mediaKind == "episode" ? displayPreferences.t("pages.calendar.openSeries", fallback: "Open series") : displayPreferences.t("pages.calendar.open", fallback: "Open")
             plan.append((label, entry.mediaKind == "episode" ? 123.1 : 72, plan.isEmpty, true, "open"))
         }
         if !hasOpen, plan.isEmpty { hints.append("This title is not in your catalogue yet.") }
         let request = entry.actions.isEmpty ? (hasOpen ? nil : CalendarAction(action: "request")) : entry.action(.request)
         if let request {
             if request.active {
-                plan.append(("Requested", 118, false, false, "requested"))
+                plan.append((displayPreferences.t("pages.calendar.pillRequested", fallback: "Requested"), 118, false, false, "requested"))
             } else {
                 plan.append(("Request", 96, plan.isEmpty, request.enabled, "request"))
                 if !request.enabled, let reason = request.reason { hints.append(reason) }
@@ -666,7 +687,7 @@ struct TVCalendarView: View {
         let watchlist = entry.actions.isEmpty ? (hasOpen ? nil : CalendarAction(action: "watchlist")) : entry.action(.watchlist)
         if let watchlist {
             if watchlist.enabled {
-                plan.append((watchlist.active ? "\u{2212}  Remove from watchlist" : "+  Add to watchlist", watchlist.active ? 215 : 179.3, false, true, "watchlist"))
+                plan.append((watchlist.active ? "\u{2212}  \(displayPreferences.t("discovery.watchlist.remove", fallback: "Remove from watchlist"))" : "+  \(displayPreferences.t("discovery.watchlist.add", fallback: "Add to watchlist"))", watchlist.active ? 215 : 179.3, false, true, "watchlist"))
             } else if let reason = watchlist.reason {
                 hints.append(reason)
             }
@@ -770,12 +791,33 @@ struct TVCalendarView: View {
         }
     }
 
-    static func format(_ date: Date, _ pattern: String) -> String {
+    static func format(_ date: Date, _ pattern: String, locale: Locale = Locale(identifier: "en_GB")) -> String {
         let f = DateFormatter()
-        f.locale = Locale(identifier: "en_GB")
+        f.locale = locale
         f.timeZone = TVParityLaunch.isLive ? TimeZone(identifier: "UTC") : .current
         f.dateFormat = pattern
         return f.string(from: date)
+    }
+
+    static func formatFullDateTime(_ date: Date, locale: Locale) -> String {
+        let f = DateFormatter()
+        f.locale = locale
+        f.timeZone = TVParityLaunch.isLive ? TimeZone(identifier: "UTC") : .current
+        f.dateStyle = .full
+        f.timeStyle = .short
+        return f.string(from: date)
+    }
+
+    static func weekdayHeaders(locale: Locale, pinnedMonday: Bool) -> [String] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        let firstWeekday = pinnedMonday ? 2 : calendar.firstWeekday
+        let f = DateFormatter()
+        f.locale = locale
+        let symbols = f.shortStandaloneWeekdaySymbols ?? f.shortWeekdaySymbols ?? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        guard symbols.count == 7 else { return symbols }
+        let startIndex = (firstWeekday - 1 + 7) % 7
+        return Array(symbols[startIndex...] + symbols[..<startIndex])
     }
 
     @ViewBuilder
@@ -791,7 +833,7 @@ struct TVCalendarView: View {
     }
 
     /// A shell action column tile (web `.page-filters-button`): the shared TVHeaderPill as a focusable button.
-    private func pill(_ label: String, symbol: String, slot: Int, action: @escaping () -> Void) -> some View {
+    private func pill(_ label: String, symbol: String, slot: Int, focusId: String? = nil, isFilters: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             TVHeaderPill(label: label, symbol: symbol, width: TVShellActionColumn.width)
         }
@@ -799,10 +841,10 @@ struct TVCalendarView: View {
         .focusEffectDisabled()
         .disabled(TVParityLaunch.frozen)
         #if os(macOS)
-        .environment(\.macFocusName, label == "Filters" ? "calendar-filters" : nil)
+        .environment(\.macFocusName, isFilters ? "calendar-filters" : nil)
         #endif
         #if !os(macOS)
-        .focused($focusedEntry, equals: label == "Filters" ? Self.filtersFocus : "calendar-pill-\(label)")
+        .focused($focusedEntry, equals: focusId ?? "calendar-pill-\(label)")
         #endif
         .placed(x: TVShellActionColumn.x, y: TVShellActionColumn.y(slot: slot), w: TVShellActionColumn.width, h: TVHeaderPill.height)
     }
