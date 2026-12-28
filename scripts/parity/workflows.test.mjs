@@ -53,6 +53,17 @@ test("Xbox and Harmony parity workflows do not swallow suite-run.mjs failures wi
   }
 });
 
+const ALLOWED_SECRET_EXPR_RE = /secrets\.TS_OAUTH_[A-Z0-9_]+|secrets\[format\('PLAYARR_VNC_\{0\}_PASSWORD',\s*matrix\.vnc\)\]/g;
+
+function hasDisallowedSecretReference(text) {
+  if (/^\s*secrets\s*:/im.test(text)) return true;
+  for (const m of text.matchAll(/\$\{\{([\s\S]*?)\}\}/g)) {
+    const stripped = m[1].replace(ALLOWED_SECRET_EXPR_RE, "");
+    if (/\bsecrets\b/i.test(stripped)) return true;
+  }
+  return false;
+}
+
 test("every hosted capture job runs its own parity server and needs no outside server or secret", () => {
   for (const [file, platform, scripts] of [["parity-harmony.yml", "windows", ""], ["parity-xbox.yml", "windows", ""], ["parity-apple.yml", "macos", "trusted/"], ["parity-apple-ios.yml", "macos", "trusted/"]]) {
     const text = readFileSync(join(workflowsDir, file), "utf8");
@@ -62,7 +73,38 @@ test("every hosted capture job runs its own parity server and needs no outside s
     const firstUse = text.indexOf("${{ env.PARITY_SERVER_URL }}");
     assert.ok(firstUse > start, `${file} uses the server only after it started`);
     // Streaming (parity-apple.yml, opt-in) keeps its tailnet and VNC secrets; no server address, account or fixture is one.
-    assert.doesNotMatch(text, /secrets\.(?!TS_OAUTH_)\w+/, `${file} reads a secret`);
+    assert.equal(hasDisallowedSecretReference(text), false, `${file} reads a disallowed secret`);
+  }
+});
+
+test("parity workflow secret guard allows only TS_OAUTH_* and the VNC password lookup", () => {
+  const allowed = [
+    "${{ secrets.TS_OAUTH_CLIENT_ID }}",
+    "${{ secrets.TS_OAUTH_SECRET }}",
+    "${{ secrets[format('PLAYARR_VNC_{0}_PASSWORD', matrix.vnc)] }}",
+    "${{ secrets[format('PLAYARR_VNC_{0}_PASSWORD', matrix.vnc)] || 'selftest1' }}",
+  ];
+  for (const expr of allowed) {
+    assert.equal(hasDisallowedSecretReference(expr), false, `expected allowed: ${expr}`);
+  }
+  const disallowed = [
+    "${{ secrets.PLAYARR_TOKEN }}",
+    "${{ secrets.GITHUB_TOKEN }}",
+    "${{ secrets['PLAYARR_TOKEN'] }}",
+    "${{ secrets[env.SECRET_NAME] }}",
+    "${{ secrets[format('PLAYARR_{0}_TOKEN', matrix.name)] }}",
+    "${{ secrets[format('PLAYARR_VNC_{0}_PASSWORD', matrix.other)] }}",
+    "${{ toJSON(secrets) }}",
+    "    secrets: inherit",
+    "${{ secrets.* }}",
+    "${{ SECRETS.PLAYARR_TOKEN }}",
+    "${{ Secrets['PLAYARR_TOKEN'] }}",
+    "${{ secrets ['X'] }}",
+    "${{ secrets .X }}",
+    "${{ secrets. X }}",
+  ];
+  for (const expr of disallowed) {
+    assert.equal(hasDisallowedSecretReference(expr), true, `expected disallowed: ${expr}`);
   }
 });
 

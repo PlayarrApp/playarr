@@ -21,7 +21,6 @@ TV_SCREENS_RAW = os.environ.get("TV_SCREENS", "all").strip()
 SKIP_PLAYER_REQUESTED = os.environ.get("SKIP_PLAYER", "false").lower() == "true"
 PHONE_CORE_ONLY_REQUESTED = os.environ.get("PHONE_CORE_ONLY", "false").lower() == "true"
 DESIGN_REPORT = os.environ.get("DESIGN_REPORT", "false").lower() == "true"  # design report: also capture the screens beyond the parity set
-PLAYER_FIXTURE_OVERRIDE = os.environ.get("HARMONY_PLAYER_FIXTURE_ID", "")
 PLAYER_FIXTURE_SOURCE = None
 CTL = "http://127.0.0.1:" + ("40117" if device == "phone" else "40017")
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -641,9 +640,7 @@ def configured_player_route():
     global PLAYER_FIXTURE_SOURCE
     suite = json.load(open(os.path.join(HERE, "..", "parity", "suite.json")))
     try:
-        override = PLAYER_FIXTURE_OVERRIDE
-        if os.environ.get("PARITY_STATIC_SERVER") == "1":
-            override = static_player_file(suite)  # the static server's pinned film clip; the live fixture secret names a file it does not have
+        override = static_player_file(suite) if os.environ.get("PARITY_STATIC_SERVER") == "1" else ""
         file_path, PLAYER_FIXTURE_SOURCE = player_fixture_selection(suite, override)
         return "player:" + file_path
     except ValueError as error:

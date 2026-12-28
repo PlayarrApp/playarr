@@ -18,12 +18,85 @@ runs:
         name: parity-server-${{ runner.os }}
         path: ${{ runner.temp }}/parity-server/bin
 
-    # The server draws the chapter thumbnails of the title pages with ffmpeg.
-    - name: Install ffmpeg
+    # The server probes media tracks/chapters with ffprobe and draws chapter thumbnails with ffmpeg.
+    # Pin FFmpeg/FFprobe 9.1 static builds with verified SHA-256 checksums instead of unpinned brew/choco installs.
+    - name: Install ffmpeg and ffprobe
       shell: bash
       run: |
-        command -v ffmpeg >/dev/null && exit 0
-        if [[ "$RUNNER_OS" == Windows ]]; then choco install ffmpeg -y --no-progress; else HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet ffmpeg; fi
+        set -euo pipefail
+        if command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1; then
+          exit 0
+        fi
+        dir="$RUNNER_TEMP/parity-ffmpeg"
+        mkdir -p "$dir/bin"
+
+        verify_sha256() {
+          local expected="$1" file="$2"
+          if command -v sha256sum >/dev/null 2>&1; then
+            echo "$expected  $file" | sha256sum -c -
+          else
+            echo "$expected  $file" | shasum -a 256 -c -
+          fi
+        }
+
+        install_from_zip() {
+          local url="$1" sha256="$2" name="$3"
+          local archive="$dir/${name}.zip"
+          local extract_dir="$dir/extract-${name}"
+          curl -fL --retry 3 -o "$archive" "$url"
+          verify_sha256 "$sha256" "$archive"
+          unzip -oq "$archive" -d "$extract_dir"
+          local bin
+          bin="$(find "$extract_dir" -type f \( -name "$name" -o -name "${name}.exe" \) | head -n 1)"
+          if [[ -z "$bin" ]]; then
+            echo "::error::${name} binary not found in archive"
+            exit 1
+          fi
+          chmod +x "$bin"
+          cp "$bin" "$dir/bin/"
+          rm -rf "$archive" "$extract_dir"
+        }
+
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          url="https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+          sha256="b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+          archive="$dir/ffmpeg.zip"
+          curl -fL --retry 3 -o "$archive" "$url"
+          verify_sha256 "$sha256" "$archive"
+          unzip -oq "$archive" -d "$dir/extract"
+          for tool in ffmpeg ffprobe; do
+            bin="$(find "$dir/extract" -type f -name "${tool}.exe" | head -n 1)"
+            if [[ -z "$bin" ]]; then
+              echo "::error::${tool}.exe binary not found in archive"
+              exit 1
+            fi
+            chmod +x "$bin"
+            cp "$bin" "$dir/bin/"
+          done
+          rm -rf "$archive" "$dir/extract"
+        elif [[ "$RUNNER_ARCH" == ARM64 ]]; then
+          install_from_zip \
+            "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip" \
+            "1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1" \
+            "ffmpeg"
+          install_from_zip \
+            "https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffprobe.zip" \
+            "6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd" \
+            "ffprobe"
+        else
+          install_from_zip \
+            "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip" \
+            "35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e" \
+            "ffmpeg"
+          install_from_zip \
+            "https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffprobe.zip" \
+            "41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad" \
+            "ffprobe"
+        fi
+
+        "$dir/bin/ffmpeg" -version >/dev/null
+        "$dir/bin/ffprobe" -version >/dev/null
+        echo "$dir/bin" >> "$GITHUB_PATH"
 
     - name: Start the server on loopback
       shell: bash

@@ -128,9 +128,11 @@ calendar and the avatar drifted between runs. The static parity server serves on
 - **Scripts:** every node capture script loads `parity.env` through `dpad-account.mjs`, and `readSecrets()` then answers the
   Device Test and per-client parity accounts with the static server and account. `PARITY_LIVE=1` switches that off. Shell
   scripts use `eval "$(node scripts/parity/parity-config.mjs --shell)"`.
-- **Not wired (still name a server or the Device Test account themselves):** `scripts/xbox-wall/pair.py`,
-  `scripts/apple-wall/*` (`login.py`, `wall.sh`, `fixture-server-preflight.mjs`), `scripts/harmony-wall/*.py`,
-  `scripts/vidaa/receiver.py`, `scripts/sim-vnc/seed_session.py`, `scripts/appletv-parity-suite.mjs`,
+- **Wired via workflow env (local runs need `SERVER_URL`, `TEST_USERNAME`, `TEST_PASSWORD`):** `scripts/xbox-wall/pair.py`,
+  `scripts/apple-wall/*` (`login.py`, `wall.sh`, `fixture-server-preflight.mjs`) and `scripts/harmony-wall/*.py` receive
+  loopback credentials from `.github/actions/parity-server` in hosted CI.
+- **Not wired (still name a server or the Device Test account themselves):** `scripts/vidaa/receiver.py`,
+  `scripts/sim-vnc/seed_session.py`, `scripts/appletv-parity-suite.mjs`,
   `scripts/parity/capture-web-scrolled.mjs` (fixture account), `scripts/parity/android-mobile/capture.{sh,py}` (fixture
   account) and `scripts/parity/android-mobile/tablet/cap.sh`. They need the same two values by hand.
 - **Native apps:** each app is pointed at the static server on the device itself, with its own server field or pairing flow: Android

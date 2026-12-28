@@ -1629,19 +1629,23 @@ impl TranscodeOrchestrator {
         let shared = reservation.into_shared();
         let pid = child.id().unwrap_or(0);
         shared.pid.store(pid, Ordering::SeqCst);
-        // Live playback took the slot while the download was being set up: start it stopped.
-        if shared.paused.load(Ordering::SeqCst) {
-            suspend(pid);
-        }
-        Ok(DownloadJob {
+        let mut job = DownloadJob {
             child,
             handle: DownloadHandle {
-                shared,
+                shared: shared.clone(),
                 slots: self.transcode_slots.clone(),
                 total_permits: self.total_permits,
             },
             registry: self.download.clone(),
-        })
+        };
+        // Live playback took the slot while the download was being set up: start it stopped.
+        if shared.paused.load(Ordering::SeqCst) && !suspend(pid) {
+            // On platforms without SIGSTOP (e.g. Windows) or if suspension fails,
+            // refuse to let ffmpeg run without a permit.
+            job.kill().await;
+            return Err(TranscodeError::NoCapacity);
+        }
+        Ok(job)
     }
 
     /// Strict probe for a source whose colour format must be known: the cached answer when it is a

@@ -40,7 +40,7 @@ on:
         default: ""
 
 concurrency:
-  group: parity-xbox-${{ github.ref }}-${{ inputs.ref }}-${{ inputs.parts }}
+  group: parity-xbox-${{ github.ref }}-${{ inputs.ref }}-${{ inputs.parts }}-${{ inputs.checks }}-${{ inputs.screens }}-${{ inputs.playback }}-${{ inputs.design }}
   cancel-in-progress: true
 
 permissions:
@@ -64,6 +64,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
       # One immutable commit for the package and every capture part (a branch can move while the matrix runs).
       - id: pin
         shell: bash
@@ -117,6 +118,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
