@@ -39,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -614,14 +613,28 @@ private fun PhoneMatrixChoice(
 
 
 /**
- * The web centres each line of 44 css px buttons with a 2 px gap at fractional device pixels; whole-pixel buttons and gaps drift
- * 0.2 px per button on a 2.6 density phone. Positions come from the running dp pitch, rounded once per button.
+ * Centres each line of player controls using the measured child widths and a 2 dp gap at fractional device pixels.
+ * Declaring [spacing] lets [FlowRow] reserve the gaps when breaking lines, while the running position avoids
+ * whole-pixel gap drift across buttons on non-integer density phones.
  */
-private object CentredFractionalFlowArrangement : Arrangement.Horizontal {
-    override fun androidx.compose.ui.unit.Density.arrange(totalSize: Int, sizes: IntArray, layoutDirection: androidx.compose.ui.unit.LayoutDirection, outPositions: IntArray) {
-        val pitch = 46.dp.toPx()
-        val width = sizes.size * 44.dp.toPx() + (sizes.size - 1) * 2.dp.toPx()
-        val start = (totalSize - width) / 2f
-        for (i in sizes.indices) outPositions[i] = Math.round(start + i * pitch)
+internal object CentredFractionalFlowArrangement : Arrangement.Horizontal {
+    override val spacing: Dp = 2.dp
+
+    override fun androidx.compose.ui.unit.Density.arrange(
+        totalSize: Int,
+        sizes: IntArray,
+        layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+        outPositions: IntArray,
+    ) {
+        if (sizes.isEmpty()) return
+        val gapPx = spacing.toPx()
+        var contentWidth = 0f
+        for (size in sizes) contentWidth += size
+        val totalWidth = contentWidth + (sizes.size - 1) * gapPx
+        var x = ((totalSize - totalWidth) / 2f).coerceAtLeast(0f)
+        for (i in sizes.indices) {
+            outPositions[i] = Math.round(x)
+            x += sizes[i] + gapPx
+        }
     }
 }

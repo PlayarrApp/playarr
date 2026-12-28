@@ -12,6 +12,7 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
 import io.playarr.shared.data.model.PlaybackQualityOption
 import io.playarr.shared.player.PlaybackState
@@ -23,6 +24,20 @@ import org.junit.Test
 class PlayarrPhonePlayerUiTest {
     @get:Rule
     val compose = createComposeRule()
+
+    private fun assertWithinWidth(bounds: DpRect, label: String, maxWidthDp: Float = 360f) {
+        assertTrue("$label left (${bounds.left}) must be >= 0.dp", bounds.left >= 0.dp)
+        assertTrue("$label right (${bounds.right}) must fit within ${maxWidthDp}.dp", bounds.right <= maxWidthDp.dp)
+    }
+
+    private fun assertNoOverlap(a: DpRect, b: DpRect, labelA: String, labelB: String) {
+        val separateVertically = a.bottom <= b.top || b.bottom <= a.top
+        val separateHorizontally = a.right <= b.left || b.right <= a.left
+        assertTrue(
+            "$labelA ($a) must not overlap $labelB ($b)",
+            separateVertically || separateHorizontally,
+        )
+    }
 
     @Test
     fun qualityButtonAnnouncesTheSelectedQuality() {
@@ -57,8 +72,10 @@ class PlayarrPhonePlayerUiTest {
             activeQualityId = "original",
         )
         var expected = ""
+        var fullscreenLabel = ""
         compose.setContent {
             expected = playerQualityButtonName(controls)
+            fullscreenLabel = playarrString(PlayarrString.PlayerEnterFullscreen)
             Box(Modifier.width(360.dp)) {
                 PhonePlayerOverlay(
                     visible = true, playbackState = PlaybackState(), timeline = PlayarrPlayerTimeline(), controls = controls,
@@ -71,12 +88,110 @@ class PlayarrPhonePlayerUiTest {
         }
         compose.waitForIdle()
         val buttonBounds = compose.onNodeWithContentDescription(expected).getUnclippedBoundsInRoot()
+        val fullscreenBounds = compose.onNodeWithContentDescription(fullscreenLabel).getUnclippedBoundsInRoot()
         val labelText = playarrQualityLabel("Original", 300_000L, includeBitrate = true)
         val labelBounds = compose.onNodeWithText(labelText, useUnmergedTree = true).getUnclippedBoundsInRoot()
-        assertTrue("Button left (${buttonBounds.left}) must be >= 0.dp", buttonBounds.left >= 0.dp)
-        assertTrue("Button right (${buttonBounds.right}) must fit within 360.dp", buttonBounds.right <= 360.dp)
+        assertWithinWidth(buttonBounds, "Quality button")
+        assertWithinWidth(fullscreenBounds, "Fullscreen button")
         assertTrue("Label left (${labelBounds.left}) must stay inside button left (${buttonBounds.left})", labelBounds.left >= buttonBounds.left)
         assertTrue("Label right (${labelBounds.right}) must stay inside button right (${buttonBounds.right})", labelBounds.right <= buttonBounds.right)
+        assertNoOverlap(buttonBounds, fullscreenBounds, "Quality button", "Fullscreen button")
+    }
+
+    @Test
+    fun qualityButtonDoesNotOverlapSiblingsAt360DpWithOptionalControls() {
+        val controls = PlayarrPlaybackControls(
+            qualityOptions = listOf(
+                PlaybackQualityOption("original", "Original", videoBitrateBps = 300_000L),
+            ),
+            activeQualityId = "original",
+        )
+        var qualityDesc = ""
+        var castDesc = ""
+        var healthDesc = ""
+        var playOnDesc = ""
+        var fullscreenDesc = ""
+        compose.setContent {
+            qualityDesc = playerQualityButtonName(controls)
+            castDesc = playarrString(PlayarrString.CastButtonLabel)
+            healthDesc = playarrString(PlayarrString.HealthOpen)
+            playOnDesc = playarrString(PlayarrString.RemotePlayOnTitle)
+            fullscreenDesc = playarrString(PlayarrString.PlayerEnterFullscreen)
+            Box(Modifier.width(360.dp)) {
+                PhonePlayerOverlay(
+                    visible = true, playbackState = PlaybackState(), timeline = PlayarrPlayerTimeline(), controls = controls,
+                    canPrevious = false, canNext = false, scrubPositionMs = null, onScrub = {}, onScrubFinished = {}, onTogglePlayback = {},
+                    onPrevious = {}, onNext = {}, openMenu = null, onMenu = {}, onQuality = {}, onAudio = {}, onSubtitle = {},
+                    onTogglePlaylist = {}, onMinimise = null, onBack = {}, onHealth = {}, onPlayOnDevice = {}, onCast = {},
+                    castConnected = false, onActivity = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val siblings = listOf(
+            "Quality button" to compose.onNodeWithContentDescription(qualityDesc).getUnclippedBoundsInRoot(),
+            "Cast button" to compose.onNodeWithContentDescription(castDesc).getUnclippedBoundsInRoot(),
+            "Health button" to compose.onNodeWithContentDescription(healthDesc).getUnclippedBoundsInRoot(),
+            "Play-on button" to compose.onNodeWithContentDescription(playOnDesc).getUnclippedBoundsInRoot(),
+            "Fullscreen button" to compose.onNodeWithContentDescription(fullscreenDesc).getUnclippedBoundsInRoot(),
+        )
+        siblings.forEach { (name, bounds) -> assertWithinWidth(bounds, name) }
+        for (i in siblings.indices) {
+            for (j in i + 1 until siblings.size) {
+                assertNoOverlap(siblings[i].second, siblings[j].second, siblings[i].first, siblings[j].first)
+            }
+        }
+    }
+
+    @Test
+    fun longQualityLabelTruncatesWithin360DpWithoutOverlappingSiblings() {
+        val longLabel = "Original · 4K HDR10+ · 85.4 Mbps (Direct Play)"
+        val controls = PlayarrPlaybackControls(
+            qualityOptions = listOf(
+                PlaybackQualityOption("long", longLabel),
+            ),
+            activeQualityId = "long",
+        )
+        var qualityDesc = ""
+        var castDesc = ""
+        var healthDesc = ""
+        var playOnDesc = ""
+        var fullscreenDesc = ""
+        compose.setContent {
+            qualityDesc = playerQualityButtonName(controls)
+            castDesc = playarrString(PlayarrString.CastButtonLabel)
+            healthDesc = playarrString(PlayarrString.HealthOpen)
+            playOnDesc = playarrString(PlayarrString.RemotePlayOnTitle)
+            fullscreenDesc = playarrString(PlayarrString.PlayerEnterFullscreen)
+            Box(Modifier.width(360.dp)) {
+                PhonePlayerOverlay(
+                    visible = true, playbackState = PlaybackState(), timeline = PlayarrPlayerTimeline(), controls = controls,
+                    canPrevious = false, canNext = false, scrubPositionMs = null, onScrub = {}, onScrubFinished = {}, onTogglePlayback = {},
+                    onPrevious = {}, onNext = {}, openMenu = null, onMenu = {}, onQuality = {}, onAudio = {}, onSubtitle = {},
+                    onTogglePlaylist = {}, onMinimise = null, onBack = {}, onHealth = {}, onPlayOnDevice = {}, onCast = {},
+                    castConnected = false, onActivity = {},
+                )
+            }
+        }
+        compose.waitForIdle()
+        val qualityBounds = compose.onNodeWithContentDescription(qualityDesc).getUnclippedBoundsInRoot()
+        val labelBounds = compose.onNodeWithText(longLabel, useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertWithinWidth(qualityBounds, "Quality button")
+        assertTrue("Label left (${labelBounds.left}) must stay inside button left (${qualityBounds.left})", labelBounds.left >= qualityBounds.left)
+        assertTrue("Label right (${labelBounds.right}) must stay inside button right (${qualityBounds.right})", labelBounds.right <= qualityBounds.right)
+        val siblings = listOf(
+            "Quality button" to qualityBounds,
+            "Cast button" to compose.onNodeWithContentDescription(castDesc).getUnclippedBoundsInRoot(),
+            "Health button" to compose.onNodeWithContentDescription(healthDesc).getUnclippedBoundsInRoot(),
+            "Play-on button" to compose.onNodeWithContentDescription(playOnDesc).getUnclippedBoundsInRoot(),
+            "Fullscreen button" to compose.onNodeWithContentDescription(fullscreenDesc).getUnclippedBoundsInRoot(),
+        )
+        siblings.forEach { (name, bounds) -> assertWithinWidth(bounds, name) }
+        for (i in siblings.indices) {
+            for (j in i + 1 until siblings.size) {
+                assertNoOverlap(siblings[i].second, siblings[j].second, siblings[i].first, siblings[j].first)
+            }
+        }
     }
 
     @Test

@@ -1,6 +1,10 @@
 package io.playarr.mobile.ui
 
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,5 +37,51 @@ class PlayarrPhonePlayerQualityLayoutTest {
         assertTrue("Quality label must truncate with ellipsis", "overflow = TextOverflow.Ellipsis" in block)
         assertTrue("Quality label must stay on one line", "maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis" in block)
         assertTrue("Quality label must shrink without squishing the badge", "Modifier.weight(1f, fill = false)" in block)
+    }
+
+    @Test
+    fun centredFlowArrangementUsesMeasuredSizesAndSpacing() {
+        assertEquals(2.dp, CentredFractionalFlowArrangement.spacing)
+        val density = Density(density = 1f)
+        // Variable-width quality pill (153 px) followed by a 44 px sibling inside 336 px (360 dp - 24 dp padding).
+        val sizes = intArrayOf(153, 44)
+        val positions = IntArray(sizes.size)
+        with(CentredFractionalFlowArrangement) {
+            density.arrange(totalSize = 336, sizes = sizes, layoutDirection = LayoutDirection.Ltr, outPositions = positions)
+        }
+        assertEquals(69, positions[0])
+        assertEquals(224, positions[1])
+        assertTrue("Sibling must start at least 2 px after pill right", positions[1] >= positions[0] + sizes[0] + 2)
+    }
+
+    @Test
+    fun centredFlowArrangementFitsEightStandardButtonsOn390DpLine() {
+        val density = Density(density = 1f)
+        val sizes = IntArray(8) { 44 }
+        val positions = IntArray(sizes.size)
+        // 390 dp phone minus 12 dp horizontal padding on each side = 366 dp.
+        with(CentredFractionalFlowArrangement) {
+            density.arrange(totalSize = 366, sizes = sizes, layoutDirection = LayoutDirection.Ltr, outPositions = positions)
+        }
+        assertEquals(0, positions[0])
+        assertEquals(322, positions[7])
+        assertEquals(366, positions[7] + sizes[7])
+        for (i in 0 until sizes.lastIndex) {
+            assertEquals(positions[i] + sizes[i] + 2, positions[i + 1])
+        }
+    }
+
+    @Test
+    fun centredFlowArrangementHandlesEmptyAndOverflowingLines() {
+        val density = Density(density = 1f)
+        with(CentredFractionalFlowArrangement) {
+            density.arrange(totalSize = 336, sizes = intArrayOf(), layoutDirection = LayoutDirection.Ltr, outPositions = intArrayOf())
+        }
+        val oversized = intArrayOf(380)
+        val positions = IntArray(1)
+        with(CentredFractionalFlowArrangement) {
+            density.arrange(totalSize = 336, sizes = oversized, layoutDirection = LayoutDirection.Ltr, outPositions = positions)
+        }
+        assertEquals(0, positions[0])
     }
 }
