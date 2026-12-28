@@ -8710,12 +8710,18 @@ private fun ExperienceMusicDetailContent(
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     var transportBandHasFocus by remember { mutableStateOf(false) }
     var previousTransportActive by remember { mutableStateOf(artistTransportActive) }
-    LaunchedEffect(artistTransportActive) {
-        val transitioned = previousTransportActive != artistTransportActive
+    var pendingTransportFocusRestore by remember { mutableStateOf(false) }
+    if (previousTransportActive != artistTransportActive) {
         previousTransportActive = artistTransportActive
-        if (transitioned && isTelevision && transportBandHasFocus) {
+        if (isTelevision && transportBandHasFocus) {
+            pendingTransportFocusRestore = true
+        }
+    }
+    LaunchedEffect(pendingTransportFocusRestore) {
+        if (pendingTransportFocusRestore) {
             withFrameNanos { }
             runCatching { transportPlayFocus.requestFocus() }
+            pendingTransportFocusRestore = false
         }
     }
 
@@ -9439,11 +9445,13 @@ private fun MusicInlineTransportBand(
                         fontSize = 11.sp,
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (active) 8.dp else 12.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
                     Text(
                         title,
                         color = colors.ink,
@@ -9451,8 +9459,18 @@ private fun MusicInlineTransportBand(
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
                     )
+                    if (!active) {
+                        selectedTrack?.let { track ->
+                            Text(
+                                formatMusicDurationLabel(track.track.durationSeconds),
+                                color = colors.inkMuted,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+                if (active && transport != null) {
                     PlayarrIconButton(
                         onClick = transport.onPrevious,
                         enabled = transport.canPrevious,
@@ -9464,34 +9482,55 @@ private fun MusicInlineTransportBand(
                             tint = if (transport.canPrevious) colors.ink else colors.inkMuted.copy(alpha = 0.4f),
                         )
                     }
+                } else if (canDownload && albumDownloads.isNotEmpty() && selectedAlbum != null) {
                     PlayarrIconButton(
-                        onClick = transport.onTogglePlayback,
+                        onClick = onDownloadAlbum,
                         contentDescription = playarrString(
-                            if (transport.isPlaying) PlayarrString.PlayerPause else PlayarrString.PlayerPlay,
+                            PlayarrString.DetailDownloadTitle,
+                            "title" to selectedAlbum.album.title,
                         ),
-                        modifier = Modifier
-                            .focusRequester(playFocusRequester)
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (event.key) {
-                                    Key.DirectionUp -> {
+                    ) {
+                        Icon(Icons.Outlined.Download, contentDescription = null, tint = colors.inkMuted)
+                    }
+                }
+                PlayarrIconButton(
+                    onClick = if (active && transport != null) transport.onTogglePlayback else onPlaySelected,
+                    contentDescription = if (active && transport != null) {
+                        playarrString(
+                            if (transport.isPlaying) PlayarrString.PlayerPause else PlayarrString.PlayerPlay,
+                        )
+                    } else {
+                        playarrString(PlayarrString.DetailPlayTitle, "title" to title)
+                    },
+                    modifier = Modifier
+                        .focusRequester(playFocusRequester)
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionUp -> {
+                                    if (active && transport != null) {
                                         runCatching { scrubberFocusRequester.requestFocus() }
                                         true
+                                    } else {
+                                        onMoveUp?.invoke()
+                                        onMoveUp != null
                                     }
-                                    Key.DirectionDown -> {
-                                        onMoveDown?.invoke()
-                                        onMoveDown != null
-                                    }
-                                    else -> false
                                 }
-                            },
-                    ) {
-                        Icon(
-                            if (transport.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            contentDescription = null,
-                            tint = colors.accent,
-                        )
-                    }
+                                Key.DirectionDown -> {
+                                    onMoveDown?.invoke()
+                                    onMoveDown != null
+                                }
+                                else -> false
+                            }
+                        },
+                ) {
+                    Icon(
+                        if (active && transport != null && transport.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        contentDescription = null,
+                        tint = colors.accent,
+                    )
+                }
+                if (active && transport != null) {
                     PlayarrIconButton(
                         onClick = transport.onNext,
                         enabled = transport.canNext,
@@ -9502,63 +9541,6 @@ private fun MusicInlineTransportBand(
                             contentDescription = null,
                             tint = if (transport.canNext) colors.ink else colors.inkMuted.copy(alpha = 0.4f),
                         )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            title,
-                            color = colors.ink,
-                            fontSize = if (isTelevision) 14.sp else 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        selectedTrack?.let { track ->
-                            Text(
-                                formatMusicDurationLabel(track.track.durationSeconds),
-                                color = colors.inkMuted,
-                                fontSize = 11.sp,
-                            )
-                        }
-                    }
-                    if (canDownload && albumDownloads.isNotEmpty() && selectedAlbum != null) {
-                        PlayarrIconButton(
-                            onClick = onDownloadAlbum,
-                            contentDescription = playarrString(
-                                PlayarrString.DetailDownloadTitle,
-                                "title" to selectedAlbum.album.title,
-                            ),
-                        ) {
-                            Icon(Icons.Outlined.Download, contentDescription = null, tint = colors.inkMuted)
-                        }
-                    }
-                    PlayarrIconButton(
-                        onClick = onPlaySelected,
-                        contentDescription = playarrString(PlayarrString.DetailPlayTitle, "title" to title),
-                        modifier = Modifier
-                            .focusRequester(playFocusRequester)
-                            .onPreviewKeyEvent { event ->
-                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (event.key) {
-                                    Key.DirectionUp -> {
-                                        onMoveUp?.invoke()
-                                        onMoveUp != null
-                                    }
-                                    Key.DirectionDown -> {
-                                        onMoveDown?.invoke()
-                                        onMoveDown != null
-                                    }
-                                    else -> false
-                                }
-                            },
-                    ) {
-                        Icon(Icons.Outlined.PlayArrow, contentDescription = null, tint = colors.accent)
                     }
                 }
             }
