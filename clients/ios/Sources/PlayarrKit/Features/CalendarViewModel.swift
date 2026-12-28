@@ -34,7 +34,7 @@ public final class CalendarViewModel {
 
     private let client: CalendarClient
     private let zone: TimeZone
-    private let firstWeekday: Int
+    public var firstWeekday: Int
     private let nowProvider: () -> Date
 
     public init(
@@ -72,14 +72,20 @@ public final class CalendarViewModel {
     }
 
     public var windowTitle: String {
+        windowTitle(locale: PlayarrLanguagePreference.load(from: .standard).resolve().locale)
+    }
+
+    public func windowTitle(locale: Locale) -> String {
         let window = window
         guard let start = CalendarDays.displayDate(window.start), let end = CalendarDays.displayDate(window.end) else {
             return "\(window.start) to \(window.end)"
         }
         var style = Date.FormatStyle(date: .abbreviated, time: .omitted)
+        style.locale = locale
         style.timeZone = TimeZone(identifier: "UTC") ?? .current
         if mode == .month, let anchorDate = CalendarDays.displayDate(anchor) {
             var month = Date.FormatStyle().month(.wide).year()
+            month.locale = locale
             month.timeZone = TimeZone(identifier: "UTC") ?? .current
             return anchorDate.formatted(month)
         }

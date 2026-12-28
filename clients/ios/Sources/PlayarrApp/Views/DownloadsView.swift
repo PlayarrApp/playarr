@@ -15,6 +15,7 @@ enum PlayarrByteFormat {
 }
 
 struct DownloadsView: View {
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var viewModel: DownloadsViewModel
     let apiClient: PlayarrAPIClient
     let downloadRepository: DownloadRepository
@@ -46,7 +47,7 @@ struct DownloadsView: View {
         }
         .background(WMPageFill())
         .navigationBarHidden(viewModel.isEmpty && isPhone)
-        .navigationTitle("Downloads")
+        .navigationTitle(localization.t("shell.nav.downloads", fallback: "Downloads"))
         .navigationBarTitleDisplayMode(.large)
         .toolbarBackground(.visible, for: .navigationBar)
         .task {
@@ -66,7 +67,8 @@ struct DownloadsView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { showingFilters = true } label: {
-                    Label(viewModel.filters.activeCount > 0 ? "Filters (\(viewModel.filters.activeCount))" : "Filters", systemImage: "slider.horizontal.3")
+                    let filtersLabel = localization.t("pages.downloads.filters", fallback: "Filters")
+                    Label(viewModel.filters.activeCount > 0 ? "\(filtersLabel) (\(viewModel.filters.activeCount))" : filtersLabel, systemImage: "slider.horizontal.3")
                 }
             }
         }
@@ -339,4 +341,5 @@ private struct DownloadRow: View {
     NavigationStack {
         DownloadsView(repository: DownloadRepository(apiClient: apiClient), apiClient: apiClient)
     }
+    .environmentObject(PlayarrLocalizationStore())
 }

@@ -85,6 +85,7 @@ private final class PlaylistsViewModel {
 }
 
 struct PlaylistsView: View {
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var viewModel: PlaylistsViewModel
     let downloadRepository: DownloadRepository
     @State private var showingCreate = false
@@ -108,9 +109,9 @@ struct PlaylistsView: View {
         Group {
             switch viewModel.state {
             case .idle, .loading:
-                PlayarrLoadingView(title: "Loading playlists…")
+                PlayarrLoadingView(title: localization.t("pages.playlists.preparingLabel", fallback: "Loading playlists"))
             case .failed(let message):
-                PlayarrFailureView(title: "Couldn’t load playlists", message: message) {
+                PlayarrFailureView(title: localization.t("pages.playlists.loadErrorTitle", fallback: "Playlists could not be loaded"), message: message) {
                     Task { await viewModel.load() }
                 }
             case .loaded:
@@ -138,7 +139,7 @@ struct PlaylistsView: View {
             set: { if !$0 { editingPlaylist = nil } }
         )) {
             TextField("Playlist name", text: $playlistName)
-            Button("Cancel", role: .cancel) { editingPlaylist = nil }
+            Button(localization.t("components.player.endScreen.cancel", fallback: "Cancel"), role: .cancel) { editingPlaylist = nil }
             Button("Save") { renamePlaylist() }.disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .confirmationDialog(

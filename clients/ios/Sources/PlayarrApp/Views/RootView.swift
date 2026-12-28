@@ -83,6 +83,7 @@ extension View {
 
 struct RootView: View {
     let environment: AppEnvironment
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var updateViewModel: UpdateViewModel
     #if DEBUG
     @State private var parityIdentityVerified = false
@@ -114,7 +115,7 @@ struct RootView: View {
         Group {
             switch effectiveSessionState {
             case .restoring:
-                PlayarrLoadingView(title: "Opening Playarr…")
+                PlayarrLoadingView(title: localization.t("pages.home.preparingHome", fallback: "Opening Playarr…"))
             case .signedOut:
                 LoginView(environment: environment)
             case .signedIn:
@@ -308,6 +309,32 @@ enum AppDestination: Hashable {
         }
     }
 
+    @MainActor
+    func localizedTitle(_ localization: PlayarrLocalizationStore) -> String {
+        switch self {
+        case .downloads: localization.t("shell.nav.downloads", fallback: "Downloads")
+        case .search: localization.t("shell.nav.search", fallback: "Search")
+        case .home: localization.t("shell.nav.home", fallback: "Home")
+        case .library(let kind):
+            switch kind {
+            case .movie: localization.t("shell.nav.movies", fallback: "Movies")
+            case .series: localization.t("shell.nav.series", fallback: "Series")
+            case .site: localization.t("shell.nav.sites", fallback: "Sites")
+            case .artist, .author: localization.t("shell.nav.music", fallback: "Music")
+            }
+        case .playlists: localization.t("shell.nav.playlists", fallback: "Playlists")
+        case .watchlist: localization.t("shell.nav.watchlist", fallback: "Watchlist")
+        case .requests: localization.t("shell.nav.requests", fallback: "Requests")
+        case .calendar: localization.t("shell.nav.calendar", fallback: "Calendar")
+        case .profiles: localization.t("pages.profiles.title", fallback: "Profiles")
+        case .settings: localization.t("settings.index.title", fallback: "Settings")
+        #if DEBUG
+        case .detail: "Title"
+        case .player: "Player"
+        #endif
+        }
+    }
+
     var webIcon: WMIcon {
         switch self {
         case .downloads: .downloads
@@ -378,6 +405,7 @@ private struct AuthenticatedPlayarrShell: View {
     typealias Destination = AppDestination
 
     let environment: AppEnvironment
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var selected: Destination = .home
     @State private var availableKinds: Set<WorkKind> = []
     @State private var visibleDetailRoutes = VisibleWorkDetailRoutes()
@@ -577,7 +605,7 @@ private struct AuthenticatedPlayarrShell: View {
             }
         case .search:
             NavigationStack {
-                LibraryView(kind: nil, apiClient: environment.apiClient, downloadRepository: environment.downloadRepository, title: "Search", initialQuery: parityQuery)
+                LibraryView(kind: nil, apiClient: environment.apiClient, downloadRepository: environment.downloadRepository, title: localization.t("shell.nav.search", fallback: "Search"), initialQuery: parityQuery)
             }
         case .library(let kind):
             NavigationStack {
@@ -708,7 +736,7 @@ private struct AuthenticatedPlayarrShell: View {
                                              in: RoundedRectangle(cornerRadius: 14, style: .continuous), radius: 14) // web: every nav link carries the 14 radius, selected or not
                             }
                             .parityButtonStyle(.plain)
-                            .accessibilityLabel(destination.title)
+                            .accessibilityLabel(destination.localizedTitle(localization))
                 .accessibilityAddTraits(.isLink)
                             .accessibilityIdentifier(destination.phoneAccessibilityIdentifier)
                             .accessibilityAddTraits(phoneSelectedDestination == destination ? .isSelected : [])
@@ -811,9 +839,10 @@ private struct AuthenticatedPlayarrShell: View {
                 Button { select(destination) } label: {
                     VStack(spacing: 2.5) {
                         WMIconView(icon: destination.webIcon, color: railSelection == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft, size: 20)
-                        Text(destination.title)
-                            .wm(6.72, 700, color: railSelection == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft, text: destination.title)
+                        Text(destination.localizedTitle(localization))
+                            .wm(6.72, 700, color: railSelection == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft, text: destination.localizedTitle(localization))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.8)
                     }
                     .foregroundStyle(railSelection == destination ? PlayarrStyle.ink : PlayarrStyle.inkSoft)
                     .frame(width: 64, height: 60.67)
@@ -821,7 +850,7 @@ private struct AuthenticatedPlayarrShell: View {
                                  in: RoundedRectangle(cornerRadius: 16, style: .continuous), radius: 16) // web: every rail link carries the 16 radius, selected or not
                 }
                 .parityButtonStyle(.plain)
-                .accessibilityLabel(destination.title)
+                .accessibilityLabel(destination.localizedTitle(localization))
                 .accessibilityAddTraits(.isLink)
             }
         }
@@ -903,7 +932,7 @@ private struct AuthenticatedPlayarrShell: View {
 
     private func select(_ destination: Destination) {
         guard destination != selected else { return }
-        routeTransitionTitle = destination.title
+        routeTransitionTitle = destination.localizedTitle(localization)
         selected = destination
         Task {
             await Task.yield()

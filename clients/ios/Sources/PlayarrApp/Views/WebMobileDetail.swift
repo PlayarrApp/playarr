@@ -163,10 +163,20 @@ enum WMFormat {
         return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h"
     }
 
-    static func date(_ iso: String?) -> String? {
+    static func date(_ iso: String?, locale: Locale = Locale(identifier: "en_GB")) -> String? {
         guard let iso, let day = Self.parser.date(from: String(iso.prefix(10))) else { return nil }
-        // Chrome's en-GB spells September "Sept"; Foundation's ICU data says "Sep".
-        return Self.display.string(from: day).replacingOccurrences(of: " Sep ", with: " Sept ")
+        let formatted: String
+        if locale.identifier == "en_GB" || locale.identifier == "en-GB" {
+            // Chrome's en-GB spells September "Sept"; Foundation's ICU data says "Sep".
+            formatted = Self.display.string(from: day).replacingOccurrences(of: " Sep ", with: " Sept ")
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            formatter.dateFormat = "d MMM yyyy"
+            formatted = formatter.string(from: day)
+        }
+        return formatted
     }
 
     static func yearRange(releaseDate: String?, endDate: String?) -> String? {
@@ -234,6 +244,7 @@ struct WMDetailPage: View {
     let similar: [Work]
     let onBack: () -> Void
 
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var model: WMDetailModel
     @State private var showingDownload = false
     /// Hardware-keyboard focus on an episode card; the selected episode shows the ring until a key moves it.
@@ -301,9 +312,9 @@ struct WMDetailPage: View {
         }
         if let runtimeMs, runtimeMs > 0 { items.append((WMFormat.runtime(runtimeMs), false)) }
         if let year = WMFormat.yearRange(releaseDate: work.releaseDate, endDate: work.endDate) { items.append((year, false)) }
-        if isSeries, let aired = WMFormat.date(selectedEpisode?.detail.episode.airDate) {
+        if isSeries, let aired = WMFormat.date(selectedEpisode?.detail.episode.airDate, locale: localization.locale) {
             items.append(("Aired \(aired)", false))
-        } else if let released = WMFormat.date(work.releaseDate) {
+        } else if let released = WMFormat.date(work.releaseDate, locale: localization.locale) {
             items.append(("\(isSeries ? "Premiered" : "Released") \(released)", false))
         }
         for genre in work.genres { items.append((genre, false)) }  // one item per genre, spaced like the web

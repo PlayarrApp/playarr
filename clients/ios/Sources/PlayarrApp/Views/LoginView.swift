@@ -6,6 +6,7 @@ struct LoginView: View {
     let environment: AppEnvironment
     var onBack: () -> Void = {}
 
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var serverURL = ""
     @State private var username = ""
     @State private var password = ""
@@ -17,7 +18,6 @@ struct LoginView: View {
     @State private var qrSecondsRemaining = QRLoginViewModel.maxDisplayedLifetimeSeconds
     @State private var copiedLink = false
     @State private var copiedCode = false
-    @AppStorage("com.playarr.ios.language") private var language = "system"
     @FocusState private var focusedField: Field?
 
     private enum Field { case server, username, password }
@@ -111,35 +111,37 @@ struct LoginView: View {
         let inputHeight: CGFloat = phone ? 52 : 48
 
         return VStack(spacing: 0) {
-            Text("WELCOME HOME")
+            Text(localization.t("pages.login.kicker", fallback: "Welcome home").uppercased())
                 .font(.custom("Avenir Next", fixedSize: 9.28).weight(.heavy))
                 .tracking(1.6704)
                 .foregroundStyle(PlayarrStyle.muted)
-                .frame(height: 13.92)
+                .frame(minHeight: 13.92)
+                .playarrFlexibleVertical(localization)
 
-            Text("Sign in to Playarr")
+            Text(localization.t("pages.login.heading", fallback: "Sign in to Playarr"))
                 .font(.custom("Avenir Next", fixedSize: titleSize).weight(.medium))
-                .tracking(titleSize * -0.072)
+                .tracking(localization.resolvedLanguage.needsTallLineHeight ? 0 : titleSize * -0.072)
                 .foregroundStyle(PlayarrStyle.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.94)
-                .frame(height: titleSize * 0.95)
+                .lineLimit(localization.resolvedLanguage.needsTallLineHeight ? 2 : 1)
+                .minimumScaleFactor(0.8)
+                .frame(minHeight: titleSize * 0.95)
+                .playarrFlexibleVertical(localization)
                 .padding(.top, 7.2)
 
-            Text("Choose your Playarr Server, then save this profile on the current browser.")
+            Text(localization.t("pages.login.description", fallback: "Choose your Playarr Server, then save this profile on the current browser."))
                 .font(.custom("Avenir Next", fixedSize: bodySize))
                 .foregroundStyle(PlayarrStyle.muted)
                 .multilineTextAlignment(.center)
-                .lineSpacing(bodySize * 0.5)
+                .lineSpacing(bodySize * 0.5 + (localization.resolvedLanguage.needsTallLineHeight ? 4 : 0))
                 .frame(maxWidth: phone ? .infinity : 400)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 16)
                 .padding(.bottom, 32)
 
             VStack(alignment: .leading, spacing: 0) {
-                authLabel("Server URL")
+                authLabel(localization.t("pages.login.serverUrlLabel", fallback: "Server URL"))
                 loginField(
-                    placeholder: "Server address or URL",
+                    placeholder: localization.t("pages.login.serverUrlPlaceholder", fallback: "Server address or URL"),
                     text: $serverURL,
                     field: .server,
                     contentType: .URL,
@@ -150,14 +152,14 @@ struct LoginView: View {
                 .autocorrectionDisabled()
                 .keyboardType(.URL)
 
-                Text("Your browser connects directly to this server. Playarr does not proxy your login.")
+                Text(localization.t("pages.login.directConnectionHint", fallback: "Your browser connects directly to this server. Playarr does not proxy your login."))
                     .font(.custom("Avenir Next", fixedSize: 10.88))
                     .foregroundStyle(PlayarrStyle.muted)
-                    .lineSpacing(5.44)
+                    .lineSpacing(5.44 + (localization.resolvedLanguage.needsTallLineHeight ? 3 : 0))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8.8)
 
-                authLabel("Username")
+                authLabel(localization.t("pages.login.usernameLabel", fallback: "Username"))
                     .padding(.top, 19.2)
                 loginField(
                     placeholder: "",
@@ -170,7 +172,7 @@ struct LoginView: View {
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
 
-                authLabel("Password")
+                authLabel(localization.t("pages.login.passwordLabel", fallback: "Password"))
                     .padding(.top, 19.2)
                 SecureField("", text: $password)
                     .font(.custom("Avenir Next", fixedSize: bodySize))
@@ -197,7 +199,7 @@ struct LoginView: View {
                         if isSubmitting {
                             ProgressView().tint(PlayarrStyle.onAccent).controlSize(.small)
                         }
-                        Text(isSubmitting ? "Signing in…" : "Sign in")
+                        Text(isSubmitting ? localization.t("pages.login.submitting", fallback: "Signing in…") : localization.t("pages.login.submit", fallback: "Sign in"))
                     }
                     .font(.custom("Avenir Next", fixedSize: 11.52).weight(.heavy))
                     .foregroundStyle(PlayarrStyle.onAccent)
@@ -218,7 +220,7 @@ struct LoginView: View {
                     HStack(spacing: 8) {
                         Image(systemName: "qrcode")
                             .font(.system(size: 13, weight: .semibold))
-                        Text("Sign in with QR code")
+                        Text(localization.t("pages.login.qrSubmit", fallback: "Sign in with QR code"))
                     }
                     .font(.custom("Avenir Next", fixedSize: 11.52).weight(.bold))
                     .foregroundStyle(PlayarrStyle.inkSoft)
@@ -254,26 +256,28 @@ struct LoginView: View {
         let codeSize: CGFloat = phone ? 34 : 42
 
         return VStack(spacing: 0) {
-            Text("WELCOME HOME")
+            Text(localization.t("pages.login.kicker", fallback: "Welcome home").uppercased())
                 .font(.custom("Avenir Next", fixedSize: 9.28).weight(.heavy))
                 .tracking(1.6704)
                 .foregroundStyle(PlayarrStyle.muted)
-                .frame(height: 13.92)
+                .frame(minHeight: 13.92)
+                .playarrFlexibleVertical(localization)
 
-            Text("Sign in to Playarr")
+            Text(localization.t("pages.login.heading", fallback: "Sign in to Playarr"))
                 .font(.custom("Avenir Next", fixedSize: titleSize).weight(.medium))
-                .tracking(titleSize * -0.072)
+                .tracking(localization.resolvedLanguage.needsTallLineHeight ? 0 : titleSize * -0.072)
                 .foregroundStyle(PlayarrStyle.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.9)
-                .frame(height: titleSize * 0.95)
+                .lineLimit(localization.resolvedLanguage.needsTallLineHeight ? 2 : 1)
+                .minimumScaleFactor(0.8)
+                .frame(minHeight: titleSize * 0.95)
+                .playarrFlexibleVertical(localization)
                 .padding(.top, 7.2)
 
-            Text("Scan the QR code with another signed-in device, or visit the link and enter the pairing code.")
+            Text(localization.t("pages.login.qrDescription", fallback: "Scan the QR code with another signed-in device, or visit the link and enter the pairing code."))
                 .font(.custom("Avenir Next", fixedSize: bodySize))
                 .foregroundStyle(PlayarrStyle.muted)
                 .multilineTextAlignment(.center)
-                .lineSpacing(bodySize * 0.45)
+                .lineSpacing(bodySize * 0.45 + (localization.resolvedLanguage.needsTallLineHeight ? 4 : 0))
                 .frame(maxWidth: phone ? .infinity : 420)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 14)
@@ -284,7 +288,7 @@ struct LoginView: View {
             Button(action: {
                 qrLogin.showPasswordLogin()
             }) {
-                Text("Sign in with password")
+                Text(localization.t("components.deviceLogin.signInManually", fallback: "Sign in with password"))
                     .font(.custom("Avenir Next", fixedSize: 11.52).weight(.bold))
                     .foregroundStyle(PlayarrStyle.inkSoft)
                     .frame(maxWidth: .infinity, minHeight: 44)
@@ -303,11 +307,11 @@ struct LoginView: View {
     private func qrStateContent(qrSize: CGFloat, codeSize: CGFloat, phone: Bool) -> some View {
         switch qrLogin.state {
         case .idle, .requestingCode:
-            qrProgressRow("Creating a pairing code…")
+            qrProgressRow(localization.t("components.deviceLogin.creatingCode", fallback: "Creating a pairing code…"))
         case .renewing:
-            qrProgressRow("Refreshing pairing code…")
+            qrProgressRow(localization.t("components.deviceLogin.creatingCode", fallback: "Refreshing pairing code…"))
         case .authorizing:
-            qrProgressRow("Signing you in…")
+            qrProgressRow(localization.t("pages.login.submitting", fallback: "Signing you in…"))
         case .signedIn:
             qrProgressRow("Signed in. Loading your library…")
         case .awaitingApproval where qrSecondsRemaining <= 0:
@@ -391,14 +395,14 @@ struct LoginView: View {
                     .accessibilityLabel(copiedCode ? "Pairing code copied" : "Copy pairing code")
                 }
 
-                Text("Waiting for approval…")
+                Text(localization.t("components.deviceLogin.waitingApproval", fallback: "Waiting for approval…"))
                     .font(.custom("Avenir Next", fixedSize: 12.5))
                     .foregroundStyle(PlayarrStyle.muted)
 
-                Text("Refreshes in \(QRLoginViewModel.formatCountdown(qrSecondsRemaining))")
+                Text(localization.tf("components.deviceLogin.refreshesIn", ["time": QRLoginViewModel.formatCountdown(qrSecondsRemaining)], fallback: "Refreshes in \(QRLoginViewModel.formatCountdown(qrSecondsRemaining))"))
                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                     .foregroundStyle(PlayarrStyle.inkSoft)
-                    .accessibilityLabel("Code refreshes in \(QRLoginViewModel.formatCountdown(qrSecondsRemaining))")
+                    .accessibilityLabel(localization.tf("components.deviceLogin.refreshesIn", ["time": QRLoginViewModel.formatCountdown(qrSecondsRemaining)], fallback: "Code refreshes in \(QRLoginViewModel.formatCountdown(qrSecondsRemaining))"))
             }
             .frame(maxWidth: .infinity)
         case .declined:
@@ -428,7 +432,7 @@ struct LoginView: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 Button(action: { qrLogin.start() }) {
-                    Text("Try again")
+                    Text(localization.t("components.deviceLogin.tryAgain", fallback: "Try again"))
                         .font(.custom("Avenir Next", fixedSize: 11.52).weight(.heavy))
                         .foregroundStyle(PlayarrStyle.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -452,11 +456,12 @@ struct LoginView: View {
     }
 
     private func authLabel(_ title: String) -> some View {
-        Text(title.uppercased())
+        Text(localization.resolvedLanguage.needsTallLineHeight ? title : title.uppercased())
             .font(.custom("Avenir Next", fixedSize: 11.2).weight(.heavy))
-            .tracking(0.896)
+            .tracking(localization.resolvedLanguage.needsTallLineHeight ? 0 : 0.896)
             .foregroundStyle(PlayarrStyle.muted)
-            .frame(height: 16.8)
+            .frame(minHeight: 16.8)
+            .playarrFlexibleVertical(localization)
             .padding(.bottom, 7.2)
     }
 
@@ -534,9 +539,11 @@ struct LoginView: View {
                     Image(systemName: "globe")
                         .font(.system(size: 16, weight: .regular))
                         .foregroundStyle(PlayarrStyle.muted)
-                    Text(languageLabel)
+                    Text(PlayarrLocalizedFormatting.languageOptionLabel(localization.preference, localization: localization))
                         .font(.custom("Avenir Next", fixedSize: 11.52).weight(.heavy))
                         .foregroundStyle(PlayarrStyle.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.down")
                         .font(.system(size: 10, weight: .semibold))
@@ -549,13 +556,13 @@ struct LoginView: View {
                 .overlay { Rectangle().stroke(PlayarrStyle.lineStrong, lineWidth: 1) }
             }
             .parityButtonStyle(.plain)
+            .accessibilityIdentifier("login.languagePicker")
 
             if languageMenuOpen {
                 VStack(spacing: 0) {
-                    languageOption("system", "Auto")
-                    languageOption("en", "English")
-                    languageOption("th", "ไทย")
-                    languageOption("ja", "日本語")
+                    ForEach(PlayarrLanguagePreference.allCases) { option in
+                        languageOption(option)
+                    }
                 }
                 .frame(width: 168)
                 .background(PlayarrStyle.surfaceStrong)
@@ -565,31 +572,24 @@ struct LoginView: View {
         }
     }
 
-    private func languageOption(_ value: String, _ label: String) -> some View {
-        Button {
-            language = value
+    private func languageOption(_ option: PlayarrLanguagePreference) -> some View {
+        let label = PlayarrLocalizedFormatting.languageOptionLabel(option, localization: localization)
+        return Button {
+            localization.preference = option
             languageMenuOpen = false
         } label: {
             HStack {
                 Text(label)
+                    .lineLimit(1)
                 Spacer()
-                if language == value { Image(systemName: "checkmark") }
+                if localization.preference == option { Image(systemName: "checkmark") }
             }
             .font(.custom("Avenir Next", fixedSize: 11.52).weight(.semibold))
             .foregroundStyle(PlayarrStyle.ink)
             .padding(.horizontal, 14)
-            .frame(height: 42)
+            .frame(minHeight: 42)
         }
         .parityButtonStyle(.plain)
-    }
-
-    private var languageLabel: String {
-        switch language {
-        case "en": "English"
-        case "th": "ไทย"
-        case "ja": "日本語"
-        default: "Auto"
-        }
     }
 
     private func submit() {

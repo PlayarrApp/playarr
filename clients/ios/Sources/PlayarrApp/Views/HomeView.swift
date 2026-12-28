@@ -35,6 +35,7 @@ enum HomeLayout {
 }
 
 struct HomeView: View {
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     let viewModel: HomeViewModel
     let apiClient: PlayarrAPIClient
     let downloadRepository: DownloadRepository
@@ -49,13 +50,36 @@ struct HomeView: View {
     @State private var motionRail: Int?
     @AppStorage(WMArtwork.sizeKey) private var artworkSize = "medium"
 
+    private func localizedRailTitle(_ rail: HomeViewModel.Rail) -> String {
+        switch rail.id {
+        case "primary":
+            return rail.title == "On deck"
+                ? localization.t("pages.home.rail.onDeck", fallback: rail.title)
+                : localization.t("pages.home.rail.startWatching", fallback: rail.title)
+        case "new-movies":
+            return localization.t("pages.home.rail.newMovies", fallback: rail.title)
+        case "new-series":
+            return localization.t("pages.home.rail.newSeries", fallback: rail.title)
+        case "new-sites":
+            return localization.t("pages.home.rail.newSites", fallback: rail.title)
+        case "more-movies":
+            return localization.t("pages.home.rail.moreMovies", fallback: rail.title)
+        case "more-series":
+            return localization.t("pages.home.rail.moreSeries", fallback: rail.title)
+        case "more-sites":
+            return localization.t("pages.home.rail.moreSites", fallback: rail.title)
+        default:
+            return rail.title
+        }
+    }
+
     var body: some View {
         Group {
             switch viewModel.loadState {
             case .idle, .loading:
-                PlayarrLoadingView(title: "Preparing your home…")
+                PlayarrLoadingView(title: localization.t("pages.home.preparingHome", fallback: "Preparing your home…"))
             case .failed(let message):
-                PlayarrFailureView(title: "Home isn’t available", message: message) {
+                PlayarrFailureView(title: localization.t("pages.home.error.title", fallback: "Home isn’t available"), message: message) {
                     Task { await viewModel.load() }
                 }
             case .loaded:
@@ -66,7 +90,14 @@ struct HomeView: View {
             WorkDownloadSheet(work: work, apiClient: apiClient, downloadRepository: downloadRepository)
         }
         .task {
-            if case .idle = viewModel.loadState { await viewModel.load() }
+            if case .idle = viewModel.loadState {
+                await viewModel.load()
+            } else if let loaded = viewModel.loadedLanguage, loaded != localization.railLanguage {
+                await viewModel.load()
+            }
+        }
+        .onChange(of: localization.resolvedLanguage) { _, _ in
+            Task { await viewModel.load() }
         }
         .parityScreenLoad(parityLoadState)
     }
@@ -198,7 +229,7 @@ struct HomeView: View {
 
     private func phoneRail(_ rail: HomeViewModel.Rail, first: Bool, index railIndex: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            WMText(rail.title, 16, 610, lh: 24, ls: -0.48, role: "heading").padding(.horizontal, 16)
+            WMText(localizedRailTitle(rail), 16, 610, lh: localization.resolvedLanguage.needsTallLineHeight ? 28 : 24, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : -0.48, role: "heading").padding(.horizontal, 16)
             WMFadingRail(scrollTo: scrollTarget(rail, first: first, index: railIndex), count: rail.works.count, itemWidth: WMArtwork.railCardWidth, scrollAnchor: keyFocus != nil ? .center : parityRailAtEnd(railIndex) ? UnitPoint(x: 1 - 16 / UIScreen.main.bounds.width, y: 0.5) : .leading) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(Array(rail.works.enumerated()), id: \.element.id) { index, work in
@@ -377,11 +408,12 @@ struct HomeView: View {
         let railWidth = HomeLayout.railWidth(viewportWidth: width, phone: phone)
         return VStack(alignment: .leading, spacing: phone ? 8 : 26) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(rail.title)
+                let title = localizedRailTitle(rail)
+                Text(title)
                     .font(phone ? .custom("Avenir Next", fixedSize: 16).weight(.semibold) : WM.font(13.5, 500))
-                    .tracking(phone ? -0.4 : -0.2)
+                    .tracking(localization.resolvedLanguage.needsTallLineHeight ? 0 : (phone ? -0.4 : -0.2))
                     .foregroundStyle(PlayarrStyle.ink)
-                    .parityRenderedText(rail.title, role: "text", size: phone ? 16 : 13.5, weight: phone ? 600 : 500, color: PlayarrStyle.ink)
+                    .parityRenderedText(title, role: "text", size: phone ? 16 : 13.5, weight: phone ? 600 : 500, color: PlayarrStyle.ink)
                 if phone { Text("\(rail.works.count) titles")
                     .font(.custom("Avenir Next", fixedSize: phone ? 10.5 : 8.5).weight(.semibold))
                     .foregroundStyle(PlayarrStyle.muted) }
@@ -457,6 +489,7 @@ struct HomeView: View {
             downloadRepository: DownloadRepository(apiClient: apiClient)
         )
     }
+    .environmentObject(PlayarrLocalizationStore())
 }
 
 /// A horizontal rail with the web's edge fade: once the track has scrolled, a mask fades the cards that pass the page

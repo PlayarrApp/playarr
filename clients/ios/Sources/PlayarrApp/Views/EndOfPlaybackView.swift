@@ -7,6 +7,7 @@ import SwiftUI
 /// (Play now, Cancel, Replay, Back to details, suggestions). State lives in
 /// `EndOfPlaybackController`.
 struct EndOfPlaybackView: View {
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     let controller: EndOfPlaybackController
     let title: String
     let subtitle: String?
@@ -48,9 +49,9 @@ struct EndOfPlaybackView: View {
 
     private var dialogLabel: String {
         if case .upNext = controller.phase, let next = controller.nextEntry {
-            return "Up next: \(next.title)"
+            return localization.tf("components.player.endScreen.upNextLabel", ["title": next.title], fallback: "Up next: \(next.title)")
         }
-        return "Finished playing \(title)"
+        return localization.tf("components.player.endScreen.finishedLabel", ["title": title], fallback: "Finished playing \(title)")
     }
 
     /// Announced at the start, at 5 s and at 0 s only, never every second.
@@ -68,9 +69,9 @@ struct EndOfPlaybackView: View {
 
     private var endedCard: some View {
         VStack(spacing: 14) {
-            Text("Finished")
+            Text(localization.t("components.player.endScreen.finished", fallback: "Finished"))
                 .font(.caption.weight(.bold))
-                .textCase(.uppercase)
+                .textCase(localization.resolvedLanguage.needsTallLineHeight ? nil : .uppercase)
                 .foregroundStyle(.white.opacity(0.6))
             Text(title)
                 .font(.title2.bold())
@@ -81,13 +82,13 @@ struct EndOfPlaybackView: View {
 
             actionRow {
                 Button { controller.replay() } label: {
-                    Label("Replay", systemImage: "arrow.counterclockwise").frame(minWidth: 96, minHeight: 44)
+                    Label(localization.t("components.player.endScreen.replay", fallback: "Replay"), systemImage: "arrow.counterclockwise").frame(minWidth: 96, minHeight: 44)
                 }
                 .parityButtonStyle(PlayarrPrimaryButtonStyle())
 
                 if controller.nextEntry != nil {
                     Button { controller.playNow() } label: {
-                        Label("Play next", systemImage: "forward.fill").frame(minHeight: 44)
+                        Label(playNextLabel, systemImage: "forward.fill").frame(minHeight: 44)
                     }
                     .parityButtonStyle(.bordered)
                     .tint(.white)
@@ -99,11 +100,19 @@ struct EndOfPlaybackView: View {
         }
     }
 
+    private var playNextLabel: String {
+        switch localization.resolvedLanguage {
+        case .en: "Play next"
+        case .th: "เล่นต่อไป"
+        case .ja: "次を再生"
+        }
+    }
+
     private func upNext(_ next: PlaybackQueueEntry, remaining: Int) -> some View {
         VStack(spacing: 14) {
-            Text("Up next")
+            Text(localization.t("components.player.endScreen.upNext", fallback: "Up next"))
                 .font(.caption.weight(.bold))
-                .textCase(.uppercase)
+                .textCase(localization.resolvedLanguage.needsTallLineHeight ? nil : .uppercase)
                 .foregroundStyle(.white.opacity(0.6))
 
             if controller.machine.autoplaysNext {
@@ -119,19 +128,19 @@ struct EndOfPlaybackView: View {
 
             actionRow {
                 Button { controller.playNow() } label: {
-                    Label("Play now", systemImage: "play.fill").frame(minWidth: 96, minHeight: 44)
+                    Label(localization.t("components.player.endScreen.playNow", fallback: "Play now"), systemImage: "play.fill").frame(minWidth: 96, minHeight: 44)
                 }
                 .parityButtonStyle(PlayarrPrimaryButtonStyle())
 
                 if controller.machine.autoplaysNext {
-                    Button("Cancel") { controller.cancelCountdown() }
+                    Button(localization.t("components.player.endScreen.cancel", fallback: "Cancel")) { controller.cancelCountdown() }
                         .parityButtonStyle(.bordered)
                         .tint(.white)
                         .frame(minHeight: 44)
                 }
 
                 Button { controller.replay() } label: {
-                    Label("Replay", systemImage: "arrow.counterclockwise").frame(minHeight: 44)
+                    Label(localization.t("components.player.endScreen.replay", fallback: "Replay"), systemImage: "arrow.counterclockwise").frame(minHeight: 44)
                 }
                 .parityButtonStyle(.bordered)
                 .tint(.white)
@@ -144,7 +153,7 @@ struct EndOfPlaybackView: View {
     @ViewBuilder
     private func countdown(remaining: Int) -> some View {
         if reduceMotion {
-            Text("Playing in \(remaining)")
+            Text(localization.tf("components.player.endScreen.playingIn", ["seconds": PlayarrLocalizedFormatting.number(remaining, locale: localization.locale)], fallback: "Playing in \(remaining)"))
                 .font(.title3.weight(.semibold).monospacedDigit())
         } else {
             VStack(spacing: 8) {
@@ -155,12 +164,12 @@ struct EndOfPlaybackView: View {
                         .stroke(PlayarrStyle.pink, style: StrokeStyle(lineWidth: 5, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(.linear(duration: 1), value: remaining)
-                    Text("\(remaining)").font(.title.bold().monospacedDigit())
+                    Text(PlayarrLocalizedFormatting.number(remaining, locale: localization.locale)).font(.title.bold().monospacedDigit())
                 }
                 .frame(width: 84, height: 84)
                 // The ring is decorative; the text below is the accessible value.
                 .accessibilityHidden(true)
-                Text("Playing in \(remaining)")
+                Text(localization.tf("components.player.endScreen.playingIn", ["seconds": PlayarrLocalizedFormatting.number(remaining, locale: localization.locale)], fallback: "Playing in \(remaining)"))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.72))
             }
