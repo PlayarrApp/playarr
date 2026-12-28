@@ -24,8 +24,10 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import io.playarr.shared.player.PlaybackState
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -34,6 +36,12 @@ import org.junit.Test
 class PlayarrScrubberFocusUiTest {
     @get:Rule
     val compose = createComposeRule()
+
+    // Phone emulators start in touch mode, where Compose rejects programmatic requestFocus() on focusable() nodes.
+    @Before
+    fun enterDpadMode() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    }
 
     @Test
     fun scrubberKeepsFocusAcrossRepeatedSeeksAndSwitches() {
