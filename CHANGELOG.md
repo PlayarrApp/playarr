@@ -1108,6 +1108,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Added Thai (`th`), `en-GB` and Japanese (`ja`) localisation and typography tolerance to the Apple TV and macOS client (`mo-ckh6wq`), with a generated string table (`clients/apple-tv/tools/make-strings.py`), reactive `TVLocalization` and locale-aware date/time formatting across views and settings.
 - Localised the remaining Fire TV screens, navigation rail, shell clock/rail, player chrome, quality menu, and language settings panel for `en-GB`, `th`, and `ja`, with Thai line-height and wrapping tolerance (`mo-ckh6wq`).
 - Add remote capability advertisement, handoff DTO/API alignment, and honest unsupported-role acknowledgements across iOS, Apple TV, Fire TV Vega, Xbox, Harmony, and Roku (mo-acjoju, 32.172).
 - Add smart Start/Resume chooser dialogs, choice recording, and reset support on series detail screens across iOS, Apple TV, Fire TV Vega, HarmonyOS, and Roku (mo-hja6bd, 27.415).
