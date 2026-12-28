@@ -395,7 +395,8 @@ export class SessionManager implements AccessTokenProvider {
           const asRollbackError = rollbackErr as Error;
           logError(LOG_TAG, 'failed to roll back partial token write: ' + asRollbackError.message);
         }
-        throw err;
+        const asError = err as Error;
+        throw asError;
       }
       // The generation moves together with the token it describes: until here a request still carries the old token.
       this.advanceSessionGeneration();
