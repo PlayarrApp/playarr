@@ -546,11 +546,16 @@ pub async fn sync_accounts(
         policy_repo,
         sync_state_repo,
         conflict_log_repo,
+        true,
     )
     .await
 }
 
 /// Applies an accounts page delivered by either pull or push transport.
+///
+/// Only pull callers pass `advance_pull_cursor = true`; pushes pass `false` so
+/// a routine push cannot advance or overwrite the `(peer_node_id, "accounts")`
+/// pull cursor (for example, cancelling an in-flight `PUT /origin` full re-pull).
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_accounts_response(
     response: AccountsResponse,
@@ -560,6 +565,7 @@ pub async fn apply_accounts_response(
     policy_repo: &Arc<dyn PolicyRepo>,
     sync_state_repo: &Arc<dyn playarr_db::PeerSyncStateRepo>,
     conflict_log_repo: &Arc<dyn SyncConflictLogRepo>,
+    advance_pull_cursor: bool,
 ) -> Result<AccountsSyncOutcome, AccountSyncError> {
     const ENTITY: &str = "accounts";
     let mut outcome = AccountsSyncOutcome::default();
@@ -1007,14 +1013,16 @@ pub async fn apply_accounts_response(
         }
     }
 
-    sync_state_repo
-        .upsert(&playarr_db::PeerSyncState {
-            peer_node_id,
-            entity: ENTITY.to_string(),
-            cursor: Some(response.server_time),
-            last_synced_at: Some(Utc::now()),
-        })
-        .await?;
+    if advance_pull_cursor {
+        sync_state_repo
+            .upsert(&playarr_db::PeerSyncState {
+                peer_node_id,
+                entity: ENTITY.to_string(),
+                cursor: Some(response.server_time),
+                last_synced_at: Some(Utc::now()),
+            })
+            .await?;
+    }
 
     Ok(outcome)
 }
@@ -2548,6 +2556,7 @@ mod tests {
             &harness.policy_repo,
             &harness.sync_state_repo,
             &harness.conflict_log_repo,
+            true,
         )
         .await
         .unwrap();
@@ -2582,6 +2591,7 @@ mod tests {
                 &harness.policy_repo,
                 &harness.sync_state_repo,
                 &harness.conflict_log_repo,
+                true,
             )
             .await
             .unwrap();
@@ -2695,6 +2705,7 @@ mod tests {
             &harness.policy_repo,
             &harness.sync_state_repo,
             &harness.conflict_log_repo,
+            true,
         )
         .await
         .expect("apply succeeds while gating privileges");
@@ -2815,6 +2826,7 @@ mod tests {
             &harness.policy_repo,
             &harness.sync_state_repo,
             &harness.conflict_log_repo,
+            true,
         )
         .await
         .expect("non-origin delete attempts should not abort sync");
@@ -2933,6 +2945,7 @@ mod tests {
             &harness.policy_repo,
             &harness.sync_state_repo,
             &harness.conflict_log_repo,
+            true,
         )
         .await
         .expect("origin delete propagation succeeds");
@@ -3033,6 +3046,7 @@ mod tests {
             &h.policy_repo,
             &h.sync_state_repo,
             &h.conflict_log_repo,
+            true,
         )
         .await
         .unwrap()
@@ -3281,6 +3295,7 @@ mod tests {
             &h.policy_repo,
             &h.sync_state_repo,
             &h.conflict_log_repo,
+            true,
         )
         .await
         .unwrap()

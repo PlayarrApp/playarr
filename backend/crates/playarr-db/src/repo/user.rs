@@ -115,10 +115,26 @@ pub trait UserRepo: Send + Sync {
         peer_id: Uuid,
     ) -> Result<bool, DbError>;
 
-    /// Resets `updated_at` to `UNIX_EPOCH` so the assigned origin's current
-    /// state (including previously-skipped disables or deletes) applies cleanly
-    /// on the next sync pass even when its timestamp predates local edits.
+    /// Resets `updated_at` to `UNIX_EPOCH` on an active, non-disabled row so
+    /// the assigned origin's current state (including previously-skipped
+    /// disables or deletes) applies cleanly on the next sync pass even when its
+    /// timestamp predates local edits. Locally deleted or disabled rows keep
+    /// their existing `updated_at` so an older live row from the origin cannot
+    /// resurrect or re-enable them.
     async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError>;
+
+    /// Atomically assigns `origin_peer_id` on a row whose origin is still
+    /// `NULL`, and when `reset_for_origin_resync` is `true`, conditionally
+    /// resets `updated_at` to `UNIX_EPOCH` (only when `deleted_at IS NULL AND
+    /// disabled = 0`) and clears the `(peer_id, "accounts")` pull cursor, all
+    /// in a single database transaction. Returns `true` if the row was claimed
+    /// or `false` if it already had an `origin_peer_id` (or does not exist).
+    async fn assign_origin_and_prepare_resync(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+        reset_for_origin_resync: bool,
+    ) -> Result<bool, DbError>;
 
     /// Reads `updated_at`/`origin_peer_id`/`deleted_at` for `id`, regardless
     /// of soft-delete state (unlike `find_by_id`, which filters `deleted_at
@@ -393,13 +409,58 @@ impl UserRepo for SqlxUserRepo {
     }
 
     async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError> {
-        let sql = "UPDATE users SET updated_at = ? WHERE id = ?";
+        let sql = "UPDATE users SET updated_at = ? \
+                   WHERE id = ? AND deleted_at IS NULL AND disabled = 0";
         sqlx::query(sql)
             .bind(format_datetime(DateTime::<Utc>::UNIX_EPOCH))
             .bind(id.to_string())
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    async fn assign_origin_and_prepare_resync(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+        reset_for_origin_resync: bool,
+    ) -> Result<bool, DbError> {
+        let mut tx = self.pool.begin().await?;
+        let assign_sql =
+            "UPDATE users SET origin_peer_id = ? WHERE id = ? AND origin_peer_id IS NULL";
+        let result = sqlx::query(assign_sql)
+            .bind(peer_id.to_string())
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        if result.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        if reset_for_origin_resync {
+            let reset_sql = "UPDATE users SET updated_at = ? \
+                             WHERE id = ? AND deleted_at IS NULL AND disabled = 0";
+            sqlx::query(reset_sql)
+                .bind(format_datetime(DateTime::<Utc>::UNIX_EPOCH))
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await?;
+
+            let cursor_sql =
+                "INSERT INTO peer_sync_state (peer_node_id, entity, cursor, last_synced_at) \
+                 VALUES (?, ?, ?, ?) \
+                 ON CONFLICT (peer_node_id, entity) DO UPDATE SET \
+                 cursor = excluded.cursor, last_synced_at = excluded.last_synced_at";
+            sqlx::query(cursor_sql)
+                .bind(peer_id.to_string())
+                .bind("accounts")
+                .bind(Option::<String>::None)
+                .bind(Some(format_datetime(Utc::now())))
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn get_sync_metadata(&self, id: Uuid) -> Result<Option<SyncMetadata>, DbError> {

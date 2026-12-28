@@ -795,7 +795,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/AssignSyncOriginResponse'
         '400':
-          description: Requested origin_peer_id is not a known peer node
+          description: Requested origin_peer_id is not a known active peer node
         '401':
           description: Missing or invalid access token
         '403':

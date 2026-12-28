@@ -3,7 +3,9 @@
 //! Pull remains the normal reconciliation path. This aggregate exchange lets
 //! a node which can make outbound requests, but cannot accept inbound ones,
 //! publish the same entity pages to a reachable peer. The receiver uses the
-//! exact same conflict resolution and cursor updates as a pulled page.
+//! exact same conflict resolution as a pulled page, without advancing the
+//! accounts pull cursor so a routine push cannot cancel an in-flight origin
+//! recovery pull.
 
 use std::sync::Arc;
 
@@ -93,6 +95,7 @@ pub async fn apply_push(
         policy_repo,
         sync_state_repo,
         conflict_log_repo,
+        false,
     )
     .await?;
     account_sync::apply_invites_response(

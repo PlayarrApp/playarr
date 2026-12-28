@@ -201,7 +201,7 @@ impl SyncConflictLogRepo for SqlxSyncConflictLogRepo {
         // convention as `peer_node::list_others`'s `is_self = 0`.
         let sql = format!(
             "SELECT {COLUMNS} FROM sync_conflict_log WHERE requires_admin_review = 1 \
-             ORDER BY detected_at DESC"
+             ORDER BY detected_at DESC, id DESC"
         );
         let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
         rows.iter().map(from_row).collect()
@@ -214,7 +214,7 @@ impl SyncConflictLogRepo for SqlxSyncConflictLogRepo {
     ) -> Result<Vec<SyncConflictLog>, DbError> {
         let sql = format!(
             "SELECT {COLUMNS} FROM sync_conflict_log WHERE requires_admin_review = 1 \
-             ORDER BY detected_at DESC LIMIT ? OFFSET ?"
+             ORDER BY detected_at DESC, id DESC LIMIT ? OFFSET ?"
         );
         let rows = sqlx::query(&sql)
             .bind(i64::from(limit))

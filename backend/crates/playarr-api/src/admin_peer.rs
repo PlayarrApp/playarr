@@ -1149,7 +1149,7 @@ pub struct AssignSyncOriginResponse {
     request_body = AssignSyncOriginRequest,
     responses(
         (status = 200, description = "Origin peer assigned on the unresolved row", body = AssignSyncOriginResponse),
-        (status = 400, description = "Requested origin_peer_id is not a known peer node"),
+        (status = 400, description = "Requested origin_peer_id is not a known active peer node"),
         (status = 401, description = "Missing or invalid access token"),
         (status = 403, description = "Caller is authenticated but not an admin"),
         (status = 404, description = "No user or policy row with this entity_id"),
@@ -1200,7 +1200,11 @@ pub async fn assign_sync_origin_handler(
             }
             let assigned = state
                 .user_repo
-                .assign_origin_peer_id_if_unset(body.entity_id, body.origin_peer_id)
+                .assign_origin_and_prepare_resync(
+                    body.entity_id,
+                    body.origin_peer_id,
+                    reset_for_origin_resync,
+                )
                 .await
                 .map_err(|err| {
                     ApiError::internal(format!("failed to assign user origin_peer_id: {err}"))
@@ -1209,17 +1213,6 @@ pub async fn assign_sync_origin_handler(
                 return Err(ApiError::conflict(
                     "user already has an assigned origin_peer_id",
                 ));
-            }
-            if reset_for_origin_resync {
-                state
-                    .user_repo
-                    .reset_updated_at_for_resync(body.entity_id)
-                    .await
-                    .map_err(|err| {
-                        ApiError::internal(format!(
-                            "failed to reset user updated_at for origin resync: {err}"
-                        ))
-                    })?;
             }
         }
         SyncOriginEntityType::Policy => {
@@ -1240,7 +1233,11 @@ pub async fn assign_sync_origin_handler(
             }
             let assigned = state
                 .policy_repo
-                .assign_origin_peer_id_if_unset(body.entity_id, body.origin_peer_id)
+                .assign_origin_and_prepare_resync(
+                    body.entity_id,
+                    body.origin_peer_id,
+                    reset_for_origin_resync,
+                )
                 .await
                 .map_err(|err| {
                     ApiError::internal(format!("failed to assign policy origin_peer_id: {err}"))
@@ -1250,36 +1247,7 @@ pub async fn assign_sync_origin_handler(
                     "policy already has an assigned origin_peer_id",
                 ));
             }
-            if reset_for_origin_resync {
-                state
-                    .policy_repo
-                    .reset_updated_at_for_resync(body.entity_id)
-                    .await
-                    .map_err(|err| {
-                        ApiError::internal(format!(
-                            "failed to reset policy updated_at for origin resync: {err}"
-                        ))
-                    })?;
-            }
         }
-    }
-
-    if reset_for_origin_resync {
-        state
-            .peer_sync_state_repo
-            .upsert(&playarr_db::PeerSyncState {
-                peer_node_id: body.origin_peer_id,
-                entity: "accounts".to_string(),
-                cursor: None,
-                last_synced_at: Some(Utc::now()),
-            })
-            .await
-            .map_err(|err| {
-                ApiError::internal(format!(
-                    "failed to reset accounts sync cursor for origin peer {}: {err}",
-                    body.origin_peer_id
-                ))
-            })?;
     }
 
     Ok(Json(AssignSyncOriginResponse {
@@ -2370,6 +2338,7 @@ mod tests {
             &state.policy_repo,
             &state.app.peer_sync_state_repo,
             &state.app.sync_conflict_log_repo,
+            true,
         )
         .await
         .unwrap();
@@ -2449,6 +2418,7 @@ mod tests {
             &state.policy_repo,
             &state.app.peer_sync_state_repo,
             &state.app.sync_conflict_log_repo,
+            true,
         )
         .await
         .unwrap();
@@ -2729,5 +2699,520 @@ mod tests {
         // Ordered newest-first: indices 4, 3, 2, 1, 0 -> offset 1, limit 2 returns 3 and 2.
         assert!(page[0].losing_value_json.contains("3"));
         assert!(page[1].losing_value_json.contains("2"));
+    }
+
+    /// B1: An empty routine push from the origin peer arriving after `PUT /origin`
+    /// must not overwrite or advance the `(origin, "accounts")` pull cursor, so
+    /// the subsequent pull still recovers previously-skipped disables and deletes.
+    #[tokio::test]
+    async fn b1_empty_push_after_put_origin_does_not_cancel_recovery() {
+        use chrono::SubsecRound;
+        use playarr_peer_sync::account_sync::{
+            apply_accounts_response, AccountsResponse, InvitesResponse, LibrariesResponse,
+            UserSyncRow,
+        };
+        use playarr_peer_sync::membership_sync::NodesResponse;
+        use playarr_peer_sync::routing_sync::RoutingRulesResponse;
+        use playarr_peer_sync::{apply_push, PushSyncRequest};
+
+        let (router, state) = test_state().await;
+        let admin_id = Uuid::new_v4();
+        seed_admin_user(&state, admin_id).await;
+        let token = mint_access_token(&state, admin_id);
+
+        router
+            .clone()
+            .oneshot(put_self_request(&token, "home"))
+            .await
+            .unwrap();
+        let found_resp = router
+            .clone()
+            .oneshot(found_group_request(&token, "Home Group"))
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(found_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let founded: FoundPeerGroupResponse = serde_json::from_slice(&bytes).unwrap();
+        let self_peer_id = founded.self_node.id;
+
+        let mut peer_a = founded.self_node.clone();
+        peer_a.id = Uuid::new_v4();
+        peer_a.name = "peer-a".to_string();
+        peer_a.is_self = false;
+        peer_a.status = PeerNodeStatus::Active;
+        state.app.peer_node_repo.upsert(&peer_a).await.unwrap();
+
+        let t0 = (Utc::now() - Duration::minutes(10)).trunc_subsecs(3);
+        let t1 = t0 + Duration::minutes(1);
+        let t2 = t0 + Duration::minutes(2);
+
+        let policy = playarr_model::Policy {
+            id: Uuid::new_v4(),
+            name: "B1 Policy".to_string(),
+            library_allow: vec![],
+            group_library_allow: vec![],
+            blocked_folders: vec![],
+            max_rating: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
+            can_transcode: true,
+            can_download: false,
+            can_delete: false,
+            can_share_public: false,
+            can_request: false,
+            device_allow: vec![],
+            max_concurrent_sessions: None,
+            household: Default::default(),
+            access_schedule: None,
+            can_stream: true,
+            is_admin: false,
+        };
+        state
+            .policy_repo
+            .apply_synced(
+                &policy,
+                playarr_db::SyncMetadata {
+                    updated_at: t0,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let mut u_disable = playarr_model::User {
+            id: Uuid::new_v4(),
+            username: "b1-disable".to_string(),
+            display_name: "B1 Disable".to_string(),
+            email: None,
+            password_hash: Sensitive::new("hash".to_string()),
+            policy_id: policy.id,
+            created_at: t0,
+            disabled: false,
+            preferred_audio_language: "en".to_string(),
+        };
+        let u_delete = playarr_model::User {
+            id: Uuid::new_v4(),
+            username: "b1-delete".to_string(),
+            display_name: "B1 Delete".to_string(),
+            email: None,
+            password_hash: Sensitive::new("hash".to_string()),
+            policy_id: policy.id,
+            created_at: t0,
+            disabled: false,
+            preferred_audio_language: "en".to_string(),
+        };
+        for u in [&u_disable, &u_delete] {
+            state
+                .user_repo
+                .apply_synced(
+                    u,
+                    playarr_db::SyncMetadata {
+                        updated_at: t0,
+                        origin_peer_id: None,
+                        deleted_at: None,
+                    },
+                )
+                .await
+                .unwrap();
+        }
+
+        // Initial pull while rows are NULL-origin: disable and delete are skipped, cursor advances.
+        u_disable.disabled = true;
+        let origin_page = AccountsResponse {
+            policies: vec![],
+            users: vec![
+                UserSyncRow {
+                    user: u_disable.clone(),
+                    updated_at: t1,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: None,
+                },
+                UserSyncRow {
+                    user: u_delete.clone(),
+                    updated_at: t2,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: Some(t2),
+                },
+            ],
+            server_time: "cursor-after-t2".to_string(),
+        };
+        apply_accounts_response(
+            origin_page.clone(),
+            peer_a.id,
+            self_peer_id,
+            &state.user_repo,
+            &state.policy_repo,
+            &state.app.peer_sync_state_repo,
+            &state.app.sync_conflict_log_repo,
+            true,
+        )
+        .await
+        .unwrap();
+
+        // Admin repairs both rows via PUT /origin, which clears the (peer_a, "accounts") pull cursor.
+        for entity_id in [u_disable.id, u_delete.id] {
+            let body = serde_json::to_string(&AssignSyncOriginRequest {
+                entity_type: SyncOriginEntityType::User,
+                entity_id,
+                origin_peer_id: peer_a.id,
+            })
+            .unwrap();
+            let resp = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/api/v1/admin/peer-groups/origin")
+                        .header("content-type", "application/json")
+                        .header("Authorization", bearer_header(&token))
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+        assert_eq!(
+            state
+                .app
+                .peer_sync_state_repo
+                .get(peer_a.id, "accounts")
+                .await
+                .unwrap()
+                .unwrap()
+                .cursor,
+            None
+        );
+
+        // An empty routine push from peer_a arrives with a non-empty cursor before the next pull.
+        apply_push(
+            PushSyncRequest {
+                membership: NodesResponse { rows: vec![] },
+                accounts: AccountsResponse {
+                    policies: vec![],
+                    users: vec![],
+                    server_time: "push-cursor-after-t3".to_string(),
+                },
+                invites: InvitesResponse {
+                    invites: vec![],
+                    invite_requests: vec![],
+                    server_time: "push-invites".to_string(),
+                },
+                libraries: LibrariesResponse {
+                    source_instances: vec![],
+                    group_libraries: vec![],
+                    server_time: "push-libraries".to_string(),
+                },
+                availability: None,
+                availability_digest: None,
+                routing_rules: RoutingRulesResponse {
+                    rows: vec![],
+                    server_time: "push-routing".to_string(),
+                },
+            },
+            peer_a.id,
+            self_peer_id,
+            &state.app.peer_node_repo,
+            &state.user_repo,
+            &state.policy_repo,
+            &state.app.group_library_repo,
+            &state.app.source_instance_repo,
+            &state.app.user_invite_repo,
+            &state.app.user_invite_request_repo,
+            &state.work_repo,
+            &state.app.peer_leaf_availability_repo,
+            &state.app.routing_rule_repo,
+            &state.app.peer_sync_state_repo,
+            &state.app.sync_conflict_log_repo,
+        )
+        .await
+        .unwrap();
+
+        // Pull cursor must still be None after the empty push.
+        assert_eq!(
+            state
+                .app
+                .peer_sync_state_repo
+                .get(peer_a.id, "accounts")
+                .await
+                .unwrap()
+                .unwrap()
+                .cursor,
+            None,
+            "empty push must not advance or overwrite the (origin, \"accounts\") pull cursor"
+        );
+
+        // Next pull delivers origin_page and applies both the disable and the delete.
+        apply_accounts_response(
+            origin_page,
+            peer_a.id,
+            self_peer_id,
+            &state.user_repo,
+            &state.policy_repo,
+            &state.app.peer_sync_state_repo,
+            &state.app.sync_conflict_log_repo,
+            true,
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            state
+                .user_repo
+                .find_by_id(u_disable.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .disabled,
+            "previously-skipped disable must apply on pull after empty push"
+        );
+        assert!(
+            state
+                .user_repo
+                .find_by_id(u_delete.id)
+                .await
+                .unwrap()
+                .is_none(),
+            "previously-skipped delete must apply on pull after empty push"
+        );
+    }
+
+    /// B2: `PUT /origin` on a locally deleted or locally disabled user must not
+    /// reset `updated_at` to `UNIX_EPOCH`, so an older live row from the origin
+    /// cannot resurrect the deleted user or re-enable the disabled user.
+    #[tokio::test]
+    async fn b2_put_origin_does_not_resurrect_locally_deleted_or_disabled_user() {
+        use chrono::SubsecRound;
+        use playarr_peer_sync::account_sync::{
+            apply_accounts_response, AccountsResponse, UserSyncRow,
+        };
+
+        let (router, state) = test_state().await;
+        let admin_id = Uuid::new_v4();
+        seed_admin_user(&state, admin_id).await;
+        let token = mint_access_token(&state, admin_id);
+
+        router
+            .clone()
+            .oneshot(put_self_request(&token, "home"))
+            .await
+            .unwrap();
+        let found_resp = router
+            .clone()
+            .oneshot(found_group_request(&token, "Home Group"))
+            .await
+            .unwrap();
+        let bytes = axum::body::to_bytes(found_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let founded: FoundPeerGroupResponse = serde_json::from_slice(&bytes).unwrap();
+        let self_peer_id = founded.self_node.id;
+
+        let mut peer_a = founded.self_node.clone();
+        peer_a.id = Uuid::new_v4();
+        peer_a.name = "peer-a".to_string();
+        peer_a.is_self = false;
+        peer_a.status = PeerNodeStatus::Active;
+        state.app.peer_node_repo.upsert(&peer_a).await.unwrap();
+
+        let t0 = (Utc::now() - Duration::minutes(10)).trunc_subsecs(3);
+        let t1 = t0 + Duration::minutes(1);
+        let t2 = t0 + Duration::minutes(2);
+
+        let policy = playarr_model::Policy {
+            id: Uuid::new_v4(),
+            name: "B2 Policy".to_string(),
+            library_allow: vec![],
+            group_library_allow: vec![],
+            blocked_folders: vec![],
+            max_rating: None,
+            blocked_tags: vec![],
+            allowed_tags: vec![],
+            can_transcode: true,
+            can_download: false,
+            can_delete: false,
+            can_share_public: false,
+            can_request: false,
+            device_allow: vec![],
+            max_concurrent_sessions: None,
+            household: Default::default(),
+            access_schedule: None,
+            can_stream: true,
+            is_admin: false,
+        };
+        state
+            .policy_repo
+            .apply_synced(
+                &policy,
+                playarr_db::SyncMetadata {
+                    updated_at: t0,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let u_deleted = playarr_model::User {
+            id: Uuid::new_v4(),
+            username: "b2-deleted".to_string(),
+            display_name: "B2 Deleted".to_string(),
+            email: None,
+            password_hash: Sensitive::new("hash".to_string()),
+            policy_id: policy.id,
+            created_at: t0,
+            disabled: false,
+            preferred_audio_language: "en".to_string(),
+        };
+        let u_disabled = playarr_model::User {
+            id: Uuid::new_v4(),
+            username: "b2-disabled".to_string(),
+            display_name: "B2 Disabled".to_string(),
+            email: None,
+            password_hash: Sensitive::new("hash".to_string()),
+            policy_id: policy.id,
+            created_at: t0,
+            disabled: true,
+            preferred_audio_language: "en".to_string(),
+        };
+
+        // Seed both as NULL-origin with newer local updated_at = t2:
+        // u_deleted is locally soft-deleted; u_disabled is locally disabled.
+        state
+            .user_repo
+            .apply_synced(
+                &u_deleted,
+                playarr_db::SyncMetadata {
+                    updated_at: t2,
+                    origin_peer_id: None,
+                    deleted_at: Some(t2),
+                },
+            )
+            .await
+            .unwrap();
+        state
+            .user_repo
+            .apply_synced(
+                &u_disabled,
+                playarr_db::SyncMetadata {
+                    updated_at: t2,
+                    origin_peer_id: None,
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        // Assign origin_peer_id = peer_a via PUT /origin for both users.
+        for entity_id in [u_deleted.id, u_disabled.id] {
+            let body = serde_json::to_string(&AssignSyncOriginRequest {
+                entity_type: SyncOriginEntityType::User,
+                entity_id,
+                origin_peer_id: peer_a.id,
+            })
+            .unwrap();
+            let resp = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/api/v1/admin/peer-groups/origin")
+                        .header("content-type", "application/json")
+                        .header("Authorization", bearer_header(&token))
+                        .body(Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+
+        // Neither row's updated_at may have been reset to UNIX_EPOCH.
+        assert_eq!(
+            state
+                .user_repo
+                .get_sync_metadata(u_deleted.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .updated_at,
+            t2
+        );
+        assert_eq!(
+            state
+                .user_repo
+                .get_sync_metadata(u_disabled.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .updated_at,
+            t2
+        );
+
+        // Deliver older live rows (t1 < t2, disabled = false, deleted_at = None) from origin peer_a.
+        let mut u_disabled_live = u_disabled.clone();
+        u_disabled_live.disabled = false;
+        let older_live_page = AccountsResponse {
+            policies: vec![],
+            users: vec![
+                UserSyncRow {
+                    user: u_deleted.clone(),
+                    updated_at: t1,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: None,
+                },
+                UserSyncRow {
+                    user: u_disabled_live,
+                    updated_at: t1,
+                    origin_peer_id: Some(peer_a.id),
+                    deleted_at: None,
+                },
+            ],
+            server_time: "cursor-older-live".to_string(),
+        };
+        apply_accounts_response(
+            older_live_page,
+            peer_a.id,
+            self_peer_id,
+            &state.user_repo,
+            &state.policy_repo,
+            &state.app.peer_sync_state_repo,
+            &state.app.sync_conflict_log_repo,
+            true,
+        )
+        .await
+        .unwrap();
+
+        // Locally deleted user must remain deleted (not resurrected).
+        let deleted_meta = state
+            .user_repo
+            .get_sync_metadata(u_deleted.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            deleted_meta.deleted_at.is_some(),
+            "older live row from origin must not resurrect locally deleted user"
+        );
+        assert!(state
+            .user_repo
+            .find_by_id(u_deleted.id)
+            .await
+            .unwrap()
+            .is_none());
+
+        // Locally disabled user must remain disabled (not re-enabled).
+        assert!(
+            state
+                .user_repo
+                .find_by_id(u_disabled.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .disabled,
+            "older live row from origin must not re-enable locally disabled user"
+        );
     }
 }
