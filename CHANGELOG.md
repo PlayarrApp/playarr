@@ -13,6 +13,8 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Align untitled audio track label deduplication across web, Android, HarmonyOS, and Fire TV by matching the composed codec+layout shape for audio tracks only, preserving real titles such as `eng · Commentary` and subtitle titles such as `eng · SDH`, and deduplicating no-language labels such as `AAC 1.0` (`mo-shg48n` / `17.10978`).
+- Gate `body.innerText` capture in the web parity driver (`scripts/parity/drivers/web.mjs`) behind `PARITY_DEBUG` (`mo-shg48n` / `17.10978`).
 - Fixed HarmonyOS `DownloadEngine` and `SessionManager` session handling (mo-lt2m5k / 17.10977): abort stale chunk/ticket retries after a session change, clear and cancel the download queue on profile switch or sign-out, serialize token refresh and PIN unlock behind a shared single-flight slot, and roll back partial token writes in `establishSession`.
 - Android: the artist page no longer draws album details over the page header, on TV or phone.
 - Android phone: "Other sources" no longer touches the search field when a search has no library results.
