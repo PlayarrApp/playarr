@@ -132,4 +132,19 @@ describe("player audit rules", () => {
     expect(surface).toContain("data-player-health-button");
     expect(surface).toContain("synopsis: activePlaylistItem?.synopsis");
   });
+
+  it("the phone player quality button sizes to its label and clips with ellipsis instead of overflowing a 44 px box", () => {
+    const phone760Start = css.indexOf("  .player-controls-row {\n    flex-wrap: wrap;\n    justify-content: center;");
+    const phone760End = css.indexOf("  .player-quality-menu,", phone760Start);
+    const phone760 = phone760Start >= 0 && phone760End > phone760Start ? css.slice(phone760Start, phone760End) : "";
+    expect(phone760).toMatch(/\.player-quality\s*\{[^}]*flex:\s*0\s+1\s+auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
+    expect(phone760).toMatch(/\.player-quality-button\s*\{[^}]*width:\s*auto;[^}]*max-width:\s*100%;[^}]*white-space:\s*nowrap;/);
+    expect(phone760).not.toMatch(/\.player-btn,\s*\.player-quality-button\s*\{[^}]*width:\s*44px;/);
+    expect(phone760).toMatch(/\.player-quality-button\s*>\s*span:not\(\.player-quality-glyph\)\s*\{[^}]*min-width:\s*0;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis;/);
+    expect(phone760).toMatch(/\.player-quality-glyph\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
+
+    const phone520Start = css.indexOf("@media (max-width: 520px)");
+    const phone520 = phone520Start >= 0 ? css.slice(phone520Start, phone520Start + 400) : "";
+    expect(phone520).toMatch(/\.player-quality-button\s*\{[^}]*width:\s*auto;[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/);
+  });
 });

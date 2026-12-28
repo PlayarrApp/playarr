@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.rememberScrollState
@@ -68,6 +69,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -305,13 +307,15 @@ internal fun BoxScope.PhonePlayerOverlay(
                 }
                 PhonePlayerButton(PlayarrWebIcons.PlayerPlaylist, playerPlaylistButtonName(playlistCount, playlistOpen), enabled = !controls.switching) { onTogglePlaylist() }
                 val qualityName = playerQualityButtonName(controls)
-                // `.player-quality-button`: a 42 px box whose HD glyph and wrapped label overflow it on both sides.
+                val qualityHeight = if (LocalStageScale.current == 1f) 44.dp else 42.dp
+                // `.player-quality-button`: an intrinsic-width pill (at least 44 dp tall/wide) that clips long labels with ellipsis.
                 Box(
                     Modifier
-                        .size(if (LocalStageScale.current == 1f) 44.dp else 42.dp)
+                        .height(qualityHeight)
+                        .widthIn(min = qualityHeight)
                         .parityShape(999f)
                         .then(if (controls.qualityOptions.isEmpty() || controls.switching) Modifier.layerAlpha(0.76f) else Modifier)
-                        // `.player-quality-button[aria-expanded="true"]`: a 15% white disc and 1.08x while its menu is open.
+                        // `.player-quality-button[aria-expanded="true"]`: a 15% white pill and 1.08x while its menu is open.
                         .then(
                             if (openMenu == PlayarrPlayerMenu.Quality) {
                                 Modifier.graphicsLayer { scaleX = 1.08f; scaleY = 1.08f }.background(Color.White.copy(alpha = 0.15f), CircleShape)
@@ -322,23 +326,30 @@ internal fun BoxScope.PhonePlayerOverlay(
                         .clickable(enabled = controls.qualityOptions.isNotEmpty() && !controls.switching) {
                             onMenu(if (openMenu == PlayarrPlayerMenu.Quality) null else PlayarrPlayerMenu.Quality)
                         }
+                        .padding(horizontal = 9.6.dp)
                         .semantics { contentDescription = qualityName },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(Modifier.wrapContentSize(Alignment.Center, unbounded = true), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.offset(x = 3.05.dp).width(22.dp).height(20.dp), contentAlignment = Alignment.Center) {
+                    val qualityLabel = activeQuality?.let { playarrQualityLabel(it.label, it.videoBitrateBps, it.id == "original") }.orEmpty()
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.8.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.widthIn(min = 22.dp).height(20.dp), contentAlignment = Alignment.Center) {
                             Text(
                                 qualityBadge(activeQuality), color = Color.White, fontSize = 7.68.sp, lineHeight = 11.52.sp,
                                 fontWeight = FontWeight.Bold, letterSpacing = 0.3072.sp, style = WebTextStyle, maxLines = 1, softWrap = false,
                             )
                         }
-                        Spacer(Modifier.width(8.8.dp))
-                        Text(
-                            activeQuality?.let { playarrQualityLabel(it.label, it.videoBitrateBps, it.id == "original") }.orEmpty(),
-                            color = Color.White, fontSize = 10.56.sp, lineHeight = 15.84.sp, fontWeight = FontWeight.Bold,
-                            letterSpacing = 0.1056.sp, textAlign = TextAlign.Center, style = WebTextStyle,
-                            modifier = Modifier.width(44.dp),
-                        )
+                        if (qualityLabel.isNotEmpty()) {
+                            Text(
+                                qualityLabel,
+                                color = Color.White, fontSize = 10.56.sp, lineHeight = 15.84.sp, fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.1056.sp, textAlign = TextAlign.Center, style = WebTextStyle,
+                                maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
                     }
                 }
                 if (onCast != null) {
