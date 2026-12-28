@@ -125,4 +125,24 @@ final class PlayarrLocalizationTests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testDetectedLanguageAndCalendarFirstWeekdayFollowPreferredLanguages() {
+        let (defaults, suite) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let thaiStore = PlayarrLocalizationStore(
+            userDefaults: defaults,
+            preferredLanguagesProvider: { ["th-TH", "en-GB"] }
+        )
+        XCTAssertEqual(thaiStore.detectedLanguage, .th)
+        XCTAssertEqual(thaiStore.resolvedLanguage, .th)
+        XCTAssertEqual(thaiStore.detectedLanguageName, PlayarrResolvedLanguage.th.nativeDisplayName)
+        XCTAssertEqual(thaiStore.calendarFirstWeekday, calendarFirstWeekday(language: "th"))
+
+        thaiStore.preference = .en
+        XCTAssertEqual(thaiStore.detectedLanguage, .th)
+        XCTAssertEqual(thaiStore.resolvedLanguage, .en)
+        XCTAssertEqual(thaiStore.calendarFirstWeekday, calendarFirstWeekday(language: "en"))
+    }
 }

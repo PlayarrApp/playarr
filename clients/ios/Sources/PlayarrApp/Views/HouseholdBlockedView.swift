@@ -4,6 +4,7 @@ import SwiftUI
 /// Full-screen "not available right now" state shown while the server
 /// reports the profile outside its schedule or out of daily watch time.
 struct HouseholdBlockedView: View {
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     let block: HouseholdBlockState
     let requestState: HouseholdViewModel.RequestState
     let onAskGuardian: () -> Void
@@ -20,14 +21,14 @@ struct HouseholdBlockedView: View {
                 lines: 1
             )
             .offset(x: 52, y: 101)
-            outlinedButton(HouseholdCopy.askGuardian, width: 254, action: onAskGuardian)
+            outlinedButton(localization.t("household.blocked.askGuardian", fallback: HouseholdCopy.askGuardian), width: 254, action: onAskGuardian)
                 .disabled(requestState == .sending || requestState == .sent)
                 .offset(x: 68, y: 237)
-            outlinedButton(HouseholdCopy.switchProfile, width: 146, action: onSwitchProfile)
+            outlinedButton(localization.t("household.blocked.switchProfile", fallback: HouseholdCopy.switchProfile), width: 146, action: onSwitchProfile)
                 .offset(x: 122, y: 297)
             switch requestState {
             case .sent:
-                note(HouseholdCopy.requestSent, color: WM.inkSoft).offset(x: 66, y: 357)
+                note(localization.t("household.blocked.requestSent", fallback: HouseholdCopy.requestSent), color: WM.inkSoft).offset(x: 66, y: 357)
             case .failed:
                 note(HouseholdCopy.requestFailed, color: PlayarrStyle.danger).offset(x: 66, y: 357)
             case .idle, .sending:

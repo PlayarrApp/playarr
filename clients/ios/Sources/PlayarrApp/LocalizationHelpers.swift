@@ -42,6 +42,19 @@ enum PlayarrLocalizedFormatting {
         return formatter.string(from: date)
     }
 
+    static func formattedDate(
+        _ date: Date,
+        locale: Locale,
+        format: String,
+        timeZone: TimeZone? = TimeZone(identifier: "UTC")
+    ) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = locale
+        formatter.timeZone = timeZone
+        formatter.dateFormat = format
+        return formatter.string(from: date)
+    }
+
     static func number(_ value: Int, locale: Locale) -> String {
         let formatter = NumberFormatter()
         formatter.locale = locale

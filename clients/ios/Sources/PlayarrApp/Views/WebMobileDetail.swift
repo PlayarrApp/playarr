@@ -163,10 +163,20 @@ enum WMFormat {
         return minutes > 0 ? "\(hours)h \(minutes)m" : "\(hours)h"
     }
 
-    static func date(_ iso: String?) -> String? {
+    static func date(_ iso: String?, locale: Locale = Locale(identifier: "en_GB")) -> String? {
         guard let iso, let day = Self.parser.date(from: String(iso.prefix(10))) else { return nil }
-        // Chrome's en-GB spells September "Sept"; Foundation's ICU data says "Sep".
-        return Self.display.string(from: day).replacingOccurrences(of: " Sep ", with: " Sept ")
+        let formatted: String
+        if locale.identifier == "en_GB" || locale.identifier == "en-GB" {
+            // Chrome's en-GB spells September "Sept"; Foundation's ICU data says "Sep".
+            formatted = Self.display.string(from: day).replacingOccurrences(of: " Sep ", with: " Sept ")
+        } else {
+            let formatter = DateFormatter()
+            formatter.locale = locale
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            formatter.dateFormat = "d MMM yyyy"
+            formatted = formatter.string(from: day)
+        }
+        return formatted
     }
 
     static func yearRange(releaseDate: String?, endDate: String?) -> String? {

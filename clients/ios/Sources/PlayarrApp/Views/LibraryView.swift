@@ -10,6 +10,7 @@ enum LibraryFocusMetrics {
 
 struct LibraryView: View {
     @State private var viewModel: LibraryViewModel
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     /// Hardware-keyboard focus (Tab and arrows): the ring follows it, and starts on the first card as on the web.
     @FocusState private var focusedWork: UUID?
     /// Arrow keys move this card index in the phone grid; the ring and the scroll follow it.
@@ -67,9 +68,9 @@ struct LibraryView: View {
             } else {
             switch viewModel.loadState {
             case .idle, .loading:
-                PlayarrLoadingView(title: viewModel.searchText.isEmpty ? "Loading \(title.lowercased())…" : "Searching…")
+                PlayarrLoadingView(title: viewModel.searchText.isEmpty ? localization.tf("pages.library.loadingLabel", ["label": title.lowercased()], fallback: "Loading \(title.lowercased())…") : localization.t("pages.search.loadingEllipsis", fallback: "Searching…"))
             case .failed(let message):
-                PlayarrFailureView(title: "Couldn’t load \(title.lowercased())", message: message) {
+                PlayarrFailureView(title: localization.tf("pages.library.errorTitle", ["plural": title.lowercased()], fallback: "Couldn’t load \(title.lowercased())"), message: message) {
                     Task { await viewModel.load() }
                 }
             case .empty:
@@ -157,6 +158,17 @@ struct LibraryView: View {
         SearchChip(label: "Playlists", scope: .playlist, x: 218, width: 51),
     ]
 
+    private func localizedSearchChipLabel(_ scope: LibraryViewModel.SearchScope) -> String {
+        switch scope {
+        case .all: localization.t("pages.search.all", fallback: "All")
+        case .movie: localization.t("pages.search.filterTypeMovies", fallback: "Movies")
+        case .series: localization.t("pages.search.filterTypeSeries", fallback: "Series")
+        case .artist: localization.t("pages.search.kindArtist", fallback: "Artist")
+        case .site: localization.t("pages.search.filterTypeSites", fallback: "Sites")
+        case .playlist: localization.t("pages.search.filterTypePlaylists", fallback: "Playlists")
+        }
+    }
+
     /// Web mobile search: pill field, filter chip, type chips and a two-column
     /// result grid (numbers from the web layout dump).
     private var phoneSearch: some View {
@@ -167,7 +179,7 @@ struct LibraryView: View {
                 ZStack(alignment: .topLeading) {
                     HStack(spacing: 12) {
                         WMIconView(icon: .search, color: WM.muted, size: 16)
-                        TextField("", text: $viewModel.searchText, prompt: Text("Search").foregroundColor(WM.muted))
+                        TextField("", text: $viewModel.searchText, prompt: Text(localization.t("pages.search.title", fallback: "Search")).foregroundColor(WM.muted))
                             .font(WM.font(16, 400))
                             .foregroundStyle(WM.ink)
                             .parityToggle()
@@ -195,8 +207,8 @@ struct LibraryView: View {
                             Image(systemName: "slider.horizontal.3")
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(WM.pink)
-                            WMText("Filters", 8, 760, lh: 12)
-                            WMText("\(scopeLabel(viewModel.searchScope)) · All libraries", 6.72, 400, color: WM.muted, lh: 10.08)
+                            WMText(localization.t("pages.search.filters", fallback: "Filters"), 8, 760, lh: 12)
+                            WMText("\(localizedSearchChipLabel(viewModel.searchScope))\(localization.t("pages.search.libraryFilterAll", fallback: " · All libraries"))", 6.72, 400, color: WM.muted, lh: 10.08)
                         }
                         .padding(.leading, 25)
                         .frame(width: 145, height: 42, alignment: .leading)

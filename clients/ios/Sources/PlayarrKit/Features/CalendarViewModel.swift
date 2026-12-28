@@ -34,7 +34,7 @@ public final class CalendarViewModel {
 
     private let client: CalendarClient
     private let zone: TimeZone
-    private let firstWeekday: Int
+    public var firstWeekday: Int
     private let nowProvider: () -> Date
 
     public init(

@@ -1192,7 +1192,7 @@ struct WorkDetailView: View {
         guard let date = parser.date(from: String(value.prefix(10))) else { return nil }
 
         let formatter = DateFormatter()
-        formatter.locale = Locale.current
+        formatter.locale = PlayarrLanguagePreference.load(from: .standard).resolve().locale
         formatter.timeZone = TimeZone(secondsFromGMT: 0)!
         formatter.setLocalizedDateFormatFromTemplate("dMMMy")
         return formatter.string(from: date)

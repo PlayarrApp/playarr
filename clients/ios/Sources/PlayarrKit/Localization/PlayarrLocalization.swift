@@ -137,6 +137,23 @@ public final class PlayarrLocalizationStore: ObservableObject {
         preference.resolve(preferredLanguages: preferredLanguagesProvider())
     }
 
+    /// Language resolved from the device's `Locale.preferredLanguages`, independent of any override.
+    public var detectedLanguage: PlayarrResolvedLanguage {
+        PlayarrLanguagePreference.system.resolve(preferredLanguages: preferredLanguagesProvider())
+    }
+
+    /// Display name of `detectedLanguage` formatted in the active `locale` (for "Playarr detected …").
+    public var detectedLanguageName: String {
+        locale.localizedString(forLanguageCode: detectedLanguage.rawValue) ?? detectedLanguage.nativeDisplayName
+    }
+
+    /// Gregorian first weekday (1 = Sunday ... 7 = Saturday) matching the active `locale`.
+    public var calendarFirstWeekday: Int {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        return calendar.firstWeekday
+    }
+
     /// Locale matching the resolved language (`en_GB`, `th_TH`, or `ja_JP`).
     public var locale: Locale {
         resolvedLanguage.locale

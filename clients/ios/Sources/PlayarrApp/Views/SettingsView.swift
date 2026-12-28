@@ -450,9 +450,7 @@ struct SettingsView: View {
     }
 
     private var languageContent: some View {
-        let detectedLanguage = localization.locale.localizedString(
-            forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en"
-        ) ?? PlayarrResolvedLanguage.en.nativeDisplayName
+        let detectedLanguage = localization.detectedLanguageName
         return settingsCard(
             title: localization.t("settings.language.title", fallback: "Language"),
             description: localization.t("settings.language.description", fallback: "Follow this device or keep a language fixed.")
@@ -851,9 +849,7 @@ extension SettingsView {
     // Language
 
     private func languagePanel(_ section: Section) -> some View {
-        let detected = localization.locale.localizedString(
-            forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en"
-        ) ?? PlayarrResolvedLanguage.en.nativeDisplayName
+        let detected = localization.detectedLanguageName
         let label = PlayarrLocalizedFormatting.languageOptionLabel(localization.preference, localization: localization)
         return WMPanelPage(
             kicker: section.localizedTitle(localization),

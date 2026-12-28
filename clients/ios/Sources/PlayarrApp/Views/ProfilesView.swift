@@ -68,7 +68,12 @@ struct ProfilesView: View {
             case .idle, .loading:
                 PlayarrLoadingView(title: localization.t("pages.profiles.loading", fallback: "Loading profiles…"))
             case .failed(let message):
-                PlayarrFailureView(title: localization.t("pages.profiles.heading", fallback: "Couldn’t load profiles"), message: message) {
+                let errorTitle: String = switch localization.resolvedLanguage {
+                case .th: "ไม่สามารถโหลดโปรไฟล์ได้"
+                case .ja: "プロフィールを読み込めませんでした"
+                case .en: "Couldn’t load profiles"
+                }
+                PlayarrFailureView(title: errorTitle, message: message) {
                     Task { await viewModel.load() }
                 }
             case .loaded:
@@ -149,9 +154,9 @@ struct ProfilesView: View {
 
     private var themeLabel: String {
         switch appearance {
-        case "light": "Light"
-        case "dark": "Dark"
-        default: "System"
+        case "light": localization.t("components.themeDropdown.optionLight", fallback: "Light")
+        case "dark": localization.t("components.themeDropdown.optionDark", fallback: "Dark")
+        default: localization.t("components.themeDropdown.optionSystem", fallback: "System")
         }
     }
 
@@ -180,14 +185,14 @@ struct ProfilesView: View {
             .allowsHitTesting(false)
 
             PlayarrLogo(size: 30).offset(x: 21, y: 20)
-            WMText("PROFILES", 7.36, 820, color: WM.pink, lh: 11.04, ls: 0.9568)
+            WMText(localization.t("pages.profiles.title", fallback: "Profiles").uppercased(), 7.36, 820, color: WM.pink, lh: 11.04, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : 0.9568)
                 .frame(width: 358).offset(x: 0, y: 72)
-            WMText("Who\u{2019}s watching?", 42.9, 500, lh: 40.755, ls: -3.0888)
+            WMText(localization.t("pages.profiles.heading", fallback: "Who\u{2019}s watching?"), 42.9, 500, lh: localization.resolvedLanguage.needsTallLineHeight ? 52 : 40.755, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : -3.0888)
                 .frame(width: 358).offset(x: 0, y: 90)
             dropdown(x: 144, icon: "sun.max", label: themeLabel) {
-                Button("System") { appearance = "system" }
-                Button("Light") { appearance = "light" }
-                Button("Dark") { appearance = "dark" }
+                Button(localization.t("components.themeDropdown.optionSystem", fallback: "System")) { appearance = "system" }
+                Button(localization.t("components.themeDropdown.optionLight", fallback: "Light")) { appearance = "light" }
+                Button(localization.t("components.themeDropdown.optionDark", fallback: "Dark")) { appearance = "dark" }
             }
             dropdown(x: 264, icon: "globe", label: languageLabel) {
                 ForEach(PlayarrLanguagePreference.allCases) { option in
@@ -349,14 +354,14 @@ struct ProfilesView: View {
         ZStack(alignment: .topLeading) {
             profileBackground
             PlayarrLogo(size: 30).offset(x: 55, y: 59)
-            WMText("PROFILES", 7.36, 820, color: WM.pink, lh: 11.04, ls: 0.9568)
+            WMText(localization.t("pages.profiles.title", fallback: "Profiles").uppercased(), 7.36, 820, color: WM.pink, lh: 11.04, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : 0.9568)
                 .frame(width: proxy.size.width).offset(x: 0, y: 152)
-            WMText("Who\u{2019}s watching?", 58, 500, lh: 55.1, ls: -4.18)
+            WMText(localization.t("pages.profiles.heading", fallback: "Who\u{2019}s watching?"), 58, 500, lh: localization.resolvedLanguage.needsTallLineHeight ? 72 : 55.1, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : -4.18)
                 .frame(width: proxy.size.width).offset(x: 0, y: 170)
             dropdown(x: 1013, y: 47, width: 143, height: 47, icon: "sun.max", label: themeLabel) {
-                Button("System") { appearance = "system" }
-                Button("Light") { appearance = "light" }
-                Button("Dark") { appearance = "dark" }
+                Button(localization.t("components.themeDropdown.optionSystem", fallback: "System")) { appearance = "system" }
+                Button(localization.t("components.themeDropdown.optionLight", fallback: "Light")) { appearance = "light" }
+                Button(localization.t("components.themeDropdown.optionDark", fallback: "Dark")) { appearance = "dark" }
             }
             dropdown(x: 1169, y: 47, width: 166, height: 47, icon: "globe", label: languageLabel) {
                 ForEach(PlayarrLanguagePreference.allCases) { option in
