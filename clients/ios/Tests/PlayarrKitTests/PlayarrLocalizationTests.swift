@@ -138,11 +138,11 @@ final class PlayarrLocalizationTests: XCTestCase {
         XCTAssertEqual(thaiStore.detectedLanguage, .th)
         XCTAssertEqual(thaiStore.resolvedLanguage, .th)
         XCTAssertEqual(thaiStore.detectedLanguageName, PlayarrResolvedLanguage.th.nativeDisplayName)
-        XCTAssertEqual(thaiStore.calendarFirstWeekday, calendarFirstWeekday(language: "th"))
+        XCTAssertEqual(thaiStore.calendarFirstWeekday, calendarFirstWeekday(language: "th", systemLanguage: "th"))
 
         thaiStore.preference = .en
         XCTAssertEqual(thaiStore.detectedLanguage, .th)
         XCTAssertEqual(thaiStore.resolvedLanguage, .en)
-        XCTAssertEqual(thaiStore.calendarFirstWeekday, calendarFirstWeekday(language: "en"))
+        XCTAssertEqual(thaiStore.calendarFirstWeekday, calendarFirstWeekday(language: "en", systemLanguage: "th"))
     }
 }
