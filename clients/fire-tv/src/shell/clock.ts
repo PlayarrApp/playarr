@@ -71,8 +71,20 @@ export function formatClockTime(date: Date, utc: boolean = isClockFrozen()): str
   return `${String(p.hours).padStart(2, '0')}:${String(p.minutes).padStart(2, '0')}`;
 }
 
-/** `Wed 7 October`, the web's en-GB clock date (drawn upper-case). */
-export function formatClockDate(date: Date, utc: boolean = isClockFrozen()): string {
+/** `Wed 7 October`, the web's en-GB clock date (drawn upper-case), or locale-formatted when another locale tag is supplied. */
+export function formatClockDate(date: Date, utc: boolean = isClockFrozen(), locale = 'en-GB'): string {
+  if (locale !== 'en-GB') {
+    try {
+      return new Intl.DateTimeFormat(locale, {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'long',
+        ...(utc ? {timeZone: 'UTC'} : {}),
+      }).format(date);
+    } catch {
+      // Fall back to deterministic en-GB string if Intl fails on device.
+    }
+  }
   const p = parts(date, utc);
   return `${WEEKDAYS[p.weekday]} ${p.day} ${MONTHS[p.month]}`;
 }

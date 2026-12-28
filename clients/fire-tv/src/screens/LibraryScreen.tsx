@@ -42,7 +42,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Animated, Easing, FlatList, Image, Pressable, ScrollView, Text, View} from 'react-native';
 import type {ApiClient, WatchProgress, Work, WorkKind} from '@playarr-tv/api-client';
 import {ArtworkImage} from '../components/ArtworkImage';
-import {useLanguage} from '../i18n/LanguageProvider';
+import {localeTagFor, useLanguage} from '../i18n/LanguageProvider';
 import {useTvBackNavigation} from '../navigation/backPolicy';
 import {blend, mix} from '../theme/color';
 import {useTheme} from '../theme/ThemeProvider';
@@ -528,7 +528,7 @@ export function LibraryScreen({kind, navigation}: LibraryScreenProps): JSX.Eleme
 
   return (
     <Stage artUri={stageArtUrl(baseUrl, selected)} accessToken={accessToken}>
-      <PageHeader title={label} detail={items === null ? undefined : `${(total ?? items.length).toLocaleString('en-GB')} ${noun}`} onBack={() => navigation.navigate(ROUTES.home)} />
+      <PageHeader title={label} detail={items === null ? undefined : `${(total ?? items.length).toLocaleString(localeTagFor(language))} ${noun}`} onBack={() => navigation.navigate(ROUTES.home)} />
       {selected ? (
         <Preview
           kicker={selected.genres[0]}

@@ -10,6 +10,7 @@ describe('NAV_GROUPS', () => {
     const allItems = NAV_GROUPS.flatMap((group) => group.items);
     expect(allItems).toHaveLength(7); // search(1) + library(5) + playlists(1)
     expect(allItems.some((item) => item.label.toLowerCase().includes('download'))).toBe(false);
+    expect(allItems.every((item) => item.labelKey.startsWith('shell.nav.'))).toBe(true);
   });
 
   it('has exactly the three groups design doc §7 names, in order', () => {
@@ -54,7 +55,7 @@ describe('visibleNavGroups', () => {
     const custom = [
       {
         id: 'library' as const,
-        items: [{route: 'Movies' as const, label: 'Movies', icon: 'movies' as const, workKind: 'movie' as const}],
+        items: [{route: 'Movies' as const, labelKey: 'shell.nav.movies' as const, label: 'Movies', icon: 'movies' as const, workKind: 'movie' as const}],
       },
     ];
     expect(visibleNavGroups(kinds(), custom)).toEqual([]);

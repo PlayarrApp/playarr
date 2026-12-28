@@ -42,7 +42,8 @@ export function Dropdown({x, y, w, icon, label, options, selectedId, onSelect, a
           left: u(x),
           top: u(y),
           width: u(w),
-          height: u(48),
+          minHeight: u(48),
+          paddingVertical: u(6),
           borderWidth: 1,
           borderColor: lit ? colour.accent : colour.lineStrong,
           backgroundColor: lit ? colour.surfaceStrong : colour.bg,
@@ -54,8 +55,8 @@ export function Dropdown({x, y, w, icon, label, options, selectedId, onSelect, a
         }}
       >
         <Icon name={icon} size={u(16)} color={colour.inkMuted} />
-        <View style={{flex: 1, marginLeft: u(9.6)}}>
-          <T size={11.52} weight={720} color={colour.ink} lines={1}>
+        <View style={{flex: 1, flexShrink: 1, marginLeft: u(9.6)}}>
+          <T size={11.52} weight={720} lh={16.5} color={colour.ink} lines={1} style={{flexShrink: 1}}>
             {label}
           </T>
         </View>
@@ -90,9 +91,9 @@ function OptionRow({label, selected, onPress}: {label: string; selected: boolean
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
       onPress={onPress}
-      style={{height: u(44), flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: u(11.2), backgroundColor: focused ? colour.surfaceSoft : 'transparent'}}
+      style={{minHeight: u(44), paddingVertical: u(6), flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: u(11.2), backgroundColor: focused ? colour.surfaceSoft : 'transparent'}}
     >
-      <T size={11.84} weight={selected ? 720 : 400} color={colour.ink}>
+      <T size={11.84} weight={selected ? 720 : 400} lh={17} color={colour.ink} style={{flexShrink: 1}}>
         {label}
       </T>
       {selected ? (
