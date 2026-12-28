@@ -1,1 +1,0 @@
-- Localised the remaining Fire TV screens, navigation rail, shell clock/rail, player chrome, quality menu, and language settings panel for `en-GB`, `th`, and `ja`, with Thai line-height and wrapping tolerance (`mo-ckh6wq`).

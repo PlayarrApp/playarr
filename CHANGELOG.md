@@ -1108,6 +1108,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Localised the remaining Fire TV screens, navigation rail, shell clock/rail, player chrome, quality menu, and language settings panel for `en-GB`, `th`, and `ja`, with Thai line-height and wrapping tolerance (`mo-ckh6wq`).
 - Add remote capability advertisement, handoff DTO/API alignment, and honest unsupported-role acknowledgements across iOS, Apple TV, Fire TV Vega, Xbox, Harmony, and Roku (mo-acjoju, 32.172).
 - Add smart Start/Resume chooser dialogs, choice recording, and reset support on series detail screens across iOS, Apple TV, Fire TV Vega, HarmonyOS, and Roku (mo-hja6bd, 27.415).
 - Continue Watching now shows a stacked card with a resume-options badge when `/api/v1/playback/resume-plans` reports multiple choices for a series across Fire TV, Xbox, iOS, Apple TV, HarmonyOS, and Roku (`mo-9dgtq9`, `27.416`).
