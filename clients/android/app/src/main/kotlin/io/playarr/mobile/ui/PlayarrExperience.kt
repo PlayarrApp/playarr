@@ -2727,11 +2727,13 @@ private fun ExperienceNavHost(
                 },
             ),
         ) { entry ->
+            var detailMusicVisible by remember(entry) { mutableStateOf(false) }
             val currentPlaybackState by playerViewModel.player.state.collectAsState()
             val activeItem = playbackQueue.currentItem
             var detailMusicTimeline by remember { mutableStateOf(PlayarrPlayerTimeline()) }
-            LaunchedEffect(activeItem?.mediaFileId, activeItem?.music) {
-                if (activeItem?.music != true) {
+            val musicDetailRoute = activeItem?.music == true && detailMusicVisible
+            LaunchedEffect(activeItem?.mediaFileId, activeItem?.music, musicDetailRoute) {
+                if (!musicDetailRoute) {
                     detailMusicTimeline = PlayarrPlayerTimeline()
                     return@LaunchedEffect
                 }
@@ -2775,6 +2777,7 @@ private fun ExperienceNavHost(
                         }
                     },
                     musicTransport = musicTransport,
+                    onIsMusicDetailChanged = { detailMusicVisible = it },
                 )
             }
         }
@@ -6416,6 +6419,7 @@ private fun ExperienceDetailScreen(
     onOpenWork: (String) -> Unit,
     onPlay: (String, List<PlayarrPlaybackQueueItem>, Long?, PlayarrPlaybackLaunchSettings?) -> Unit,
     musicTransport: MusicInlineTransportState? = null,
+    onIsMusicDetailChanged: (Boolean) -> Unit = {},
     viewModel: ExperienceDetailViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -6471,6 +6475,9 @@ private fun ExperienceDetailScreen(
             ) {
             Box(Modifier.fillMaxSize()) {
                 val artistChildren = detail.children as? WorkChildren.Artist
+                LaunchedEffect(artistChildren != null) {
+                    onIsMusicDetailChanged(artistChildren != null)
+                }
                 if (artistChildren != null) {
                     ExperienceMusicDetailContent(
                         detail = detail,
@@ -8700,6 +8707,17 @@ private fun ExperienceMusicDetailContent(
     val transportPlayFocus = remember { FocusRequester() }
     val firstTrackFocus = remember(selectedAlbum?.album?.id) { FocusRequester() }
     val artistTransportActive = isArtistTransportActive(artistAlbumIds, musicTransport)
+    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
+    var transportBandHasFocus by remember { mutableStateOf(false) }
+    var previousTransportActive by remember { mutableStateOf(artistTransportActive) }
+    LaunchedEffect(artistTransportActive) {
+        val transitioned = previousTransportActive != artistTransportActive
+        previousTransportActive = artistTransportActive
+        if (transitioned && isTelevision && transportBandHasFocus) {
+            withFrameNanos { }
+            runCatching { transportPlayFocus.requestFocus() }
+        }
+    }
 
     if (isTelevision && albums.isNotEmpty()) {
         TvDefaultFocusEffect(detail.work.id) {
@@ -8798,6 +8816,9 @@ private fun ExperienceMusicDetailContent(
             val trackSpec = remember(density) {
                 MinimalBringIntoViewSpec(with(density) { 8.dp.toPx() }, with(density) { 64.dp.toPx() })
             }
+            LaunchedEffect(selectedAlbum?.album?.id) {
+                trackListState.scrollToItem(0)
+            }
             Row(
                 modifier = Modifier
                     .fillMaxSize()
@@ -8876,8 +8897,15 @@ private fun ExperienceMusicDetailContent(
                             }
                         },
                         onMoveDown = {
-                            runCatching { firstTrackFocus.requestFocus() }
+                            coroutineScope.launch {
+                                if (trackListState.firstVisibleItemIndex > 0 || trackListState.firstVisibleItemScrollOffset > 0) {
+                                    trackListState.scrollToItem(0)
+                                    withFrameNanos { }
+                                }
+                                runCatching { firstTrackFocus.requestFocus() }
+                            }
                         },
+                        onFocusChanged = { transportBandHasFocus = it },
                         modifier = Modifier.fillMaxWidth().widthIn(max = 720.dp).align(Alignment.CenterHorizontally),
                     )
                     selectedAlbum?.let { album ->
@@ -9122,7 +9150,7 @@ private fun MusicAlbumDetailsCopy(
                 ?: playarrString(PlayarrString.MusicOverviewFallback),
             color = colors.inkSoft,
             fontSize = 13.sp,
-            maxLines = if (isTelevision) 4 else 4,
+            maxLines = 4,
             overflow = TextOverflow.Ellipsis,
         )
     }
@@ -9177,6 +9205,7 @@ private fun MusicAlbumCoverFlow(
         albums.forEachIndexed { index, album ->
             val transform = musicCoverFlowTransform(index, selectedIndex, albums.size)
             if (transform.distance > 4) return@forEachIndexed
+            androidx.compose.runtime.key(album.album.id) {
             val isPlaying = isMusicAlbumPlaying(album.album.id, artistAlbumIds, transport)
             val animSpec = tween<Float>(durationMillis = if (isTelevision) 220 else 300, easing = PlayarrFocusEasing)
             val translationX by animateFloatAsState(
@@ -9308,6 +9337,7 @@ private fun MusicAlbumCoverFlow(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -9328,6 +9358,7 @@ private fun MusicInlineTransportBand(
     onDownloadAlbum: () -> Unit,
     onMoveUp: (() -> Unit)?,
     onMoveDown: (() -> Unit)?,
+    onFocusChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val active = artistTransportActive && transport != null
@@ -9345,6 +9376,7 @@ private fun MusicInlineTransportBand(
         color = colors.transportBackground,
         shape = RoundedCornerShape(14.dp),
         modifier = modifier
+            .onFocusChanged { onFocusChanged(it.hasFocus) }
             .border(1.dp, colors.transportBorder, RoundedCornerShape(14.dp)),
     ) {
         Column(
@@ -9369,9 +9401,10 @@ private fun MusicInlineTransportBand(
                             scrubValue = next
                         },
                         onValueChangeFinished = {
+                            val seekMs = resolveMusicScrubSeekMs(scrubbing, scrubValue, transport.durationMs)
                             scrubbing = false
-                            if (transport.durationMs > 0L) {
-                                transport.onSeekTo((scrubValue * transport.durationMs).toLong())
+                            if (seekMs != null) {
+                                transport.onSeekTo(seekMs)
                             }
                         },
                         colors = androidx.compose.material3.SliderDefaults.colors(
@@ -9383,6 +9416,9 @@ private fun MusicInlineTransportBand(
                             .weight(1f)
                             .focusRequester(scrubberFocusRequester)
                             .onPreviewKeyEvent { event ->
+                                if (event.type == KeyEventType.KeyUp) {
+                                    return@onPreviewKeyEvent event.key == Key.DirectionUp || event.key == Key.DirectionDown
+                                }
                                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                 when (event.key) {
                                     Key.DirectionUp -> {
@@ -9580,58 +9616,6 @@ private fun MusicTrackListHeader(
 
 /** Phone search: how far "Other sources" moves from its grid row, under the results or as the only section. */
 internal fun phoneSearchExtrasShift(hasResults: Boolean): Dp = if (hasResults) (-15).dp else 6.dp
-
-@Composable
-private fun MusicAlbumCard(
-    album: AlbumDetail,
-    artist: Work,
-    serverUrl: String,
-    accessToken: String?,
-    selected: Boolean,
-    isTelevision: Boolean,
-    focusRequester: FocusRequester? = null,
-    onSelect: () -> Unit,
-    onPlay: () -> Unit,
-) {
-    var focused by remember(album.album.id) { mutableStateOf(false) }
-    // A media card: shadow and a draw-only lift on the content inside the focus target, no ring and no scale.
-    Box(
-        Modifier
-            .width(if (isTelevision) 200.dp else 142.dp)
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { state -> focused = state.isFocused; if (state.isFocused) onSelect() }
-            .clickable(onClick = onPlay),
-    ) {
-    Column(
-        modifier = Modifier.fillMaxWidth().mediaCardLift(focused),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        WebShadowedBox(
-            shadows = if (focused) webCardFocusShadows else webCardRestShadows,
-            shape = RoundedCornerShape(12.dp),
-            focusGlow = focused,
-            modifier = Modifier.fillMaxWidth().aspectRatio(1f)
-                .then(if (selected) Modifier.border(2.dp, WebAccent, RoundedCornerShape(12.dp)) else Modifier),
-            innerModifier = Modifier.background(WebSurfaceStrong),
-        ) {
-            AuthenticatedAlbumArtwork(
-                artistWork = artist,
-                albumId = album.album.id,
-                serverUrl = serverUrl,
-                accessToken = accessToken,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Text(album.album.title, color = WebInk, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            album.album.releaseDate?.year?.toString() ?: album.album.albumType.name.replace('_', ' '),
-            color = WebInkMuted,
-            fontSize = 10.sp,
-            maxLines = 1,
-        )
-    }
-    }
-}
 
 @Composable
 private fun MusicTrackRow(

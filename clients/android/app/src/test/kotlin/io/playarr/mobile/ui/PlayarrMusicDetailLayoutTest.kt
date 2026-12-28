@@ -162,4 +162,26 @@ class PlayarrMusicDetailLayoutTest {
         assertEquals(1, resolveInitialFocusedAlbumIndex(listOf("album-1", "album-2"), "album-2"))
         assertEquals(0, resolveInitialFocusedAlbumIndex(listOf("album-1", "album-2"), "missing-album"))
     }
+
+    @Test
+    fun `scrubber seek ignores finish events unless user was actively scrubbing`() {
+        assertEquals(null, resolveMusicScrubSeekMs(scrubbing = false, scrubValue = 0f, durationMs = 180_000L))
+        assertEquals(null, resolveMusicScrubSeekMs(scrubbing = false, scrubValue = 0.5f, durationMs = 180_000L))
+        assertEquals(null, resolveMusicScrubSeekMs(scrubbing = true, scrubValue = 0.5f, durationMs = 0L))
+        assertEquals(0L, resolveMusicScrubSeekMs(scrubbing = true, scrubValue = -0.2f, durationMs = 100_000L))
+        assertEquals(50_000L, resolveMusicScrubSeekMs(scrubbing = true, scrubValue = 0.5f, durationMs = 100_000L))
+        assertEquals(100_000L, resolveMusicScrubSeekMs(scrubbing = true, scrubValue = 1.4f, durationMs = 100_000L))
+    }
+
+    @Test
+    fun `cover flow window handles 10 plus albums symmetrically when stepping`() {
+        val count = 12
+        val visibleAt4 = (0 until count).filter { musicCoverFlowTransform(it, selectedIndex = 4, count = count).distance <= 4 }
+        val visibleAt5 = (0 until count).filter { musicCoverFlowTransform(it, selectedIndex = 5, count = count).distance <= 4 }
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7, 8), visibleAt4)
+        assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8, 9), visibleAt5)
+        assertTrue(musicCoverFlowTransform(5, selectedIndex = 5, count = count).isSelected)
+        assertTrue(musicCoverFlowTransform(0, selectedIndex = 5, count = count).isDistant)
+        assertFalse(musicCoverFlowTransform(9, selectedIndex = 5, count = count).isDistant)
+    }
 }

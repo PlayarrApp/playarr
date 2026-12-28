@@ -194,6 +194,16 @@ internal fun resolveMusicDetailThemeColors(palette: PlayarrWebPalette): MusicDet
         visualiserScrimBottom = Color(0xAD080507),
     )
 
+/** Computes the seek position in milliseconds when a scrubber interaction finishes, or null if no scrub occurred. */
+internal fun resolveMusicScrubSeekMs(
+    scrubbing: Boolean,
+    scrubValue: Float,
+    durationMs: Long,
+): Long? {
+    if (!scrubbing || durationMs <= 0L) return null
+    return (scrubValue.coerceIn(0f, 1f) * durationMs).toLong()
+}
+
 /**
  * Resolves the initial album index that receives D-pad focus when the artist page opens,
  * matching web `data-tv-focus-default` on the selected album.
