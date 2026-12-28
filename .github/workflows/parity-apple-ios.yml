@@ -57,6 +57,10 @@ on:
         type: boolean
         default: false
 
+concurrency:
+  group: parity-apple-ios-${{ github.ref }}-${{ inputs.ref }}-${{ inputs.devices }}-${{ inputs.parts }}-${{ inputs.screens }}-${{ inputs.design }}-${{ inputs.design_only }}-${{ inputs.design_screens }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

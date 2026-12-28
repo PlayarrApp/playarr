@@ -85,6 +85,8 @@ jobs:
       WORK: ${{ github.workspace }}/harmony-wall-work
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Check capture script syntax
         run: python -m py_compile scripts/harmony-wall/capture.py
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -158,6 +160,8 @@ jobs:
       SDK_BUILD: "31" # the public SDK is 6.1.0.<build>; split so the env-data guard does not read it as an IPv4 address
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Check capture script syntax
         run: python -m py_compile scripts/harmony-wall/capture.py
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
