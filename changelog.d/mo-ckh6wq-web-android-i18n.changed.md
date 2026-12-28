@@ -1,1 +1,0 @@
-- Completed Thai (`th`) and `en-GB` localisation polish across `tv-web`, regenerated `harmony` and `xbox` string tables, added `html[lang^="th"]` Thai typography/wrapping rules, set full BCP 47 `document.documentElement.lang` and Android `PlayarrResolvedLanguage.localeTag` values, and strengthened i18n parity tests (`mo-ckh6wq`).

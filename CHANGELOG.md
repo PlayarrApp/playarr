@@ -1378,6 +1378,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Completed Thai (`th`) and `en-GB` localisation polish across `tv-web`, regenerated `harmony` and `xbox` string tables, added `html[lang^="th"]` Thai typography/wrapping rules, set full BCP 47 `document.documentElement.lang` and Android `PlayarrResolvedLanguage.localeTag` values, and strengthened i18n parity tests (`mo-ckh6wq`).
 - Match the Android phone and TV artist page layout to Playarr Web with a circular perspective album cover flow, details placed below the art on phone and beside it on TV, an inline transport band with playback controls and scrubbing, theme-aware dark and light colours, and initial D-pad focus on the selected album (0.10979, mo-tj24e4).
 - Kill the spawned download ffmpeg process and return `TranscodeError::NoCapacity` when suspension fails after preemption (for example on Windows) instead of letting it run without a permit (mo-pr6jzo, 17.10981).
 - Extend the parity workflow secret guard to reject `secrets[...]` lookups other than the VNC password form, with unit test coverage (mo-pr6jzo, 17.10981).
