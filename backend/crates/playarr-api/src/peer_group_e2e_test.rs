@@ -350,7 +350,7 @@ async fn two_peer_nodes_join_and_sync_over_the_real_wire_protocol() {
         // test waits for a second tick.
         StdDuration::from_secs(3600),
         3,
-        coordinator,
+        coordinator.clone(),
         state_b.app.peer_node_repo.clone(),
         state_b.app.user_repo.clone(),
         state_b.app.policy_repo.clone(),
@@ -417,4 +417,78 @@ async fn two_peer_nodes_join_and_sync_over_the_real_wire_protocol() {
         "a genuinely successful cycle must leave the peer marked Active, not Unreachable"
     );
     assert!(cursor.last_seen_at.is_some());
+
+    // ---- Delete propagation across a real incremental cursor ----
+    // Delete the user (and its policy) via node A's admin HTTP endpoint, then
+    // run a second real poller cycle from node B using its persisted cursor.
+    let delete_resp = reqwest::Client::new()
+        .delete(format!("{base_url_a}/api/v1/admin/users/{}", new_user.id))
+        .header("Authorization", bearer_header(&token_a))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(delete_resp.status(), StatusCode::NO_CONTENT);
+
+    let poller = PeerSyncPoller::new(
+        identity_b.peer_id,
+        node_a_peer_id.parse().unwrap(),
+        PeerClient::new(
+            reqwest::Client::new(),
+            PeerIdentity::from_seed_b64(identity_b.peer_id, identity_b.private_key.expose_secret())
+                .unwrap(),
+        ),
+        StdDuration::from_secs(3600),
+        3,
+        coordinator.clone(),
+        state_b.app.peer_node_repo.clone(),
+        state_b.app.user_repo.clone(),
+        state_b.app.policy_repo.clone(),
+        state_b.app.group_library_repo.clone(),
+        state_b.app.source_instance_repo.clone(),
+        state_b.app.user_invite_repo.clone(),
+        state_b.app.user_invite_request_repo.clone(),
+        state_b.app.work_repo.clone(),
+        Arc::new(SqlxPeerLeafAvailabilityRepo::new(state_b.pool.clone())),
+        state_b.app.routing_rule_repo.clone(),
+        Arc::new(SqlxPeerSyncStateRepo::new(state_b.pool.clone())),
+        Arc::new(SqlxSyncConflictLogRepo::new(state_b.pool.clone())),
+    );
+    let delete_poller_handle = tokio::spawn(poller.run());
+    tokio::time::timeout(StdDuration::from_secs(10), async {
+        loop {
+            let user = state_b.app.user_repo.find_by_id(new_user.id).await.unwrap();
+            let policy = state_b
+                .app
+                .policy_repo
+                .find_by_id(new_policy.id)
+                .await
+                .unwrap();
+            if user.is_none() && policy.is_none() {
+                return;
+            }
+            tokio::time::sleep(StdDuration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("node A's user and policy deletions must propagate to node B across its sync cursor");
+    delete_poller_handle.abort();
+
+    assert!(state_b
+        .app
+        .user_repo
+        .get_sync_metadata(new_user.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .deleted_at
+        .is_some());
+    assert!(state_b
+        .app
+        .policy_repo
+        .get_sync_metadata(new_policy.id)
+        .await
+        .unwrap()
+        .unwrap()
+        .deleted_at
+        .is_some());
 }

@@ -2107,17 +2107,16 @@ mod sync_endpoint_tests {
         assert_eq!(persisted.id, user.id);
         assert_eq!(persisted.username, user.username);
         assert_eq!(persisted.policy_id, user.policy_id);
-        assert_eq!(
+        assert!(
             state
                 .app
                 .peer_sync_state_repo
                 .get(peer_id, "accounts")
                 .await
                 .unwrap()
-                .unwrap()
-                .cursor
-                .as_deref(),
-            Some(server_time.as_str())
+                .and_then(|s| s.cursor)
+                .is_none(),
+            "inbound push must not advance the outbound pull cursor"
         );
     }
 

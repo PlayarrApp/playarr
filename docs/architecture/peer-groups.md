@@ -661,6 +661,34 @@ response was lost and retried is safe.
   require forging that peer's signature (§3.3, already infeasible without
   its private key), and even a legitimately-owned row's privilege fields
   cannot propagate through a third, uninvolved peer without review.
+- **Origin-only delete authority for `users` and `policies`.** Local
+  soft-deletes advance both `updated_at` (strictly past any existing
+  `updated_at`) and `deleted_at` so tombstones propagate across pull and
+  push sync cursors. Receiving peers only apply `deleted_at` when the
+  authenticated sending peer is the row's origin (`origin_peer_id` matches
+  both the incoming row and the recorded local origin). A `NULL` local
+  origin (such as a v0.3.0 upgraded row) is left unresolved rather than
+  silently claimed by the local node; remote privileged edits or deletes
+  against it are logged for admin review (`requires_admin_review = 1`) until
+  an admin explicitly assigns `origin_peer_id` via
+  `PUT /api/v1/admin/peer-groups/origin`. Authenticated origin tombstones
+  are final and apply regardless of a later local `updated_at` (with future
+  clock skew clamped to `now`), storing
+  `max(local.updated_at, clamped_incoming_updated_at)` so incremental
+  cursors stay monotonic, and updating only `deleted_at`, `updated_at`, and
+  the tombstone `username` on existing users without overwriting `policy_id`.
+  Non-origin peers cannot delete an existing account or policy, cannot
+  overwrite `username`, cannot resurrect a locally deleted row, and cannot
+  insert live users whose `username` contains `~deleted~`. When a peer
+  relays an unknown live policy with an explicit third-party
+  `origin_peer_id` (`claimed_origin != sender && claimed_origin != self`),
+  the receiver stores a privilege-stripped stub (all privileges `false`)
+  carrying `origin_peer_id = Some(claimed_origin)` and `updated_at = UNIX_EPOCH`
+  (and logs it for admin review) so dependent users satisfy the
+  `users.policy_id` FK immediately, the relay cannot subsequently claim or
+  tombstone the policy, and the real origin heals the stub when synced
+  directly. Non-origin delete attempts are skipped without merging fields or
+  advancing `updated_at` and log a conflict with `requires_admin_review = 1`.
 - **`UserInvite` double-redemption.** Two people redeem the same token
   against two different peers during a partition. Each peer enforces
   single-use locally at redemption time (no double account creation on one

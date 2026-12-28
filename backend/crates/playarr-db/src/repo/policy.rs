@@ -49,6 +49,35 @@ pub trait PolicyRepo: Send + Sync {
     /// set_origin_peer_id_if_unset`'s doc comment for the full rationale.
     async fn set_origin_peer_id_if_unset(&self, id: Uuid, peer_id: Uuid) -> Result<(), DbError>;
 
+    /// Atomically sets `origin_peer_id` on a row whose origin is still `NULL`,
+    /// returning `true` if this call claimed the row or `false` if the row
+    /// already had an `origin_peer_id` (or does not exist).
+    async fn assign_origin_peer_id_if_unset(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+    ) -> Result<bool, DbError>;
+
+    /// Resets `updated_at` to `UNIX_EPOCH` on a non-deleted row so the assigned
+    /// origin's current state applies cleanly on the next sync pass even when
+    /// its timestamp predates local edits. Locally deleted rows keep their
+    /// existing `updated_at` so an older live row from the origin cannot
+    /// resurrect them.
+    async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError>;
+
+    /// Atomically assigns `origin_peer_id` on a row whose origin is still
+    /// `NULL`, and when `reset_for_origin_resync` is `true`, conditionally
+    /// resets `updated_at` to `UNIX_EPOCH` (only when `deleted_at IS NULL`) and
+    /// clears the `(peer_id, "accounts")` pull cursor, all in a single database
+    /// transaction. Returns `true` if the row was claimed or `false` if it
+    /// already had an `origin_peer_id` (or does not exist).
+    async fn assign_origin_and_prepare_resync(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+        reset_for_origin_resync: bool,
+    ) -> Result<bool, DbError>;
+
     /// Reads `updated_at`/`origin_peer_id`/`deleted_at` for `id`, regardless
     /// of soft-delete state -- see `crate::repo::user::UserRepo::
     /// get_sync_metadata`'s doc comment for the full rationale, identical
@@ -239,9 +268,30 @@ impl PolicyRepo for SqlxPolicyRepo {
         // see `SqlxUserRepo::delete`'s doc comment for the full rationale,
         // including why `AND deleted_at IS NULL` keeps a double-delete
         // returning `NotFound` exactly like the hard delete this replaced.
-        let sql = "UPDATE policies SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL";
+        let existing = sqlx::query("SELECT updated_at, deleted_at FROM policies WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(row) = existing else {
+            return Err(DbError::NotFound);
+        };
+        let existing_deleted_at: Option<String> = row.try_get("deleted_at")?;
+        if existing_deleted_at.is_some() {
+            return Err(DbError::NotFound);
+        }
+        let existing_updated_at: Option<String> = row.try_get("updated_at")?;
+        let mut deleted_at_dt = chrono::Utc::now();
+        if let Some(raw) = existing_updated_at.as_deref() {
+            let prev = parse_datetime(raw)?;
+            if deleted_at_dt <= prev {
+                deleted_at_dt = prev + chrono::Duration::milliseconds(1);
+            }
+        }
+        let sql = "UPDATE policies SET updated_at = ?, deleted_at = ? WHERE id = ? AND deleted_at IS NULL";
+        let deleted_at = format_datetime(deleted_at_dt);
         let result = sqlx::query(sql)
-            .bind(format_datetime(chrono::Utc::now()))
+            .bind(&deleted_at)
+            .bind(&deleted_at)
             .bind(id.to_string())
             .execute(&self.pool)
             .await?;
@@ -262,13 +312,76 @@ impl PolicyRepo for SqlxPolicyRepo {
     }
 
     async fn set_origin_peer_id_if_unset(&self, id: Uuid, peer_id: Uuid) -> Result<(), DbError> {
+        let _ = self.assign_origin_peer_id_if_unset(id, peer_id).await?;
+        Ok(())
+    }
+
+    async fn assign_origin_peer_id_if_unset(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+    ) -> Result<bool, DbError> {
         let sql = "UPDATE policies SET origin_peer_id = ? WHERE id = ? AND origin_peer_id IS NULL";
-        sqlx::query(sql)
+        let result = sqlx::query(sql)
             .bind(peer_id.to_string())
             .bind(id.to_string())
             .execute(&self.pool)
             .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn reset_updated_at_for_resync(&self, id: Uuid) -> Result<(), DbError> {
+        let sql = "UPDATE policies SET updated_at = ? WHERE id = ? AND deleted_at IS NULL";
+        sqlx::query(sql)
+            .bind(format_datetime(DateTime::<Utc>::UNIX_EPOCH))
+            .bind(id.to_string())
+            .execute(&self.pool)
+            .await?;
         Ok(())
+    }
+
+    async fn assign_origin_and_prepare_resync(
+        &self,
+        id: Uuid,
+        peer_id: Uuid,
+        reset_for_origin_resync: bool,
+    ) -> Result<bool, DbError> {
+        let mut tx = self.pool.begin().await?;
+        let assign_sql =
+            "UPDATE policies SET origin_peer_id = ? WHERE id = ? AND origin_peer_id IS NULL";
+        let result = sqlx::query(assign_sql)
+            .bind(peer_id.to_string())
+            .bind(id.to_string())
+            .execute(&mut *tx)
+            .await?;
+        if result.rows_affected() == 0 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        if reset_for_origin_resync {
+            let reset_sql =
+                "UPDATE policies SET updated_at = ? WHERE id = ? AND deleted_at IS NULL";
+            sqlx::query(reset_sql)
+                .bind(format_datetime(DateTime::<Utc>::UNIX_EPOCH))
+                .bind(id.to_string())
+                .execute(&mut *tx)
+                .await?;
+
+            let cursor_sql =
+                "INSERT INTO peer_sync_state (peer_node_id, entity, cursor, last_synced_at) \
+                 VALUES (?, ?, ?, ?) \
+                 ON CONFLICT (peer_node_id, entity) DO UPDATE SET \
+                 cursor = excluded.cursor, last_synced_at = excluded.last_synced_at";
+            sqlx::query(cursor_sql)
+                .bind(peer_id.to_string())
+                .bind("accounts")
+                .bind(Option::<String>::None)
+                .bind(Some(format_datetime(Utc::now())))
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn get_sync_metadata(&self, id: Uuid) -> Result<Option<SyncMetadata>, DbError> {
@@ -843,5 +956,31 @@ mod tests {
         let rows = repo.list_updated_since(None).await.unwrap();
         let position = |id: Uuid| rows.iter().position(|(policy, _)| policy.id == id).unwrap();
         assert!(position(older.id) < position(newer.id));
+    }
+
+    #[tokio::test]
+    async fn delete_advances_updated_at_so_tombstone_propagates_since_cursor() {
+        let pool = test_sqlite_pool().await;
+        let repo = SqlxPolicyRepo::new(pool);
+        let policy = sample_policy("Cursor Delete Policy");
+        let before_delete = Utc::now().trunc_subsecs(3) - chrono::Duration::minutes(5);
+        repo.apply_synced(
+            &policy,
+            SyncMetadata {
+                updated_at: before_delete,
+                origin_peer_id: None,
+                deleted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        repo.delete(policy.id).await.unwrap();
+
+        let rows = repo.list_updated_since(Some(before_delete)).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.id, policy.id);
+        assert!(rows[0].1.deleted_at.is_some());
+        assert!(rows[0].1.updated_at > before_delete);
     }
 }

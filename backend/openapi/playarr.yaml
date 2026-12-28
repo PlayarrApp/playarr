@@ -633,6 +633,73 @@ paths:
           description: This node has already founded or joined a peer group
       security:
       - bearer_auth: []
+  /api/v1/admin/peer-groups/conflicts:
+    get:
+      tags:
+      - peer-groups
+      summary: Lists peer-sync conflicts that require admin review, newest first.
+      operationId: list_sync_conflicts_handler
+      parameters:
+      - name: limit
+        in: query
+        description: Maximum number of conflict entries to return (default 50, max 200).
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+      - name: offset
+        in: query
+        description: Number of conflict entries to skip (default 0).
+        required: false
+        schema:
+          type:
+          - integer
+          - 'null'
+          format: int32
+          minimum: 0
+      responses:
+        '200':
+          description: Sync conflicts requiring admin review
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SyncConflictEntry'
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Caller is authenticated but not an admin
+      security:
+      - bearer_auth: []
+  /api/v1/admin/peer-groups/conflicts/{id}/review:
+    post:
+      tags:
+      - peer-groups
+      summary: Marks a `sync_conflict_log` entry as reviewed.
+      operationId: mark_sync_conflict_reviewed_handler
+      parameters:
+      - name: id
+        in: path
+        description: Sync conflict log entry id
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '204':
+          description: Conflict marked as reviewed
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Caller is authenticated but not an admin
+        '404':
+          description: No sync conflict log entry with this id
+      security:
+      - bearer_auth: []
   /api/v1/admin/peer-groups/join:
     post:
       tags:
@@ -703,6 +770,40 @@ paths:
           description: Caller is authenticated but not an admin
         '409':
           description: This node has not founded or joined a peer group yet
+      security:
+      - bearer_auth: []
+  /api/v1/admin/peer-groups/origin:
+    put:
+      tags:
+      - peer-groups
+      summary: |-
+        Assigns `origin_peer_id` on a `user` or `policy` row whose origin is still
+        `NULL` (unresolved, such as rows synced prior to v0.3.1). Rejects rows that
+        already have an assigned origin with `409 Conflict`.
+      operationId: assign_sync_origin_handler
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignSyncOriginRequest'
+        required: true
+      responses:
+        '200':
+          description: Origin peer assigned on the unresolved row
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignSyncOriginResponse'
+        '400':
+          description: Requested origin_peer_id is not a known active peer node
+        '401':
+          description: Missing or invalid access token
+        '403':
+          description: Caller is authenticated but not an admin
+        '404':
+          description: No user or policy row with this entity_id
+        '409':
+          description: Row already has an assigned origin_peer_id
       security:
       - bearer_auth: []
   /api/v1/admin/peer-groups/self:
@@ -9139,6 +9240,38 @@ components:
           items:
             type: string
           description: Narrow the granted scopes to a subset of those requested.
+    AssignSyncOriginRequest:
+      type: object
+      description: Request body for [`assign_sync_origin_handler`].
+      required:
+      - entity_type
+      - entity_id
+      - origin_peer_id
+      properties:
+        entity_id:
+          type: string
+          format: uuid
+        entity_type:
+          $ref: '#/components/schemas/SyncOriginEntityType'
+        origin_peer_id:
+          type: string
+          format: uuid
+    AssignSyncOriginResponse:
+      type: object
+      description: Response body for [`assign_sync_origin_handler`].
+      required:
+      - entity_type
+      - entity_id
+      - origin_peer_id
+      properties:
+        entity_id:
+          type: string
+          format: uuid
+        entity_type:
+          $ref: '#/components/schemas/SyncOriginEntityType'
+        origin_peer_id:
+          type: string
+          format: uuid
     Availability:
       type: string
       description: |-
@@ -16218,6 +16351,48 @@ components:
         properties:
           other:
             type: string
+    SyncConflictEntry:
+      type: object
+      description: Wire shape of a `sync_conflict_log` entry requiring admin review.
+      required:
+      - id
+      - entity_type
+      - entity_id
+      - winning_peer_id
+      - losing_peer_id
+      - losing_value_json
+      - detected_at
+      - requires_admin_review
+      properties:
+        detected_at:
+          type: string
+          format: date-time
+        entity_id:
+          type: string
+          format: uuid
+        entity_type:
+          type: string
+        id:
+          type: string
+          format: uuid
+        losing_peer_id:
+          type: string
+          format: uuid
+        losing_value_json:
+          type: string
+        requires_admin_review:
+          type: boolean
+        winning_peer_id:
+          type: string
+          format: uuid
+    SyncOriginEntityType:
+      type: string
+      description: |-
+        Entity kind whose unset (`NULL`) `origin_peer_id` may be explicitly assigned
+        by an admin (for example after upgrading from v0.3.0).
+      enum:
+      - user
+      - policy
     SystemSettings:
       type: object
       description: Singleton system configuration stored in the database.

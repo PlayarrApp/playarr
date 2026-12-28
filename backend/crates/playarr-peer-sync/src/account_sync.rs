@@ -11,6 +11,21 @@
 //! `device_allow`/`access_schedule`) behind an `origin_peer_id` match -- see
 //! [`resolve_policy`]'s doc comment.
 //!
+//! **Deletion authority (origin-only)**: only a row's origin peer (where the
+//! authenticated sender matches both `incoming.origin_peer_id` and the local
+//! `origin_peer_id`; `NULL` local origin is unresolved and requires explicit
+//! admin origin assignment before any remote privileged write or delete can
+//! apply) may set or clear `deleted_at` for a `user` or `policy` across the
+//! group. Authenticated origin tombstones are final and apply regardless of a
+//! later local `updated_at` (or future clock skew, which is clamped to `now`),
+//! keeping `updated_at = max(local.updated_at, clamped_incoming_updated_at)`
+//! and preserving local `policy_id` on user tombstones. Non-origin delete
+//! attempts are skipped without merging fields or advancing `updated_at` and
+//! logged for admin review. Relayed unknown live policies with an explicit
+//! third-party `origin_peer_id` are stored as privilege-stripped stubs carrying
+//! that `origin_peer_id` so dependent users satisfy the `users.policy_id` FK
+//! and the real origin heals the policy when synced directly.
+//!
 //! **`user_invites`/`user_invite_requests` are not plain LWW** (§2.5,
 //! Phase 4) -- `sync_invites` below applies `UserInviteRepo::upsert`/
 //! `UserInviteRequestRepo::upsert`, neither of which compares `updated_at`
@@ -171,22 +186,24 @@ fn is_future_skewed(incoming_updated_at: DateTime<Utc>, now: DateTime<Utc>) -> b
     incoming_updated_at > now + chrono::Duration::seconds(MAX_SYNC_CLOCK_SKEW_SECS)
 }
 
-/// What to do with one incoming `User` row. `password_hash`, `disabled`, and
-/// `policy_id` are privilege-bearing and only auto-apply when the row's
-/// `origin_peer_id` matches the authenticated sending peer (`peer_node_id`)
-/// and any already-recorded local origin.
+/// What to do with one incoming `User` row. `username`, `password_hash`,
+/// `disabled`, and `policy_id` are privilege-bearing and only auto-apply when
+/// the row's `origin_peer_id` matches the authenticated sending peer
+/// (`peer_node_id`) and the recorded local origin (with `NULL` local origin
+/// treated as owned by this node).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserResolution {
     /// No local row exists yet and the authenticated sender is the origin --
     /// apply unconditionally, nothing to log.
     Insert,
-    /// A local row exists, the incoming write is strictly newer, and the
+    /// A local row exists, the incoming write is strictly newer (or an
+    /// authenticated origin tombstone overriding a live row), and the
     /// authenticated sender is the origin -- apply the whole row.
     ApplyWhole,
     /// A local row exists and the incoming write is strictly newer, but the
     /// authenticated sender is not the row's origin -- apply non-privileged
-    /// fields only, keep `password_hash`/`disabled`/`policy_id` and local
-    /// `origin_peer_id`, and log for admin review.
+    /// fields only, keep `username`/`password_hash`/`disabled`/`policy_id`
+    /// and local `origin_peer_id`, and log for admin review.
     ApplyNonPrivilegedOnly,
     /// A local row exists and is at least as new -- the incoming write
     /// loses; log it (`requires_admin_review = false`), do not apply.
@@ -200,12 +217,10 @@ pub fn resolve_user(
     local: Option<SyncMetadata>,
     incoming_updated_at: DateTime<Utc>,
     incoming_origin_peer_id: Option<Uuid>,
+    incoming_deleted_at: Option<DateTime<Utc>>,
     authenticated_peer_id: Uuid,
     now: DateTime<Utc>,
 ) -> UserResolution {
-    if is_future_skewed(incoming_updated_at, now) {
-        return UserResolution::RejectForReview;
-    }
     // Direct-origin rows from a peer whose local DB still has `origin_peer_id = NULL`
     // (for example pre-group or directly seeded rows) default to the authenticated
     // sender; any explicit claim of a *different* peer is relayed or spoofed and
@@ -213,20 +228,34 @@ pub fn resolve_user(
     let authenticated_origin =
         incoming_origin_peer_id.unwrap_or(authenticated_peer_id) == authenticated_peer_id;
     let Some(local_meta) = local else {
-        return if authenticated_origin {
+        if is_future_skewed(incoming_updated_at, now) {
+            return UserResolution::RejectForReview;
+        }
+        return if authenticated_origin && incoming_deleted_at.is_none() {
             UserResolution::Insert
         } else {
             UserResolution::RejectForReview
         };
     };
+    // NULL local origin is unresolved (e.g. a v0.3.0 upgraded row whose true
+    // origin has not yet been assigned by an admin): never let a remote peer
+    // auto-claim or delete it.
+    let origin_ok = authenticated_origin
+        && match local_meta.origin_peer_id {
+            None => false,
+            Some(local_origin) => local_origin == authenticated_peer_id,
+        };
+    // Authenticated origin tombstones are final and apply even under clock skew
+    // (the caller clamps future timestamps to `now`).
+    if origin_ok && incoming_deleted_at.is_some() && local_meta.deleted_at.is_none() {
+        return UserResolution::ApplyWhole;
+    }
+    if is_future_skewed(incoming_updated_at, now) {
+        return UserResolution::RejectForReview;
+    }
     if incoming_updated_at <= local_meta.updated_at {
         return UserResolution::Reject;
     }
-    let origin_ok = authenticated_origin
-        && match local_meta.origin_peer_id {
-            None => true,
-            Some(local_origin) => local_origin == authenticated_peer_id,
-        };
     if origin_ok {
         UserResolution::ApplyWhole
     } else {
@@ -235,12 +264,13 @@ pub fn resolve_user(
 }
 
 /// Builds the merged `User` for [`UserResolution::ApplyNonPrivilegedOnly`]:
-/// security-critical fields (`password_hash`, `disabled`, `policy_id`) stay
-/// `local`'s; non-privileged profile fields take `incoming`'s values.
+/// security-critical fields (`username`, `password_hash`, `disabled`,
+/// `policy_id`) stay `local`'s; non-privileged profile fields take
+/// `incoming`'s values.
 pub fn merge_non_privileged_user_fields(local: &User, incoming: &User) -> User {
     User {
         id: local.id,
-        username: incoming.username.clone(),
+        username: local.username.clone(),
         display_name: incoming.display_name.clone(),
         email: incoming.email.clone(),
         password_hash: local.password_hash.clone(),
@@ -258,12 +288,15 @@ pub enum PolicyResolution {
     /// No local row exists yet and the authenticated sender is the origin --
     /// apply the whole incoming row.
     Insert,
-    /// No local row exists yet, but the row was relayed through a non-origin
-    /// peer -- insert with all privileged fields stripped and log for admin
-    /// review (`requires_admin_review = true`).
-    InsertNonPrivilegedOnly,
-    /// Incoming is newer, and the authenticated sender is the row's origin --
-    /// apply the whole row.
+    /// No local row exists yet and the row is a live policy relayed by a
+    /// non-origin peer claiming a distinct third peer as origin -- insert a
+    /// privilege-stripped stub with `origin_peer_id = Some(claimed_origin)` so
+    /// dependent users satisfy `users.policy_id` FK constraints and the real
+    /// origin heals the policy when synced directly.
+    InsertRelayedStub,
+    /// Incoming is newer (or an authenticated origin tombstone overriding a
+    /// live row), and the authenticated sender is the row's origin -- apply
+    /// the whole row.
     ApplyWhole,
     /// Incoming is newer, but the authenticated sender is not the row's
     /// origin -- apply only the non-privileged fields (see
@@ -275,8 +308,8 @@ pub enum PolicyResolution {
     /// entirely; log it (`requires_admin_review = false`, plain LWW), do
     /// not apply.
     Reject,
-    /// Rejected due to future clock skew -- do not apply; log with
-    /// `requires_admin_review = true`.
+    /// Rejected due to future clock skew or unauthenticated relayed insert --
+    /// do not apply; log with `requires_admin_review = true`.
     RejectForReview,
 }
 
@@ -284,12 +317,11 @@ pub fn resolve_policy(
     local: Option<SyncMetadata>,
     incoming_updated_at: DateTime<Utc>,
     incoming_origin_peer_id: Option<Uuid>,
+    incoming_deleted_at: Option<DateTime<Utc>>,
     authenticated_peer_id: Uuid,
+    self_peer_id: Uuid,
     now: DateTime<Utc>,
 ) -> PolicyResolution {
-    if is_future_skewed(incoming_updated_at, now) {
-        return PolicyResolution::RejectForReview;
-    }
     // Direct-origin rows from a peer whose local DB still has `origin_peer_id = NULL`
     // (for example pre-group or directly seeded rows) default to the authenticated
     // sender; any explicit claim of a *different* peer is relayed or spoofed and
@@ -297,20 +329,41 @@ pub fn resolve_policy(
     let authenticated_origin =
         incoming_origin_peer_id.unwrap_or(authenticated_peer_id) == authenticated_peer_id;
     let Some(local_meta) = local else {
-        return if authenticated_origin {
-            PolicyResolution::Insert
-        } else {
-            PolicyResolution::InsertNonPrivilegedOnly
-        };
+        if is_future_skewed(incoming_updated_at, now) {
+            return PolicyResolution::RejectForReview;
+        }
+        if incoming_deleted_at.is_some() {
+            return PolicyResolution::RejectForReview;
+        }
+        if authenticated_origin {
+            return PolicyResolution::Insert;
+        }
+        if let Some(claimed_origin) = incoming_origin_peer_id {
+            if claimed_origin != authenticated_peer_id && claimed_origin != self_peer_id {
+                return PolicyResolution::InsertRelayedStub;
+            }
+        }
+        return PolicyResolution::RejectForReview;
     };
+    // NULL local origin is unresolved (e.g. a v0.3.0 upgraded row whose true
+    // origin has not yet been assigned by an admin): never let a remote peer
+    // auto-claim or delete it.
+    let origin_ok = authenticated_origin
+        && match local_meta.origin_peer_id {
+            None => false,
+            Some(local_origin) => local_origin == authenticated_peer_id,
+        };
+    // Authenticated origin tombstones are final and apply even under clock skew
+    // (the caller clamps future timestamps to `now`).
+    if origin_ok && incoming_deleted_at.is_some() && local_meta.deleted_at.is_none() {
+        return PolicyResolution::ApplyWhole;
+    }
+    if is_future_skewed(incoming_updated_at, now) {
+        return PolicyResolution::RejectForReview;
+    }
     if incoming_updated_at <= local_meta.updated_at {
         return PolicyResolution::Reject;
     }
-    let origin_ok = authenticated_origin
-        && match local_meta.origin_peer_id {
-            None => true,
-            Some(local_origin) => local_origin == authenticated_peer_id,
-        };
     if origin_ok {
         PolicyResolution::ApplyWhole
     } else {
@@ -442,7 +495,7 @@ fn conflict_log(
         entity_id,
         winning_peer_id,
         losing_peer_id,
-        losing_value_json,
+        losing_value_json: playarr_db::redact_conflict_json(&losing_value_json),
         detected_at: Utc::now(),
         requires_admin_review,
     }
@@ -493,11 +546,16 @@ pub async fn sync_accounts(
         policy_repo,
         sync_state_repo,
         conflict_log_repo,
+        true,
     )
     .await
 }
 
 /// Applies an accounts page delivered by either pull or push transport.
+///
+/// Only pull callers pass `advance_pull_cursor = true`; pushes pass `false` so
+/// a routine push cannot advance or overwrite the `(peer_node_id, "accounts")`
+/// pull cursor (for example, cancelling an in-flight `PUT /origin` full re-pull).
 #[allow(clippy::too_many_arguments)]
 pub async fn apply_accounts_response(
     response: AccountsResponse,
@@ -507,6 +565,7 @@ pub async fn apply_accounts_response(
     policy_repo: &Arc<dyn PolicyRepo>,
     sync_state_repo: &Arc<dyn playarr_db::PeerSyncStateRepo>,
     conflict_log_repo: &Arc<dyn SyncConflictLogRepo>,
+    advance_pull_cursor: bool,
 ) -> Result<AccountsSyncOutcome, AccountSyncError> {
     const ENTITY: &str = "accounts";
     let mut outcome = AccountsSyncOutcome::default();
@@ -533,15 +592,26 @@ pub async fn apply_accounts_response(
             local_meta,
             row.updated_at,
             row.origin_peer_id,
+            row.deleted_at,
             peer_node_id,
+            self_peer_id,
             now,
         ) {
             PolicyResolution::Insert | PolicyResolution::ApplyWhole => {
+                let effective_updated_at = if is_future_skewed(row.updated_at, now) {
+                    now
+                } else {
+                    row.updated_at
+                };
+                let stored_updated_at = match (local_meta, row.deleted_at) {
+                    (Some(meta), Some(_)) => meta.updated_at.max(effective_updated_at),
+                    _ => effective_updated_at,
+                };
                 let apply_result = policy_repo
                     .apply_synced(
                         &row.policy,
                         SyncMetadata {
-                            updated_at: row.updated_at,
+                            updated_at: stored_updated_at,
                             origin_peer_id: Some(peer_node_id),
                             deleted_at: row.deleted_at,
                         },
@@ -565,15 +635,22 @@ pub async fn apply_accounts_response(
                     Err(err) => return Err(err.into()),
                 }
             }
-            PolicyResolution::InsertNonPrivilegedOnly => {
+            PolicyResolution::InsertRelayedStub => {
+                let claimed_origin = row
+                    .origin_peer_id
+                    .expect("InsertRelayedStub requires an explicit third-party origin_peer_id");
                 let stripped = strip_privileged_policy_fields(&row.policy);
+                // Store `UNIX_EPOCH` as `updated_at` so when the real origin peer
+                // later delivers this policy (even with the same `updated_at` the
+                // relay carried), the origin's write is strictly newer and heals
+                // the stripped stub.
                 let apply_result = policy_repo
                     .apply_synced(
                         &stripped,
                         SyncMetadata {
-                            updated_at: row.updated_at,
-                            origin_peer_id: None,
-                            deleted_at: row.deleted_at,
+                            updated_at: DateTime::<Utc>::UNIX_EPOCH,
+                            origin_peer_id: Some(claimed_origin),
+                            deleted_at: None,
                         },
                     )
                     .await;
@@ -584,7 +661,7 @@ pub async fn apply_accounts_response(
                             .create(&conflict_log(
                                 "policy",
                                 row.policy.id,
-                                self_peer_id,
+                                claimed_origin,
                                 peer_node_id,
                                 serde_json::to_string(row)?,
                                 true,
@@ -598,7 +675,7 @@ pub async fn apply_accounts_response(
                             &mut outcome,
                             "policy",
                             row.policy.id,
-                            self_peer_id,
+                            claimed_origin,
                             peer_node_id,
                             row,
                             &err,
@@ -611,6 +688,22 @@ pub async fn apply_accounts_response(
             PolicyResolution::ApplyNonPrivilegedOnly => {
                 let local_meta =
                     local_meta.expect("this arm only returned when a local row exists");
+                if row.deleted_at.is_some() {
+                    // Non-origin delete attempt: skip entirely without merging
+                    // fields or advancing `updated_at`, and log for admin review.
+                    conflict_log_repo
+                        .create(&conflict_log(
+                            "policy",
+                            row.policy.id,
+                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                            peer_node_id,
+                            serde_json::to_string(row)?,
+                            true,
+                        ))
+                        .await?;
+                    outcome.conflicts_logged += 1;
+                    continue;
+                }
                 let Some(local_policy) = policy_repo.find_by_id(row.policy.id).await? else {
                     // Soft-deleted here: only the origin may bring it back.
                     conflict_log_repo
@@ -627,15 +720,24 @@ pub async fn apply_accounts_response(
                     continue;
                 };
                 let merged = merge_non_privileged_policy_fields(&local_policy, &row.policy);
+                // Keep `UNIX_EPOCH` on an unhealed relayed stub or repaired row so
+                // repeated non-origin relay deliveries cannot advance `updated_at`
+                // and block the real origin's authoritative row at the same timestamp.
+                let stored_updated_at = if local_meta.updated_at == DateTime::<Utc>::UNIX_EPOCH {
+                    DateTime::<Utc>::UNIX_EPOCH
+                } else {
+                    row.updated_at
+                };
                 let apply_result = policy_repo
                     .apply_synced(
                         &merged,
                         SyncMetadata {
-                            updated_at: row.updated_at,
-                            // Privileged fields didn't move -- the local
-                            // origin claim is unchanged.
+                            updated_at: stored_updated_at,
+                            // Privileged fields didn't move -- keep the local
+                            // origin claim (including unresolved `None`) and
+                            // deletion state unchanged.
                             origin_peer_id: local_meta.origin_peer_id,
-                            deleted_at: row.deleted_at,
+                            deleted_at: local_meta.deleted_at,
                         },
                     )
                     .await;
@@ -708,24 +810,65 @@ pub async fn apply_accounts_response(
 
     for row in &response.users {
         let local_meta = user_repo.get_sync_metadata(row.user.id).await?;
+        if row.deleted_at.is_none() && row.user.username.contains(playarr_db::repo::TOMBSTONE_MARK)
+        {
+            conflict_log_repo
+                .create(&conflict_log(
+                    "user",
+                    row.user.id,
+                    local_meta
+                        .and_then(|m| m.origin_peer_id)
+                        .unwrap_or(self_peer_id),
+                    peer_node_id,
+                    serde_json::to_string(row)?,
+                    true,
+                ))
+                .await?;
+            outcome.conflicts_logged += 1;
+            continue;
+        }
         match resolve_user(
             local_meta,
             row.updated_at,
             row.origin_peer_id,
+            row.deleted_at,
             peer_node_id,
             now,
         ) {
             UserResolution::Insert | UserResolution::ApplyWhole => {
-                let apply_result = user_repo
-                    .apply_synced(
-                        &row.user,
-                        SyncMetadata {
-                            updated_at: row.updated_at,
-                            origin_peer_id: Some(peer_node_id),
-                            deleted_at: row.deleted_at,
-                        },
-                    )
-                    .await;
+                let effective_updated_at = if is_future_skewed(row.updated_at, now) {
+                    now
+                } else {
+                    row.updated_at
+                };
+                let stored_updated_at = match (local_meta, row.deleted_at) {
+                    (Some(meta), Some(_)) => meta.updated_at.max(effective_updated_at),
+                    _ => effective_updated_at,
+                };
+                let apply_result = match (local_meta, row.deleted_at) {
+                    (Some(_), Some(deleted_at)) => {
+                        user_repo
+                            .apply_synced_tombstone(
+                                row.user.id,
+                                &row.user.username,
+                                stored_updated_at,
+                                deleted_at,
+                            )
+                            .await
+                    }
+                    _ => {
+                        user_repo
+                            .apply_synced(
+                                &row.user,
+                                SyncMetadata {
+                                    updated_at: stored_updated_at,
+                                    origin_peer_id: Some(peer_node_id),
+                                    deleted_at: row.deleted_at,
+                                },
+                            )
+                            .await
+                    }
+                };
                 match apply_result {
                     Ok(()) => outcome.users_applied += 1,
                     Err(err) if err.is_constraint_violation() => {
@@ -753,6 +896,23 @@ pub async fn apply_accounts_response(
             UserResolution::ApplyNonPrivilegedOnly => {
                 let local_meta =
                     local_meta.expect("this arm only returned when a local row exists");
+                if row.deleted_at.is_some() {
+                    // Non-origin delete attempt: skip entirely without merging
+                    // fields (including `username`) or advancing `updated_at`,
+                    // and log for admin review.
+                    conflict_log_repo
+                        .create(&conflict_log(
+                            "user",
+                            row.user.id,
+                            local_meta.origin_peer_id.unwrap_or(self_peer_id),
+                            peer_node_id,
+                            serde_json::to_string(row)?,
+                            true,
+                        ))
+                        .await?;
+                    outcome.conflicts_logged += 1;
+                    continue;
+                }
                 let Some(local_user) = user_repo.find_by_id(row.user.id).await? else {
                     // Soft-deleted here: only the origin may bring it back.
                     conflict_log_repo
@@ -769,15 +929,24 @@ pub async fn apply_accounts_response(
                     continue;
                 };
                 let merged = merge_non_privileged_user_fields(&local_user, &row.user);
+                // Keep `UNIX_EPOCH` on a repaired row awaiting authoritative resync
+                // from its assigned origin so non-origin deliveries cannot advance
+                // `updated_at` and block the real origin's current state.
+                let stored_updated_at = if local_meta.updated_at == DateTime::<Utc>::UNIX_EPOCH {
+                    DateTime::<Utc>::UNIX_EPOCH
+                } else {
+                    row.updated_at
+                };
                 let apply_result = user_repo
                     .apply_synced(
                         &merged,
                         SyncMetadata {
-                            updated_at: row.updated_at,
-                            // Privileged fields didn't move -- the local
-                            // origin claim is unchanged.
+                            updated_at: stored_updated_at,
+                            // Privileged fields didn't move -- keep the local
+                            // origin claim (including unresolved `None`) and
+                            // deletion state unchanged.
                             origin_peer_id: local_meta.origin_peer_id,
-                            deleted_at: row.deleted_at,
+                            deleted_at: local_meta.deleted_at,
                         },
                     )
                     .await;
@@ -844,14 +1013,16 @@ pub async fn apply_accounts_response(
         }
     }
 
-    sync_state_repo
-        .upsert(&playarr_db::PeerSyncState {
-            peer_node_id,
-            entity: ENTITY.to_string(),
-            cursor: Some(response.server_time),
-            last_synced_at: Some(Utc::now()),
-        })
-        .await?;
+    if advance_pull_cursor {
+        sync_state_repo
+            .upsert(&playarr_db::PeerSyncState {
+                peer_node_id,
+                entity: ENTITY.to_string(),
+                cursor: Some(response.server_time),
+                last_synced_at: Some(Utc::now()),
+            })
+            .await?;
+    }
 
     Ok(outcome)
 }
@@ -1139,7 +1310,7 @@ mod tests {
         let now = Utc::now();
         let peer = Uuid::new_v4();
         assert_eq!(
-            resolve_user(None, now, Some(peer), peer, now),
+            resolve_user(None, now, Some(peer), None, peer, now),
             UserResolution::Insert
         );
     }
@@ -1149,7 +1320,7 @@ mod tests {
         let now = Utc::now();
         let peer = Uuid::new_v4();
         assert_eq!(
-            resolve_user(None, now, None, peer, now),
+            resolve_user(None, now, None, None, peer, now),
             UserResolution::Insert
         );
     }
@@ -1160,7 +1331,7 @@ mod tests {
         let peer_a = Uuid::new_v4();
         let peer_b = Uuid::new_v4();
         assert_eq!(
-            resolve_user(None, now, Some(peer_a), peer_b, now),
+            resolve_user(None, now, Some(peer_a), None, peer_b, now),
             UserResolution::RejectForReview
         );
     }
@@ -1171,12 +1342,27 @@ mod tests {
         let peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now - Duration::minutes(5),
+            origin_peer_id: Some(peer),
+            deleted_at: None,
+        };
+        assert_eq!(
+            resolve_user(Some(local), now, Some(peer), None, peer, now),
+            UserResolution::ApplyWhole
+        );
+    }
+
+    #[test]
+    fn resolve_user_gates_null_local_origin_as_owned_by_self() {
+        let now = Utc::now();
+        let peer = Uuid::new_v4();
+        let local = SyncMetadata {
+            updated_at: now - Duration::minutes(5),
             origin_peer_id: None,
             deleted_at: None,
         };
         assert_eq!(
-            resolve_user(Some(local), now, Some(peer), peer, now),
-            UserResolution::ApplyWhole
+            resolve_user(Some(local), now, Some(peer), Some(now), peer, now),
+            UserResolution::ApplyNonPrivilegedOnly
         );
     }
 
@@ -1192,12 +1378,12 @@ mod tests {
         };
         // Peer B claims peer A's origin_peer_id: must NOT apply password_hash/disabled.
         assert_eq!(
-            resolve_user(Some(local), now, Some(peer_a), peer_b, now),
+            resolve_user(Some(local), now, Some(peer_a), None, peer_b, now),
             UserResolution::ApplyNonPrivilegedOnly
         );
         // Peer B omits origin_peer_id (`None`): still must NOT bypass peer A's origin binding.
         assert_eq!(
-            resolve_user(Some(local), now, None, peer_b, now),
+            resolve_user(Some(local), now, None, None, peer_b, now),
             UserResolution::ApplyNonPrivilegedOnly
         );
     }
@@ -1208,11 +1394,11 @@ mod tests {
         let peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now,
-            origin_peer_id: None,
+            origin_peer_id: Some(peer),
             deleted_at: None,
         };
         assert_eq!(
-            resolve_user(Some(local), now, Some(peer), peer, now),
+            resolve_user(Some(local), now, Some(peer), None, peer, now),
             UserResolution::Reject
         );
         assert_eq!(
@@ -1220,6 +1406,7 @@ mod tests {
                 Some(local),
                 now - Duration::seconds(1),
                 Some(peer),
+                None,
                 peer,
                 now
             ),
@@ -1233,7 +1420,7 @@ mod tests {
         let peer = Uuid::new_v4();
         let far_future = now + Duration::seconds(MAX_SYNC_CLOCK_SKEW_SECS + 60);
         assert_eq!(
-            resolve_user(None, far_future, Some(peer), peer, now),
+            resolve_user(None, far_future, Some(peer), None, peer, now),
             UserResolution::RejectForReview
         );
     }
@@ -1244,8 +1431,9 @@ mod tests {
     fn resolve_policy_inserts_when_no_local_row_exists_and_sender_is_origin() {
         let now = Utc::now();
         let peer = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         assert_eq!(
-            resolve_policy(None, now, Some(peer), peer, now),
+            resolve_policy(None, now, Some(peer), None, peer, self_peer, now),
             PolicyResolution::Insert
         );
     }
@@ -1254,20 +1442,31 @@ mod tests {
     fn resolve_policy_inserts_when_no_local_row_exists_and_origin_is_unset_direct_from_sender() {
         let now = Utc::now();
         let peer = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         assert_eq!(
-            resolve_policy(None, now, None, peer, now),
+            resolve_policy(None, now, None, None, peer, self_peer, now),
             PolicyResolution::Insert
         );
     }
 
     #[test]
-    fn resolve_policy_strips_privileges_on_relayed_insert() {
+    fn resolve_policy_inserts_stripped_stub_for_relayed_live_third_party_policy() {
         let now = Utc::now();
         let peer_a = Uuid::new_v4();
         let peer_b = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         assert_eq!(
-            resolve_policy(None, now, Some(peer_a), peer_b, now),
-            PolicyResolution::InsertNonPrivilegedOnly
+            resolve_policy(None, now, Some(peer_a), None, peer_b, self_peer, now),
+            PolicyResolution::InsertRelayedStub
+        );
+        // Relayed tombstone or relayed claim of `self_peer` is still rejected for review.
+        assert_eq!(
+            resolve_policy(None, now, Some(peer_a), Some(now), peer_b, self_peer, now),
+            PolicyResolution::RejectForReview
+        );
+        assert_eq!(
+            resolve_policy(None, now, Some(self_peer), None, peer_b, self_peer, now),
+            PolicyResolution::RejectForReview
         );
     }
 
@@ -1275,6 +1474,7 @@ mod tests {
     fn resolve_policy_rejects_a_stale_incoming_write_regardless_of_origin() {
         let now = Utc::now();
         let origin = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now,
             origin_peer_id: Some(origin),
@@ -1285,7 +1485,9 @@ mod tests {
                 Some(local),
                 now - Duration::seconds(1),
                 Some(origin),
+                None,
                 origin,
+                self_peer,
                 now
             ),
             PolicyResolution::Reject
@@ -1296,29 +1498,39 @@ mod tests {
     fn resolve_policy_applies_whole_row_when_origin_and_sender_match() {
         let now = Utc::now();
         let origin = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now - Duration::minutes(1),
             origin_peer_id: Some(origin),
             deleted_at: None,
         };
         assert_eq!(
-            resolve_policy(Some(local), now, Some(origin), origin, now),
+            resolve_policy(Some(local), now, Some(origin), None, origin, self_peer, now),
             PolicyResolution::ApplyWhole
         );
     }
 
     #[test]
-    fn resolve_policy_applies_whole_row_when_local_has_no_known_origin_yet_and_sender_is_origin() {
+    fn resolve_policy_gates_null_local_origin_as_unresolved() {
         let now = Utc::now();
         let peer = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now - Duration::minutes(1),
             origin_peer_id: None,
             deleted_at: None,
         };
         assert_eq!(
-            resolve_policy(Some(local), now, Some(peer), peer, now),
-            PolicyResolution::ApplyWhole
+            resolve_policy(
+                Some(local),
+                now,
+                Some(peer),
+                Some(now),
+                peer,
+                self_peer,
+                now
+            ),
+            PolicyResolution::ApplyNonPrivilegedOnly
         );
     }
 
@@ -1327,6 +1539,7 @@ mod tests {
         let now = Utc::now();
         let peer_a = Uuid::new_v4();
         let peer_b = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         let local = SyncMetadata {
             updated_at: now - Duration::minutes(1),
             origin_peer_id: Some(peer_a),
@@ -1334,17 +1547,17 @@ mod tests {
         };
         // Peer B claims its own origin: mismatch with peer A.
         assert_eq!(
-            resolve_policy(Some(local), now, Some(peer_b), peer_b, now),
+            resolve_policy(Some(local), now, Some(peer_b), None, peer_b, self_peer, now),
             PolicyResolution::ApplyNonPrivilegedOnly
         );
         // Peer B spoofs peer A's origin_peer_id: still rejected for privileged fields!
         assert_eq!(
-            resolve_policy(Some(local), now, Some(peer_a), peer_b, now),
+            resolve_policy(Some(local), now, Some(peer_a), None, peer_b, self_peer, now),
             PolicyResolution::ApplyNonPrivilegedOnly
         );
         // Peer B omits origin_peer_id (`None`): still rejected for privileged fields!
         assert_eq!(
-            resolve_policy(Some(local), now, None, peer_b, now),
+            resolve_policy(Some(local), now, None, None, peer_b, self_peer, now),
             PolicyResolution::ApplyNonPrivilegedOnly
         );
     }
@@ -1353,9 +1566,10 @@ mod tests {
     fn resolve_policy_rejects_future_clock_skew_for_review() {
         let now = Utc::now();
         let peer = Uuid::new_v4();
+        let self_peer = Uuid::new_v4();
         let far_future = now + Duration::seconds(MAX_SYNC_CLOCK_SKEW_SECS + 60);
         assert_eq!(
-            resolve_policy(None, far_future, Some(peer), peer, now),
+            resolve_policy(None, far_future, Some(peer), None, peer, self_peer, now),
             PolicyResolution::RejectForReview
         );
     }
@@ -2324,8 +2538,39 @@ mod tests {
             .unwrap();
 
         let deleted_at = start + Duration::minutes(4);
+        // Deletion originates from the row's origin peer (`peer_a`).
+        apply_accounts_response(
+            AccountsResponse {
+                policies: vec![],
+                users: vec![UserSyncRow {
+                    user: user.clone(),
+                    updated_at: deleted_at,
+                    origin_peer_id: Some(peer_a),
+                    deleted_at: Some(deleted_at),
+                }],
+                server_time: "cursor".to_string(),
+            },
+            peer_a,
+            Uuid::new_v4(),
+            &harness.user_repo,
+            &harness.policy_repo,
+            &harness.sync_state_repo,
+            &harness.conflict_log_repo,
+            true,
+        )
+        .await
+        .unwrap();
+        assert!(harness
+            .user_repo
+            .get_sync_metadata(user.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some());
+
+        // A relayed copy from a non-origin peer, older or newer, must not undo it.
         for (updated_at, deleted_at) in [
-            (deleted_at, Some(deleted_at)),
             (start + Duration::minutes(2), None),
             (start + Duration::minutes(6), None),
         ] {
@@ -2346,6 +2591,7 @@ mod tests {
                 &harness.policy_repo,
                 &harness.sync_state_repo,
                 &harness.conflict_log_repo,
+                true,
             )
             .await
             .unwrap();
@@ -2459,6 +2705,7 @@ mod tests {
             &harness.policy_repo,
             &harness.sync_state_repo,
             &harness.conflict_log_repo,
+            true,
         )
         .await
         .expect("apply succeeds while gating privileges");
@@ -2473,15 +2720,14 @@ mod tests {
         assert_eq!(stored_policy.name, "Renamed");
         assert!(!stored_policy.is_admin);
 
-        // 2. Unknown relayed policy: inserted with all privileged fields stripped.
-        let stored_relayed = harness
+        // 2. Unknown relayed policy claiming `self_peer_id` as origin: rejected
+        //    for admin review, not inserted.
+        assert!(harness
             .policy_repo
             .find_by_id(relayed_admin_policy.id)
             .await
             .unwrap()
-            .unwrap();
-        assert!(!stored_relayed.is_admin);
-        assert!(!stored_relayed.can_stream);
+            .is_none());
 
         // 3. Far-future policy: completely rejected, not inserted.
         assert!(harness
@@ -2504,5 +2750,1047 @@ mod tests {
 
         // All 4 rows logged conflicts requiring admin review.
         assert_eq!(outcome.conflicts_logged, 4);
+    }
+
+    #[tokio::test]
+    async fn non_origin_peer_cannot_delete_user_or_policy_or_pre_tombstone_relayed_policy() {
+        let harness = harness().await;
+        let origin_peer = Uuid::new_v4();
+        let other_peer = Uuid::new_v4();
+        let self_peer_id = origin_peer;
+        let now = Utc::now();
+
+        let local_policy = sample_policy(Uuid::new_v4());
+        harness
+            .policy_repo
+            .apply_synced(
+                &local_policy,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let local_user = sample_user(Uuid::new_v4(), local_policy.id);
+        harness
+            .user_repo
+            .apply_synced(
+                &local_user,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let relayed_policy = sample_policy(Uuid::new_v4());
+        let delete_time = now - Duration::minutes(1);
+
+        let mut policy_delete_attempt = local_policy.clone();
+        policy_delete_attempt.name = "Updated Policy Name".to_string();
+        let mut user_delete_attempt = local_user.clone();
+        user_delete_attempt.display_name = "Updated User Display".to_string();
+
+        let outcome = apply_accounts_response(
+            AccountsResponse {
+                policies: vec![
+                    PolicySyncRow {
+                        policy: policy_delete_attempt,
+                        updated_at: delete_time,
+                        origin_peer_id: Some(origin_peer),
+                        deleted_at: Some(delete_time),
+                    },
+                    PolicySyncRow {
+                        policy: relayed_policy.clone(),
+                        updated_at: delete_time,
+                        origin_peer_id: Some(origin_peer),
+                        deleted_at: Some(delete_time),
+                    },
+                ],
+                users: vec![UserSyncRow {
+                    user: user_delete_attempt,
+                    updated_at: delete_time,
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: Some(delete_time),
+                }],
+                server_time: "cursor-non-origin-delete".to_string(),
+            },
+            other_peer,
+            self_peer_id,
+            &harness.user_repo,
+            &harness.policy_repo,
+            &harness.sync_state_repo,
+            &harness.conflict_log_repo,
+            true,
+        )
+        .await
+        .expect("non-origin delete attempts should not abort sync");
+
+        // Existing policy and user remain active and unchanged (non-origin delete attempts are skipped).
+        assert_eq!(
+            harness
+                .policy_repo
+                .find_by_id(local_policy.id)
+                .await
+                .unwrap()
+                .expect("policy must remain active after non-origin delete")
+                .name,
+            local_policy.name
+        );
+        assert!(harness
+            .policy_repo
+            .get_sync_metadata(local_policy.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none());
+
+        assert_eq!(
+            harness
+                .user_repo
+                .find_by_id(local_user.id)
+                .await
+                .unwrap()
+                .expect("user must remain active after non-origin delete")
+                .display_name,
+            local_user.display_name
+        );
+        assert!(harness
+            .user_repo
+            .get_sync_metadata(local_user.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none());
+
+        // Unknown relayed policy is rejected for admin review, not inserted.
+        assert!(harness
+            .policy_repo
+            .find_by_id(relayed_policy.id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(harness
+            .policy_repo
+            .get_sync_metadata(relayed_policy.id)
+            .await
+            .unwrap()
+            .is_none());
+
+        assert_eq!(outcome.conflicts_logged, 3);
+    }
+
+    #[tokio::test]
+    async fn origin_peer_can_propagate_user_and_policy_deletions() {
+        let harness = harness().await;
+        let origin_peer = Uuid::new_v4();
+        let self_peer_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        let local_policy = sample_policy(Uuid::new_v4());
+        harness
+            .policy_repo
+            .apply_synced(
+                &local_policy,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let local_user = sample_user(Uuid::new_v4(), local_policy.id);
+        harness
+            .user_repo
+            .apply_synced(
+                &local_user,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let delete_time = now - Duration::minutes(1);
+        let outcome = apply_accounts_response(
+            AccountsResponse {
+                policies: vec![PolicySyncRow {
+                    policy: local_policy.clone(),
+                    updated_at: delete_time,
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: Some(delete_time),
+                }],
+                users: vec![UserSyncRow {
+                    user: local_user.clone(),
+                    updated_at: delete_time,
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: Some(delete_time),
+                }],
+                server_time: "cursor-origin-delete".to_string(),
+            },
+            origin_peer,
+            self_peer_id,
+            &harness.user_repo,
+            &harness.policy_repo,
+            &harness.sync_state_repo,
+            &harness.conflict_log_repo,
+            true,
+        )
+        .await
+        .expect("origin delete propagation succeeds");
+
+        assert_eq!(outcome.policies_applied, 1);
+        assert_eq!(outcome.users_applied, 1);
+        assert_eq!(outcome.conflicts_logged, 0);
+
+        assert!(harness
+            .policy_repo
+            .find_by_id(local_policy.id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(harness
+            .policy_repo
+            .get_sync_metadata(local_policy.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some());
+
+        assert!(harness
+            .user_repo
+            .find_by_id(local_user.id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(harness
+            .user_repo
+            .get_sync_metadata(local_user.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some());
+    }
+
+    // ---- secreview probes ----
+    async fn probe_pair(h: &Harness, origin: Option<Uuid>, at: DateTime<Utc>) -> (User, Policy) {
+        let p = sample_policy(Uuid::new_v4());
+        let mut u = sample_user(Uuid::new_v4(), p.id);
+        u.username = "alice".into();
+        let m = SyncMetadata {
+            updated_at: at,
+            origin_peer_id: origin,
+            deleted_at: None,
+        };
+        h.policy_repo.apply_synced(&p, m).await.unwrap();
+        h.user_repo.apply_synced(&u, m).await.unwrap();
+        (u, p)
+    }
+
+    async fn probe_page(from: &Harness, from_id: Uuid, since: DateTime<Utc>) -> AccountsResponse {
+        AccountsResponse {
+            users: from
+                .user_repo
+                .list_updated_since(Some(since))
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(user, m)| UserSyncRow {
+                    user,
+                    updated_at: m.updated_at,
+                    origin_peer_id: m.origin_peer_id.or(Some(from_id)),
+                    deleted_at: m.deleted_at,
+                })
+                .collect(),
+            policies: from
+                .policy_repo
+                .list_updated_since(Some(since))
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|(policy, m)| PolicySyncRow {
+                    policy,
+                    updated_at: m.updated_at,
+                    origin_peer_id: m.origin_peer_id.or(Some(from_id)),
+                    deleted_at: m.deleted_at,
+                })
+                .collect(),
+            server_time: Utc::now().timestamp_millis().to_string(),
+        }
+    }
+
+    async fn probe_apply(
+        page: AccountsResponse,
+        sender: Uuid,
+        me: Uuid,
+        h: &Harness,
+    ) -> AccountsSyncOutcome {
+        apply_accounts_response(
+            page,
+            sender,
+            me,
+            &h.user_repo,
+            &h.policy_repo,
+            &h.sync_state_repo,
+            &h.conflict_log_repo,
+            true,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// Honest non-origin node B deletes a synced user with the real repo delete.
+    #[tokio::test]
+    async fn probe1_non_origin_delete_must_not_rename_live_origin_user() {
+        let (a, b) = (harness().await, harness().await);
+        let (a_id, b_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let (u, p) = probe_pair(&a, Some(a_id), t0).await;
+        let m = SyncMetadata {
+            updated_at: t0,
+            origin_peer_id: Some(a_id),
+            deleted_at: None,
+        };
+        b.policy_repo.apply_synced(&p, m).await.unwrap();
+        b.user_repo.apply_synced(&u, m).await.unwrap();
+        b.user_repo.delete(u.id).await.unwrap();
+        let page = probe_page(&b, b_id, t0).await;
+        probe_apply(page, b_id, a_id, &a).await;
+        let live = a.user_repo.find_by_id(u.id).await.unwrap().unwrap();
+        assert!(
+            a.user_repo
+                .find_by_username("alice")
+                .await
+                .unwrap()
+                .is_some(),
+            "origin user can no longer log in as alice; username={}",
+            live.username
+        );
+    }
+
+    /// Origin A deletes; the user edits a preference on B before the tombstone lands.
+    #[tokio::test]
+    async fn probe2_origin_tombstone_must_beat_later_local_edit_on_peer() {
+        let (a, b) = (harness().await, harness().await);
+        let (a_id, b_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let (u, p) = probe_pair(&a, Some(a_id), t0).await;
+        let m = SyncMetadata {
+            updated_at: t0,
+            origin_peer_id: Some(a_id),
+            deleted_at: None,
+        };
+        b.policy_repo.apply_synced(&p, m).await.unwrap();
+        b.user_repo.apply_synced(&u, m).await.unwrap();
+        a.user_repo.delete(u.id).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        // Same call update_player_preferences_handler makes.
+        let mut mine = b.user_repo.find_by_id(u.id).await.unwrap().unwrap();
+        mine.preferred_audio_language = "es".into();
+        b.user_repo.upsert(&mine).await.unwrap();
+        probe_apply(probe_page(&a, a_id, t0).await, a_id, b_id, &b).await;
+        let cur = b
+            .sync_state_repo
+            .get(a_id, "accounts")
+            .await
+            .unwrap()
+            .unwrap()
+            .cursor
+            .unwrap();
+        let since = DateTime::<Utc>::from_timestamp_millis(cur.parse().unwrap()).unwrap();
+        let next = probe_page(&a, a_id, since).await;
+        probe_apply(next, a_id, b_id, &b).await;
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_none(),
+            "deleted user still active on peer"
+        );
+    }
+
+    /// Non-origin peer C bumps updated_at (+290s) on B; A's later delete must still apply.
+    #[tokio::test]
+    async fn probe3_non_origin_clock_bump_must_not_block_origin_delete() {
+        let (a, b) = (harness().await, harness().await);
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let (u, p) = probe_pair(&a, Some(a_id), t0).await;
+        let m = SyncMetadata {
+            updated_at: t0,
+            origin_peer_id: Some(a_id),
+            deleted_at: None,
+        };
+        b.policy_repo.apply_synced(&p, m).await.unwrap();
+        b.user_repo.apply_synced(&u, m).await.unwrap();
+        probe_apply(
+            AccountsResponse {
+                policies: vec![],
+                users: vec![UserSyncRow {
+                    user: u.clone(),
+                    updated_at: Utc::now() + Duration::seconds(290),
+                    origin_peer_id: Some(a_id),
+                    deleted_at: None,
+                }],
+                server_time: "0".into(),
+            },
+            c_id,
+            b_id,
+            &b,
+        )
+        .await;
+        a.user_repo.delete(u.id).await.unwrap();
+        probe_apply(probe_page(&a, a_id, t0).await, a_id, b_id, &b).await;
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_none(),
+            "deleted user still active on peer"
+        );
+    }
+
+    /// Local row with NULL origin (created before a group / backfill).
+    #[tokio::test]
+    async fn probe4_peer_must_not_delete_null_origin_local_row() {
+        let a = harness().await;
+        let (a_id, b_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let (u, p) = probe_pair(&a, None, Utc::now() - Duration::minutes(10)).await;
+        let t = Utc::now();
+        probe_apply(
+            AccountsResponse {
+                policies: vec![PolicySyncRow {
+                    policy: p.clone(),
+                    updated_at: t,
+                    origin_peer_id: Some(b_id),
+                    deleted_at: Some(t),
+                }],
+                users: vec![UserSyncRow {
+                    user: u.clone(),
+                    updated_at: t,
+                    origin_peer_id: Some(b_id),
+                    deleted_at: Some(t),
+                }],
+                server_time: "0".into(),
+            },
+            b_id,
+            a_id,
+            &a,
+        )
+        .await;
+        assert!(
+            a.user_repo.find_by_id(u.id).await.unwrap().is_some(),
+            "NULL-origin local user deleted by peer"
+        );
+    }
+
+    /// Relayed unknown policy must be rejected for review so the relay cannot later claim and tombstone it.
+    #[tokio::test]
+    async fn probe5_relay_must_not_claim_then_tombstone_policy() {
+        let c = harness().await;
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let p = sample_policy(Uuid::new_v4());
+        let t = Utc::now() - Duration::minutes(2);
+        let row = |at, origin, del| AccountsResponse {
+            users: vec![],
+            policies: vec![PolicySyncRow {
+                policy: p.clone(),
+                updated_at: at,
+                origin_peer_id: Some(origin),
+                deleted_at: del,
+            }],
+            server_time: "0".into(),
+        };
+        probe_apply(row(t, a_id, None), b_id, c_id, &c).await;
+        let t2 = t + Duration::seconds(1);
+        probe_apply(row(t2, b_id, Some(t2)), b_id, c_id, &c).await;
+        // the real origin now sends the live policy
+        probe_apply(row(t + Duration::seconds(30), a_id, None), a_id, c_id, &c).await;
+        assert!(
+            c.policy_repo.find_by_id(p.id).await.unwrap().is_some(),
+            "relay tombstoned origin's policy"
+        );
+    }
+
+    /// Control: the plain origin delete works through the same helpers.
+    #[tokio::test]
+    async fn probe0_control_origin_delete_propagates() {
+        let (a, b) = (harness().await, harness().await);
+        let (a_id, b_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let (u, p) = probe_pair(&a, Some(a_id), t0).await;
+        let m = SyncMetadata {
+            updated_at: t0,
+            origin_peer_id: Some(a_id),
+            deleted_at: None,
+        };
+        b.policy_repo.apply_synced(&p, m).await.unwrap();
+        b.user_repo.apply_synced(&u, m).await.unwrap();
+        a.user_repo.delete(u.id).await.unwrap();
+        probe_apply(probe_page(&a, a_id, t0).await, a_id, b_id, &b).await;
+        assert!(b.user_repo.find_by_id(u.id).await.unwrap().is_none());
+    }
+
+    // ---- N1-N5 regression tests ----
+
+    fn rk_meta(at: DateTime<Utc>, origin: Option<Uuid>) -> SyncMetadata {
+        SyncMetadata {
+            updated_at: at,
+            origin_peer_id: origin,
+            deleted_at: None,
+        }
+    }
+
+    fn rk_u(
+        user: &User,
+        at: DateTime<Utc>,
+        origin: Uuid,
+        del: Option<DateTime<Utc>>,
+    ) -> UserSyncRow {
+        UserSyncRow {
+            user: user.clone(),
+            updated_at: at,
+            origin_peer_id: Some(origin),
+            deleted_at: del,
+        }
+    }
+
+    fn rk_p(
+        policy: &Policy,
+        at: DateTime<Utc>,
+        origin: Uuid,
+        del: Option<DateTime<Utc>>,
+    ) -> PolicySyncRow {
+        PolicySyncRow {
+            policy: policy.clone(),
+            updated_at: at,
+            origin_peer_id: Some(origin),
+            deleted_at: del,
+        }
+    }
+
+    async fn rk_apply(
+        h: &Harness,
+        sender: Uuid,
+        me: Uuid,
+        policies: Vec<PolicySyncRow>,
+        users: Vec<UserSyncRow>,
+    ) -> AccountsSyncOutcome {
+        apply_accounts_response(
+            AccountsResponse {
+                users,
+                policies,
+                server_time: "0".into(),
+            },
+            sender,
+            me,
+            &h.user_repo,
+            &h.policy_repo,
+            &h.sync_state_repo,
+            &h.conflict_log_repo,
+            true,
+        )
+        .await
+        .unwrap()
+    }
+
+    /// N1: A NULL-origin row must stay unresolved (`origin_peer_id == None`, never
+    /// hijacked by `self_peer_id`) when a remote peer attempts disable or delete,
+    /// logging `requires_admin_review = true`. Once an admin assigns `a_id`, A's
+    /// disable and delete apply immediately.
+    #[tokio::test]
+    async fn n1_null_origin_stays_unresolved_until_admin_assigns_origin() {
+        let b = harness().await;
+        let (a_id, b_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let p = sample_policy(Uuid::new_v4());
+        let mut u = sample_user(Uuid::new_v4(), p.id);
+        b.policy_repo
+            .apply_synced(&p, rk_meta(t0, None))
+            .await
+            .unwrap();
+        b.user_repo
+            .apply_synced(&u, rk_meta(t0, None))
+            .await
+            .unwrap();
+
+        // (a) Remote peer attempts disable and delete on NULL-origin row.
+        u.disabled = true;
+        let t1 = t0 + Duration::minutes(1);
+        rk_apply(&b, a_id, b_id, vec![], vec![rk_u(&u, t1, a_id, None)]).await;
+        let stored_u = b.user_repo.find_by_id(u.id).await.unwrap().unwrap();
+        assert!(
+            !stored_u.disabled,
+            "NULL-origin row must not be disabled by peer"
+        );
+        let meta = b.user_repo.get_sync_metadata(u.id).await.unwrap().unwrap();
+        assert_eq!(
+            meta.origin_peer_id, None,
+            "NULL-origin row must remain unresolved (None), not claimed by self_peer_id"
+        );
+
+        let t2 = t0 + Duration::minutes(2);
+        rk_apply(&b, a_id, b_id, vec![], vec![rk_u(&u, t2, a_id, Some(t2))]).await;
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_some(),
+            "NULL-origin row must not be deleted by peer"
+        );
+        let conflicts = b.conflict_log_repo.list_requiring_review().await.unwrap();
+        assert!(
+            conflicts.len() >= 2 && conflicts.iter().all(|c| c.requires_admin_review),
+            "privileged/delete attempts against NULL-origin row must be logged for admin review"
+        );
+
+        // (b) Admin explicitly assigns true origin `a_id`; A's disable and delete now apply.
+        b.user_repo
+            .set_origin_peer_id_if_unset(u.id, a_id)
+            .await
+            .unwrap();
+        let t3 = t0 + Duration::minutes(3);
+        rk_apply(&b, a_id, b_id, vec![], vec![rk_u(&u, t3, a_id, None)]).await;
+        assert!(
+            b.user_repo
+                .find_by_id(u.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .disabled,
+            "origin disable must apply once admin assigns origin_peer_id"
+        );
+
+        let t4 = t0 + Duration::minutes(4);
+        rk_apply(&b, a_id, b_id, vec![], vec![rk_u(&u, t4, a_id, Some(t4))]).await;
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_none(),
+            "origin delete must apply once admin assigns origin_peer_id"
+        );
+    }
+
+    /// N2: A assigns its own user a policy that came from C; B has not seen C's policy.
+    #[tokio::test]
+    async fn rk3_origin_delete_applies_when_tombstone_policy_is_unknown() {
+        let b = harness_with_fk_enforcement().await;
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let (p1, p2) = (sample_policy(Uuid::new_v4()), sample_policy(Uuid::new_v4()));
+        let mut u = sample_user(Uuid::new_v4(), p1.id);
+        rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p1, t0, a_id, None)],
+            vec![rk_u(&u, t0, a_id, None)],
+        )
+        .await;
+        assert!(b.user_repo.find_by_id(u.id).await.unwrap().is_some());
+
+        // Even if `p2` was never synced to B at all, A's tombstone carrying `u.policy_id = p2.id`
+        // must still soft-delete `u` without triggering an FK violation on `users.policy_id`.
+        u.policy_id = p2.id;
+        let t1 = t0 + Duration::minutes(1);
+        rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p2, t1, c_id, None)],
+            vec![rk_u(&u, t1, a_id, None)],
+        )
+        .await;
+
+        // Also test a completely unknown policy `p3` that B has never seen at all.
+        u.policy_id = Uuid::new_v4();
+        let t2 = t0 + Duration::minutes(2);
+        let o = rk_apply(&b, a_id, b_id, vec![], vec![rk_u(&u, t2, a_id, Some(t2))]).await;
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_none(),
+            "origin tombstone lost: {o:?}"
+        );
+    }
+
+    /// N3: Fresh peer pulls A before C, then C, then A incrementally (nothing new).
+    #[tokio::test]
+    async fn rk4_fresh_peer_gets_user_whose_policy_origin_is_a_third_peer() {
+        let b = harness_with_fk_enforcement().await;
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let p = sample_policy(Uuid::new_v4());
+        let u = sample_user(Uuid::new_v4(), p.id);
+        rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p, t0, c_id, None)],
+            vec![rk_u(&u, t0, a_id, None)],
+        )
+        .await;
+        // Stub must be stripped until C sends the authoritative policy.
+        let stub = b.policy_repo.find_by_id(p.id).await.unwrap().unwrap();
+        assert!(
+            !stub.can_stream,
+            "relayed policy stub must have privileges stripped"
+        );
+        assert_eq!(
+            b.policy_repo
+                .get_sync_metadata(p.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .origin_peer_id,
+            Some(c_id)
+        );
+        // Pulling C heals the stripped stub even with the same `updated_at = t0`.
+        rk_apply(&b, c_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        rk_apply(&b, a_id, b_id, vec![], vec![]).await;
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_some(),
+            "user permanently missing on fresh peer"
+        );
+        assert!(
+            b.policy_repo
+                .find_by_id(p.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .can_stream,
+            "policy stub must heal once true origin C is synced"
+        );
+    }
+
+    /// N4: C squats on the predictable tombstone username.
+    #[tokio::test]
+    async fn rk5_username_squat_must_not_block_origin_delete() {
+        let b = harness().await;
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let (p, pc) = (sample_policy(Uuid::new_v4()), sample_policy(Uuid::new_v4()));
+        let u = sample_user(Uuid::new_v4(), p.id);
+        rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p, t0, a_id, None)],
+            vec![rk_u(&u, t0, a_id, None)],
+        )
+        .await;
+        let mut squat = sample_user(Uuid::new_v4(), pc.id);
+        squat.username = format!("{}~deleted~{}", u.username, u.id);
+        rk_apply(
+            &b,
+            c_id,
+            b_id,
+            vec![rk_p(&pc, t0, c_id, None)],
+            vec![rk_u(&squat, t0, c_id, None)],
+        )
+        .await;
+        assert!(
+            b.user_repo.find_by_id(squat.id).await.unwrap().is_none(),
+            "live user squatting on ~deleted~ username must be rejected"
+        );
+        let t = Utc::now();
+        let o = rk_apply(&b, a_id, b_id, vec![], vec![rk_u(&u, t, a_id, Some(t))]).await;
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_none(),
+            "origin tombstone lost: {o:?}"
+        );
+    }
+
+    /// N5: Clock skew (> now + 300s) must NOT drop an authenticated origin tombstone.
+    #[tokio::test]
+    async fn n5_clock_skewed_origin_tombstone_clamps_and_applies() {
+        let b = harness().await;
+        let (a_id, b_id) = (Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let p = sample_policy(Uuid::new_v4());
+        let u = sample_user(Uuid::new_v4(), p.id);
+        rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p, t0, a_id, None)],
+            vec![rk_u(&u, t0, a_id, None)],
+        )
+        .await;
+
+        let far_future = Utc::now() + Duration::seconds(MAX_SYNC_CLOCK_SKEW_SECS + 600);
+        let before_apply = Utc::now();
+        let o = rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p, far_future, a_id, Some(far_future))],
+            vec![rk_u(&u, far_future, a_id, Some(far_future))],
+        )
+        .await;
+        let after_apply = Utc::now();
+
+        assert_eq!(o.users_applied, 1);
+        assert_eq!(o.policies_applied, 1);
+        assert!(
+            b.user_repo.find_by_id(u.id).await.unwrap().is_none(),
+            "clock-skewed origin user tombstone must still apply"
+        );
+        assert!(
+            b.policy_repo.find_by_id(p.id).await.unwrap().is_none(),
+            "clock-skewed origin policy tombstone must still apply"
+        );
+        let user_meta = b.user_repo.get_sync_metadata(u.id).await.unwrap().unwrap();
+        assert!(
+            user_meta.updated_at <= after_apply + Duration::seconds(1)
+                && user_meta.updated_at >= before_apply - Duration::seconds(1),
+            "clamped updated_at should be near now, got {:?}",
+            user_meta.updated_at
+        );
+    }
+
+    /// F1: Hostile peer tombstones its own user with another user's predictable
+    /// tombstone username (`alice~deleted~<alice-id>`). Receiver must always
+    /// canonicalise tombstone usernames with the row's own ID so neither Alice's
+    /// origin delete nor a local delete hits a `UNIQUE constraint failed` error.
+    #[tokio::test]
+    async fn f1_hostile_tombstone_username_squat_must_not_block_origin_or_local_delete() {
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let t1 = t0 + Duration::minutes(1);
+        let t2 = t0 + Duration::minutes(2);
+        let (p_a, p_c) = (sample_policy(Uuid::new_v4()), sample_policy(Uuid::new_v4()));
+        let mut alice = sample_user(Uuid::new_v4(), p_a.id);
+        alice.username = "alice".to_string();
+        let mut c_user = sample_user(Uuid::new_v4(), p_c.id);
+        c_user.username = "mallory".to_string();
+
+        // Case 1: origin delete of Alice after C tombstones its own user as `alice~deleted~<alice.id>`.
+        let b1 = harness().await;
+        rk_apply(
+            &b1,
+            a_id,
+            b_id,
+            vec![rk_p(&p_a, t0, a_id, None)],
+            vec![rk_u(&alice, t0, a_id, None)],
+        )
+        .await;
+        rk_apply(
+            &b1,
+            c_id,
+            b_id,
+            vec![rk_p(&p_c, t0, c_id, None)],
+            vec![rk_u(&c_user, t0, c_id, None)],
+        )
+        .await;
+
+        let mut hostile_tombstone = c_user.clone();
+        hostile_tombstone.username = format!("{}~deleted~{}", alice.username, alice.id);
+        rk_apply(
+            &b1,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&hostile_tombstone, t1, c_id, Some(t1))],
+        )
+        .await;
+
+        // C's tombstone must be canonicalised under `c_user.id`, not `alice.id`.
+        let rows = b1.user_repo.list_updated_since(None).await.unwrap();
+        let stored_c = rows.iter().find(|(u, _)| u.id == c_user.id).unwrap();
+        assert_eq!(
+            stored_c.0.username,
+            format!("alice~deleted~{}", c_user.id),
+            "tombstone username must always use the row's own id suffix"
+        );
+
+        // Alice's origin delete must succeed cleanly.
+        let mut alice_tombstone = alice.clone();
+        alice_tombstone.username = format!("{}~deleted~{}", alice.username, alice.id);
+        let o = rk_apply(
+            &b1,
+            a_id,
+            b_id,
+            vec![],
+            vec![rk_u(&alice_tombstone, t2, a_id, Some(t2))],
+        )
+        .await;
+        assert_eq!(o.users_applied, 1);
+        assert_eq!(o.conflicts_logged, 0);
+        assert!(b1.user_repo.find_by_id(alice.id).await.unwrap().is_none());
+
+        // Case 2: local delete of Alice on a node that received C's hostile tombstone.
+        let b2 = harness().await;
+        b2.policy_repo.upsert(&p_a).await.unwrap();
+        b2.user_repo.upsert(&alice).await.unwrap();
+        rk_apply(
+            &b2,
+            c_id,
+            b_id,
+            vec![rk_p(&p_c, t0, c_id, None)],
+            vec![rk_u(&c_user, t0, c_id, None)],
+        )
+        .await;
+        rk_apply(
+            &b2,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&hostile_tombstone, t1, c_id, Some(t1))],
+        )
+        .await;
+        b2.user_repo
+            .delete(alice.id)
+            .await
+            .expect("local delete of Alice must not fail with UNIQUE constraint");
+        assert!(b2.user_repo.find_by_id(alice.id).await.unwrap().is_none());
+    }
+
+    /// F2: Duplicate relay delivery of a third-party policy must not advance the
+    /// stub's `updated_at` off `UNIX_EPOCH`, so the real origin's row at the same
+    /// millisecond-precision timestamp still heals the stub completely.
+    #[tokio::test]
+    async fn f2_duplicate_relay_delivery_does_not_prevent_policy_stub_healing() {
+        use chrono::SubsecRound;
+
+        let b = harness_with_fk_enforcement().await;
+        let (a_id, b_id, c_id, d_id) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        );
+        let t0 = (Utc::now() - Duration::minutes(10)).trunc_subsecs(3);
+        let mut p = sample_policy(Uuid::new_v4());
+        p.can_stream = true;
+        p.is_admin = true;
+
+        // First relay delivery from A -> creates stripped stub at UNIX_EPOCH.
+        rk_apply(&b, a_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        let meta1 = b
+            .policy_repo
+            .get_sync_metadata(p.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta1.updated_at, DateTime::<Utc>::UNIX_EPOCH);
+        assert!(
+            !b.policy_repo
+                .find_by_id(p.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .can_stream
+        );
+
+        // Second relay delivery from A (e.g. push + pull) and third from relay D ->
+        // must keep updated_at at UNIX_EPOCH and keep privileges stripped.
+        rk_apply(&b, a_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        rk_apply(&b, d_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        let meta2 = b
+            .policy_repo
+            .get_sync_metadata(p.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            meta2.updated_at,
+            DateTime::<Utc>::UNIX_EPOCH,
+            "duplicate relay delivery must not advance unhealed stub updated_at"
+        );
+        assert!(
+            !b.policy_repo
+                .find_by_id(p.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_admin
+        );
+
+        // Real origin C delivers the same policy at the exact same millisecond timestamp t0 -> heals!
+        rk_apply(&b, c_id, b_id, vec![rk_p(&p, t0, c_id, None)], vec![]).await;
+        let healed = b.policy_repo.find_by_id(p.id).await.unwrap().unwrap();
+        assert!(healed.can_stream, "stub must heal can_stream from origin C");
+        assert!(healed.is_admin, "stub must heal is_admin from origin C");
+        let meta3 = b
+            .policy_repo
+            .get_sync_metadata(p.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(meta3.updated_at, t0);
+    }
+
+    /// F4 (write-side): Conflict log entries written by `apply_accounts_response`
+    /// must redact `password_hash` and `email`, including inside nested `row`
+    /// envelopes for apply-failure conflicts.
+    #[tokio::test]
+    async fn f4_conflict_log_write_redacts_password_hash_and_email() {
+        let b = harness().await;
+        let (a_id, b_id, c_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let t0 = Utc::now() - Duration::minutes(10);
+        let p = sample_policy(Uuid::new_v4());
+        let mut alice = sample_user(Uuid::new_v4(), p.id);
+        alice.username = "alice".to_string();
+        alice.email = Some("alice@example.com".to_string());
+        alice.password_hash =
+            Sensitive::new("$argon2id$v=19$m=19456$super-secret-hash".to_string());
+        rk_apply(
+            &b,
+            a_id,
+            b_id,
+            vec![rk_p(&p, t0, a_id, None)],
+            vec![rk_u(&alice, t0, a_id, None)],
+        )
+        .await;
+
+        // Non-origin peer C attempts a privileged update -> logged directly.
+        let mut spoofed = alice.clone();
+        spoofed.disabled = true;
+        rk_apply(
+            &b,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&spoofed, t0 + Duration::minutes(1), c_id, None)],
+        )
+        .await;
+
+        // Also trigger an apply-failure conflict (duplicate username with different user id).
+        let mut colliding = sample_user(Uuid::new_v4(), p.id);
+        colliding.username = "alice".to_string();
+        colliding.email = Some("colliding@example.com".to_string());
+        colliding.password_hash =
+            Sensitive::new("$argon2id$v=19$m=19456$another-secret-hash".to_string());
+        rk_apply(
+            &b,
+            c_id,
+            b_id,
+            vec![],
+            vec![rk_u(&colliding, t0 + Duration::minutes(2), c_id, None)],
+        )
+        .await;
+
+        let conflicts = b.conflict_log_repo.list_requiring_review().await.unwrap();
+        assert_eq!(conflicts.len(), 2);
+        for c in &conflicts {
+            assert!(
+                !c.losing_value_json.contains("password_hash"),
+                "conflict log must not contain password_hash key: {}",
+                c.losing_value_json
+            );
+            assert!(
+                !c.losing_value_json.contains("super-secret-hash")
+                    && !c.losing_value_json.contains("another-secret-hash"),
+                "conflict log must not contain password hash value: {}",
+                c.losing_value_json
+            );
+            assert!(
+                !c.losing_value_json.contains("alice@example.com")
+                    && !c.losing_value_json.contains("colliding@example.com"),
+                "conflict log must not contain raw email: {}",
+                c.losing_value_json
+            );
+        }
     }
 }
