@@ -120,7 +120,7 @@ struct EndOfPlaybackView: View {
 
             actionRow {
                 Button { controller.playNow() } label: {
-                    Label(localization.t("components.player.endScreen.playNow", fallback: "Play now"), systemImage: "play.fill").frame(minWidth: 96, minHeight: 44)
+                    Label(localization.t("components.player.endScreen.playNow", fallback: "Play next"), systemImage: "play.fill").frame(minWidth: 96, minHeight: 44)
                 }
                 .parityButtonStyle(PlayarrPrimaryButtonStyle())
 

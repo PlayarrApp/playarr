@@ -163,7 +163,7 @@ struct LibraryView: View {
         case .all: localization.t("pages.search.all", fallback: "All")
         case .movie: localization.t("pages.search.filterTypeMovies", fallback: "Movies")
         case .series: localization.t("pages.search.filterTypeSeries", fallback: "Series")
-        case .artist: localization.t("pages.search.kindArtist", fallback: "Artist")
+        case .artist: localization.t("pages.search.filterTypeMusic", fallback: "Music")
         case .site: localization.t("pages.search.filterTypeSites", fallback: "Sites")
         case .playlist: localization.t("pages.search.filterTypePlaylists", fallback: "Playlists")
         }
@@ -1044,6 +1044,7 @@ private struct LibraryWorkFrameKey: PreferenceKey {
     NavigationStack {
         LibraryView(kind: .movie, apiClient: apiClient, downloadRepository: DownloadRepository(apiClient: apiClient))
     }
+    .environmentObject(PlayarrLocalizationStore())
 }
 
 /// The alphabet rail's backing: opaque on a phone, a fade into the page on iPad. One stop list draws it and is recorded for the export.

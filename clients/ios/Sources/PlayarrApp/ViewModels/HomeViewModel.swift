@@ -44,6 +44,7 @@ public final class HomeViewModel {
     public private(set) var rails: [Rail] = []
     public private(set) var progressByWorkID: [UUID: WatchProgress] = [:]
     public private(set) var stackedPlansByWorkID: [UUID: SeriesResumePlan] = [:]
+    public private(set) var loadedLanguage: String?
 
     public var featuredWork: Work? { rails.first?.works.first ?? recentlyAdded.first }
 
@@ -119,6 +120,7 @@ public final class HomeViewModel {
     /// to the client-built rails.
     private func loadServerRails() async -> Bool {
         let language = PlayarrLanguagePreference.load(from: .standard).resolve().rawValue
+        loadedLanguage = language
         let result = await HomeRailsClient(transport: apiClient).fetchRails(language: language)
         guard case .success(let optionalRails) = result,
               let serverRails = optionalRails,

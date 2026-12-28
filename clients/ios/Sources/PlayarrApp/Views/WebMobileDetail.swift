@@ -244,6 +244,7 @@ struct WMDetailPage: View {
     let similar: [Work]
     let onBack: () -> Void
 
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var model: WMDetailModel
     @State private var showingDownload = false
     /// Hardware-keyboard focus on an episode card; the selected episode shows the ring until a key moves it.
@@ -311,9 +312,9 @@ struct WMDetailPage: View {
         }
         if let runtimeMs, runtimeMs > 0 { items.append((WMFormat.runtime(runtimeMs), false)) }
         if let year = WMFormat.yearRange(releaseDate: work.releaseDate, endDate: work.endDate) { items.append((year, false)) }
-        if isSeries, let aired = WMFormat.date(selectedEpisode?.detail.episode.airDate) {
+        if isSeries, let aired = WMFormat.date(selectedEpisode?.detail.episode.airDate, locale: localization.locale) {
             items.append(("Aired \(aired)", false))
-        } else if let released = WMFormat.date(work.releaseDate) {
+        } else if let released = WMFormat.date(work.releaseDate, locale: localization.locale) {
             items.append(("\(isSeries ? "Premiered" : "Released") \(released)", false))
         }
         for genre in work.genres { items.append((genre, false)) }  // one item per genre, spaced like the web

@@ -134,13 +134,13 @@ struct PlaylistsView: View {
         #endif
         .navigationBarHidden(true)
         .sheet(isPresented: $showingCreate) { playlistEditor }
-        .alert(localization.t("pages.playlists.createPlaylistTitle", fallback: "Rename playlist"), isPresented: Binding(
+        .alert("Rename playlist", isPresented: Binding(
             get: { editingPlaylist != nil },
             set: { if !$0 { editingPlaylist = nil } }
         )) {
-            TextField(localization.t("pages.playlists.searchParents", fallback: "Playlist name"), text: $playlistName)
+            TextField("Playlist name", text: $playlistName)
             Button(localization.t("components.player.endScreen.cancel", fallback: "Cancel"), role: .cancel) { editingPlaylist = nil }
-            Button(localization.t("pages.playlists.create", fallback: "Save")) { renamePlaylist() }.disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Save") { renamePlaylist() }.disabled(playlistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .confirmationDialog(
             "Delete \(deletingPlaylist?.name ?? "playlist")?",

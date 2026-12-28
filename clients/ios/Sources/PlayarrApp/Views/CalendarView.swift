@@ -122,7 +122,7 @@ struct CalendarView: View {
                     }
                 }
                 .background(PlayarrStyle.background)
-                .navigationTitle(moreDay.map { dayHeading($0, today: viewModel.today).capitalized } ?? localization.t("pages.calendar.title", fallback: "Calendar"))
+                .navigationTitle(moreDay.map { dayHeading($0, today: viewModel.today, locale: calendarLocale, language: localization.resolvedLanguage).capitalized } ?? localization.t("pages.calendar.title", fallback: "Calendar"))
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button(localization.t("pages.calendar.sheetClose", fallback: "Close")) { moreDay = nil } }
                 }
@@ -209,7 +209,7 @@ struct CalendarView: View {
     private var phoneRangeLabel: String {
         let window = viewModel.window
         guard let start = CalendarDays.displayDate(window.start), let end = CalendarDays.displayDate(window.end) else {
-            return viewModel.windowTitle
+            return viewModel.windowTitle(locale: calendarLocale)
         }
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = TimeZone(identifier: "UTC") ?? .current
@@ -265,7 +265,7 @@ struct CalendarView: View {
                 case .loading:
                     CalendarSkeleton()
                 case .failed(let message):
-                    PlayarrFailureView(title: "Couldn\u{2019}t load the calendar", message: message) {
+                    PlayarrFailureView(title: localization.t("pages.calendar.loadError", fallback: "The calendar could not be loaded"), message: message) {
                         Task { await viewModel.load() }
                     }
                 case .loaded:
@@ -291,26 +291,26 @@ struct CalendarView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
 
-            PlayarrBackButton(label: "Back to home", action: goHome)
+            PlayarrBackButton(label: localization.t("shell.nav.home", fallback: "Home"), action: goHome)
                 .offset(x: 16, y: top)
-            WMText("Calendar", 22, 520, lh: 33, ls: -1)
+            WMText(localization.t("pages.calendar.title", fallback: "Calendar"), 22, 520, lh: 33, ls: -1)
                 .offset(x: 70, y: top + 5)
             // The shell action buttons: 44 pt tiles in the right gutter (web phone, 393 pt wide).
-            PlayarrHeaderPill(label: "Calendar link", systemImage: "bell", iconOnly: true) { showingSubscription = true }
+            PlayarrHeaderPill(label: localization.t("pages.calendar.subscription.title", fallback: "Calendar link"), systemImage: "bell", iconOnly: true) { showingSubscription = true }
                 .offset(x: screenWidth - 111, y: WM.topInset)
-            PlayarrHeaderPill(label: "Filters", systemImage: "slider.horizontal.3", iconOnly: true) { showingFilters = true }
+            PlayarrHeaderPill(label: localization.t("pages.library.filters", fallback: "Filters"), systemImage: "slider.horizontal.3", iconOnly: true) { showingFilters = true }
                 .offset(x: screenWidth - 60, y: WM.topInset)
 
             // Range picker, previous, Today and next, right-aligned in the gutter; Agenda sits 18 pt higher than Week and Month.
             HStack(spacing: 8) {
                 Menu {
-                    Picker("View", selection: Binding(
+                    Picker(localization.t("pages.calendar.viewsLabel", fallback: "Calendar view"), selection: Binding(
                         get: { viewModel.mode },
                         set: { newMode in Task { await viewModel.setMode(newMode) } }
                     )) {
-                        Text("Agenda").tag(CalendarViewMode.agenda)
-                        Text("Week").tag(CalendarViewMode.week)
-                        Text("Month").tag(CalendarViewMode.month)
+                        Text(localization.t("pages.calendar.viewAgenda", fallback: "Agenda")).tag(CalendarViewMode.agenda)
+                        Text(localization.t("pages.calendar.viewWeek", fallback: "Week")).tag(CalendarViewMode.week)
+                        Text(localization.t("pages.calendar.viewMonth", fallback: "Month")).tag(CalendarViewMode.month)
                     }
                 } label: {
                     WMText(phoneRangeLabel, 11.52, 720, color: WM.inkSoft, lh: 17.28)
@@ -320,15 +320,16 @@ struct CalendarView: View {
                         .parityShape("button", name: phoneRangeLabel, color: WM.page, in: Capsule(), radius: 22)
                         .overlay(Capsule().stroke(WM.line.opacity(0.14), lineWidth: 1))
                 }
-                roundButton("\u{2190}", label: "Previous") { Task { await viewModel.step(-1) } }
+                roundButton("\u{2190}", label: localization.t("pages.calendar.previous", fallback: "Previous")) { Task { await viewModel.step(-1) } }
                 Button { Task { await viewModel.goToToday() } } label: {
-                    WMText("Today", 11.52, 720, color: WM.inkSoft, lh: 17.28)
-                        .frame(width: 74, height: 44)
-                        .parityShape("button", name: "Today", color: WM.page, in: Capsule(), radius: 22)
+                    WMText(localization.t("pages.calendar.today", fallback: "Today"), 11.52, 720, color: WM.inkSoft, lh: 17.28)
+                        .padding(.horizontal, 14)
+                        .frame(minWidth: 74, minHeight: 44)
+                        .parityShape("button", name: localization.t("pages.calendar.today", fallback: "Today"), color: WM.page, in: Capsule(), radius: 22)
                         .overlay(Capsule().stroke(WM.line.opacity(0.14), lineWidth: 1))
                 }
                 .parityButtonStyle(.plain)
-                roundButton("\u{2192}", label: "Next") { Task { await viewModel.step(1) } }
+                roundButton("\u{2192}", label: localization.t("pages.calendar.next", fallback: "Next")) { Task { await viewModel.step(1) } }
             }
             .frame(width: screenWidth - 16, alignment: .trailing)
             .offset(x: 0, y: (viewModel.mode == .agenda ? 68 : 86) + WM.topShift)
@@ -616,7 +617,13 @@ struct CalendarView: View {
     }
 
     private func formatReleaseDate(_ date: Date) -> String {
-        PlayarrLocalizedFormatting.formattedDate(date, locale: calendarLocale, format: "EEEE, d MMMM yyyy 'at' HH:mm")
+        let format: String
+        switch localization.resolvedLanguage {
+        case .en: format = "EEEE, d MMMM yyyy 'at' HH:mm"
+        case .th: format = "EEEEที่ d MMMM yyyy HH:mm"
+        case .ja: format = "yyyy年M月d日(EEEE) HH:mm"
+        }
+        return PlayarrLocalizedFormatting.formattedDate(date, locale: calendarLocale, format: format)
     }
 
     private func formatGroupDate(_ date: Date) -> String {
@@ -679,7 +686,7 @@ struct CalendarView: View {
         case .loading:
             CalendarSkeleton()
         case .failed(let message):
-            PlayarrFailureView(title: "Couldn\u{2019}t load the calendar", message: message) {
+            PlayarrFailureView(title: localization.t("pages.calendar.loadError", fallback: "The calendar could not be loaded"), message: message) {
                 Task { await viewModel.load() }
             }
         case .loaded:
@@ -717,7 +724,7 @@ struct CalendarView: View {
             LazyVStack(alignment: .leading, spacing: 14, pinnedViews: []) {
                 ForEach(groups) { group in
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(dayHeading(group.day, today: viewModel.today))
+                        Text(dayHeading(group.day, today: viewModel.today, locale: calendarLocale, language: localization.resolvedLanguage))
                             .font(.custom("Avenir Next", fixedSize: 11).weight(.heavy))
                             .tracking(0.6)
                             .foregroundStyle(group.day == viewModel.today ? PlayarrStyle.pink : PlayarrStyle.muted)
@@ -1073,7 +1080,7 @@ struct CalendarView: View {
             )
         }
         .parityButtonStyle(.plain)
-        .accessibilityLabel("\(dayHeading(day, today: viewModel.today)), \(count) releases")
+        .accessibilityLabel("\(dayHeading(day, today: viewModel.today, locale: calendarLocale, language: localization.resolvedLanguage)), \(count) releases")
     }
 
     private var emptyState: some View {
@@ -1092,14 +1099,34 @@ struct CalendarView: View {
     }
 }
 
-/// "TODAY", "TOMORROW", otherwise "MON 6 OCT".
-func dayHeading(_ day: String, today: String) -> String {
-    if day == today { return "TODAY" }
-    if CalendarDays.adding(days: 1, to: today) == day { return "TOMORROW" }
+/// Localized "TODAY", "TOMORROW", otherwise abbreviated weekday + date in the active locale.
+func dayHeading(
+    _ day: String,
+    today: String,
+    locale: Locale? = nil,
+    language: PlayarrResolvedLanguage? = nil
+) -> String {
+    let resolvedLanguage = language ?? PlayarrLanguagePreference.load(from: .standard).resolve()
+    let resolvedLocale = locale ?? resolvedLanguage.locale
+    if day == today {
+        switch resolvedLanguage {
+        case .en: return "TODAY"
+        case .th: return "วันนี้"
+        case .ja: return "今日"
+        }
+    }
+    if CalendarDays.adding(days: 1, to: today) == day {
+        switch resolvedLanguage {
+        case .en: return "TOMORROW"
+        case .th: return "พรุ่งนี้"
+        case .ja: return "明日"
+        }
+    }
     guard let date = CalendarDays.displayDate(day) else { return day }
     var style = Date.FormatStyle().weekday(.abbreviated).day().month(.abbreviated)
+    style.locale = resolvedLocale
     style.timeZone = TimeZone(identifier: "UTC") ?? .current
-    return date.formatted(style).uppercased()
+    return resolvedLanguage == .en ? date.formatted(style).uppercased(with: resolvedLocale) : date.formatted(style)
 }
 
 private struct CalendarItemRow: View {

@@ -90,7 +90,11 @@ struct HomeView: View {
             WorkDownloadSheet(work: work, apiClient: apiClient, downloadRepository: downloadRepository)
         }
         .task {
-            if case .idle = viewModel.loadState { await viewModel.load() }
+            if case .idle = viewModel.loadState {
+                await viewModel.load()
+            } else if let loaded = viewModel.loadedLanguage, loaded != localization.railLanguage {
+                await viewModel.load()
+            }
         }
         .onChange(of: localization.resolvedLanguage) { _, _ in
             Task { await viewModel.load() }
@@ -485,6 +489,7 @@ struct HomeView: View {
             downloadRepository: DownloadRepository(apiClient: apiClient)
         )
     }
+    .environmentObject(PlayarrLocalizationStore())
 }
 
 /// A horizontal rail with the web's edge fade: once the track has scrolled, a mask fades the cards that pass the page

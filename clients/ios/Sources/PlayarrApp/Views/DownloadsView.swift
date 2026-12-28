@@ -341,4 +341,5 @@ private struct DownloadRow: View {
     NavigationStack {
         DownloadsView(repository: DownloadRepository(apiClient: apiClient), apiClient: apiClient)
     }
+    .environmentObject(PlayarrLocalizationStore())
 }
