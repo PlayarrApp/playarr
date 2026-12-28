@@ -29,6 +29,25 @@ test("the static password is read from the environment when ~/.secrets is missin
   assert.equal(spawnSync("node", [join(here, "static-password.mjs")], { encoding: "utf8", env }).status, 2);
 });
 
+test("the static password prefers the environment over ~/.secrets and falls back when env is empty", () => {
+  const home = tmp(), env = { PATH: process.env.PATH, HOME: home, PARITY_SERVER_HOST: "127.0.0.1" };
+  writeFileSync(join(home, ".secrets"), "PLAYARR_PARITY_STATIC_PASSWORD=from-file\n", { mode: 0o600 });
+  const fromEnv = spawnSync("node", [join(here, "static-password.mjs")], { encoding: "utf8", env: { ...env, PLAYARR_PARITY_STATIC_PASSWORD: "from-env" } });
+  assert.equal(fromEnv.status, 0, fromEnv.stderr);
+  assert.equal(fromEnv.stdout, "from-env");
+  const fromFile = spawnSync("node", [join(here, "static-password.mjs")], { encoding: "utf8", env: { ...env, PLAYARR_PARITY_STATIC_PASSWORD: "" } });
+  assert.equal(fromFile.status, 0, fromFile.stderr);
+  assert.equal(fromFile.stdout, "from-file");
+});
+
+test("the static password strips a leading export prefix from ~/.secrets", () => {
+  const home = tmp(), env = { PATH: process.env.PATH, HOME: home, PARITY_SERVER_HOST: "127.0.0.1" };
+  writeFileSync(join(home, ".secrets"), "# export PLAYARR_PARITY_STATIC_PASSWORD=ignored\nexport PLAYARR_PARITY_STATIC_PASSWORD=\"exported-pass\"\n", { mode: 0o600 });
+  const ok = spawnSync("node", [join(here, "static-password.mjs")], { encoding: "utf8", env });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(ok.stdout, "exported-pass");
+});
+
 test("no Android script hardcodes the SDK path or the artwork port", () => {
   const files = readdirSync(join(here, "android-mobile"), { recursive: true }).map((f) => join("android-mobile", f))
     .concat(readdirSync(join(here, "android-tv")).map((f) => join("android-tv", f))).filter((f) => /\.(sh|py)$/.test(f));

@@ -20,7 +20,7 @@ const arg = (n) => { const i = process.argv.indexOf(`--${n}`); return i >= 0 ? p
 const home = arg("home"), serverBin = arg("server-bin");
 if (!home || !serverBin) throw new Error("usage: build-db.mjs --server-bin <playarr-server> --home <dir>");
 const cfg = loadParityConfig();
-const password = process.env.PLAYARR_PARITY_STATIC_PASSWORD ?? readSecrets()["PLAYARR_PARITY_STATIC_PASSWORD"];
+const password = process.env.PLAYARR_PARITY_STATIC_PASSWORD || readSecrets()["PLAYARR_PARITY_STATIC_PASSWORD"];
 if (!password) throw new Error("PLAYARR_PARITY_STATIC_PASSWORD is missing from ~/.secrets");
 // Image URLs stored in the DB. Clients that fetch images[].url directly (the Apple apps) need one they can reach: the hosted
 // instance sets PARITY_ART_BASE to the public tunnel path (https://<host>/art); the default is the loopback artwork server.

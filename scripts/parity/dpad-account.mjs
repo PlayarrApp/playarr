@@ -31,9 +31,10 @@ export function readSecrets(file = FILE, relevantKeys) {
     text = "";
   }
   for (const line of text.split("\n")) {
-    const i = line.indexOf("=");
-    const key = i > 0 && !line.startsWith("#") ? line.slice(0, i) : null;
-    if (key && (!wanted || wanted.has(key))) out[key] = line.slice(i + 1).replace(/^['"]|['"]$/g, "");
+    const body = line.trimStart().replace(/^export\s+/, "");
+    const i = body.indexOf("=");
+    const key = i > 0 && !body.startsWith("#") ? body.slice(0, i).trim() : null;
+    if (key && (!wanted || wanted.has(key))) out[key] = body.slice(i + 1).replace(/^['"]|['"]$/g, "");
   }
   return file === FILE ? staticOverlay(out) : out;
 }
@@ -41,7 +42,7 @@ export function readSecrets(file = FILE, relevantKeys) {
 // With the static parity server configured (PARITY_SERVER_URL, from parity.env), every script that reads the Device Test or per-client
 // parity account out of ~/.secrets gets the static server and its seeded account instead, so no capture reaches the live server.
 function staticAccount(out, env = process.env) {
-  const url = env.PARITY_SERVER_URL, user = env.PARITY_ACCOUNT_NAME, password = out.PLAYARR_PARITY_STATIC_PASSWORD ?? env.PLAYARR_PARITY_STATIC_PASSWORD;
+  const url = env.PARITY_SERVER_URL, user = env.PARITY_ACCOUNT_NAME, password = env.PLAYARR_PARITY_STATIC_PASSWORD || out.PLAYARR_PARITY_STATIC_PASSWORD;
   return url && user && password ? { url, user, password } : null;
 }
 
@@ -154,7 +155,7 @@ export function storeSecrets(values, file = FILE) {
 
 /** Credentials for a named client account. Explicit client selection never falls back to a shared user. */
 export function parityCredentials(env = process.env, sec = readSecrets()) {
-  if (env.PARITY_SERVER_URL && env.PARITY_ACCOUNT_NAME) return { username: env.PARITY_ACCOUNT_NAME, password: sec.PLAYARR_PARITY_STATIC_PASSWORD ?? env.PLAYARR_PARITY_STATIC_PASSWORD };
+  if (env.PARITY_SERVER_URL && env.PARITY_ACCOUNT_NAME) return { username: env.PARITY_ACCOUNT_NAME, password: env.PLAYARR_PARITY_STATIC_PASSWORD || sec.PLAYARR_PARITY_STATIC_PASSWORD };
   if (env.PARITY_CLIENT) {
     const keys = clientSecretKeys(env.PARITY_CLIENT);
     const username = sec[keys.username] ?? env[keys.username];
