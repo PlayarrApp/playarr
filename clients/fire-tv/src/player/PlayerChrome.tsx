@@ -152,7 +152,7 @@ function RoundButton(props: PlayerChromeProps & {nodeRef?: React.RefObject<View>
   // The web skips a disabled button when it walks the control row (rowControls filters `disabled`): it is drawn, never focused.
   if (props.focusable === false) {
     return (
-      <View accessibilityRole="button" accessibilityLabel={props.label} {...lx('button', props.web ?? props.label, 50)} style={innerStyle}>
+      <View {...lx('button', props.label, 50)} style={innerStyle}>
         <Icon name={props.icon} size={u(props.iconSize ?? 16)} color={props.dim ? colour.inkMuted : '#ffffff'} strokeWidth={2} />
       </View>
     );
@@ -160,9 +160,7 @@ function RoundButton(props: PlayerChromeProps & {nodeRef?: React.RefObject<View>
   return (
     <Pressable
       ref={props.nodeRef}
-      accessibilityRole="button"
-      accessibilityLabel={props.label}
-      {...lx('button', props.web ?? props.label, 50)}
+      {...lx('button', props.label, 50)}
       focusable={props.focusable}
       hasTVPreferredFocus={props.control === 'play'}
       onFocus={() => {
@@ -182,9 +180,7 @@ function Scrubber(props: PlayerChromeProps & {played: number; buffered: number; 
   const focused = props.focused === 'scrubber';
   return (
     <Pressable
-      accessibilityRole="adjustable"
-      accessibilityLabel={props.seekLabel}
-      {...lx('slider', 'Seek')}
+      {...lx('slider', props.seekLabel)}
       onFocus={() => {
         reportFocus('Seek');
         props.onFocusControl('scrubber');
@@ -223,9 +219,7 @@ function QualityPill(props: PlayerChromeProps & {qualityAriaLabel: string}): Rea
   return (
     <Pressable
       ref={props.qualityRef}
-      accessibilityRole="button"
-      accessibilityLabel={props.qualityAriaLabel}
-      {...lx('button', `Quality: ${props.qualityLabel}`, 999)}
+      {...lx('button', props.qualityAriaLabel, 999)}
       onFocus={() => {
         reportFocus(`Quality: ${props.qualityLabel}`);
         props.onFocusControl('quality');
@@ -263,10 +257,8 @@ function VolumeSlider(props: PlayerChromeProps & {volumeLabel: string}): React.R
   const level = props.muted ? 0 : props.volume;
   return (
     <View
-      accessibilityRole="adjustable"
-      accessibilityLabel={props.volumeLabel}
+      {...lx('textbox', props.volumeLabel)}
       accessibilityValue={{min: 0, max: 100, now: Math.round(level * 100)}}
-      {...lx('textbox', 'Volume')}
       style={{position: 'absolute', left: u(448.77), top: u(968), width: u(130), height: u(44), justifyContent: 'center'}}
     >
       <View style={{height: u(focused ? 6 : 4), borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.22)', overflow: 'hidden'}}>

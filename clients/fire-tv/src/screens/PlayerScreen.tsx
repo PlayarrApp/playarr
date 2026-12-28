@@ -66,7 +66,7 @@ import {TokenStore} from '@playarr-tv/device-auth';
 import type {PlaybackEngineState} from '@playarr-tv/player-core';
 import {useApiClient} from '../api/ApiClientProvider';
 import {ensureFireTvAccessToken} from '../auth/session';
-import {useLanguage} from '../i18n/LanguageProvider';
+import {useLanguage, type ResolvedLanguage} from '../i18n/LanguageProvider';
 import {useAppForeground, useRemoteKey} from '../platform';
 import {TvFocusScope, focusNode} from '../platform/focus';
 import {reportQuery} from '../debug/parityControl';
@@ -147,12 +147,27 @@ interface ActiveSession {
 /** Whether the engine's position is this session's own (see `ActiveSession.engine`). */
 const hasEngine = (session: ActiveSession): boolean => session.engine === 'loaded' || session.engine === 'started';
 
+const FIRE_TV_PLAYER_COPY: Record<ResolvedLanguage, {decodeError: string; castUnavailable: string}> = {
+  en: {
+    decodeError: 'This device cannot decode it (often its audio format). Choose a quality below to have the server convert it.',
+    castUnavailable: 'Casting is not available on this TV',
+  },
+  th: {
+    decodeError: 'อุปกรณ์นี้ไม่สามารถถอดรหัสไฟล์นี้ได้ (มักเกิดจากรูปแบบเสียง) เลือกคุณภาพด้านล่างเพื่อให้เซิร์ฟเวอร์แปลงไฟล์ให้',
+    castUnavailable: 'ทีวีเครื่องนี้ไม่รองรับการแคสต์',
+  },
+  ja: {
+    decodeError: 'この端末ではデコードできません（音声形式が原因の場合があります）。下の画質を選んでサーバー側で変換してください。',
+    castUnavailable: 'このテレビではキャストを利用できません',
+  },
+};
+
 export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(function PlayerScreen(
   {userId, onClose, onVisibleChange},
   ref
 ): JSX.Element | null {
   const client = useApiClient();
-  const {t} = useLanguage();
+  const {t, language} = useLanguage();
   // One VegaPlaybackEngine for the app's whole lifetime (design doc §6.3's
   // single-decoder discipline) -- see getSharedVegaPlaybackEngine's own
   // comment. `new TokenStore()` here matches the established precedent
@@ -763,7 +778,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
           <Text style={styles.errorMessage}>
             {negotiationFailed
               ? negotiationErrorText(negotiation.status === 'error' ? negotiation.message : '')
-              : t('components.player.surface.errorCodec')}
+              : FIRE_TV_PLAYER_COPY[language].decodeError}
           </Text>
           <View style={{flexDirection: 'row'}}>
             {qualityOptions.length > 1 ? (
@@ -895,7 +910,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
       ) : null}
       {menu === 'cast' ? (
         <Sheet title={t('components.player.cast.button')} onClose={closeMenu}>
-          <SheetOption label={t('components.player.cast.unavailableBrowser')} onPress={closeMenu} hasTVPreferredFocus />
+          <SheetOption label={FIRE_TV_PLAYER_COPY[language].castUnavailable} onPress={closeMenu} hasTVPreferredFocus />
         </Sheet>
       ) : null}
     </View>
