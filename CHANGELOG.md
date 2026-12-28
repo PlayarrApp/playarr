@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fixed HarmonyOS `DownloadEngine` and `SessionManager` session handling (mo-lt2m5k / 17.10977): abort stale chunk/ticket retries after a session change, clear and cancel the download queue on profile switch or sign-out, serialize token refresh and PIN unlock behind a shared single-flight slot, and roll back partial token writes in `establishSession`.
 - Android: the artist page no longer draws album details over the page header, on TV or phone.
 - Android phone: "Other sources" no longer touches the search field when a search has no library results.
 - Android: the player no longer repeats the language and codec in the name of an untitled audio track.
