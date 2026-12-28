@@ -1375,6 +1375,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Match the Android phone and TV artist page layout to Playarr Web with a circular perspective album cover flow, details placed below the art on phone and beside it on TV, an inline transport band with playback controls and scrubbing, theme-aware dark and light colours, and initial D-pad focus on the selected album (0.10979, mo-tj24e4).
 - Kill the spawned download ffmpeg process and return `TranscodeError::NoCapacity` when suspension fails after preemption (for example on Windows) instead of letting it run without a permit (mo-pr6jzo, 17.10981).
 - Extend the parity workflow secret guard to reject `secrets[...]` lookups other than the VNC password form, with unit test coverage (mo-pr6jzo, 17.10981).
 - Pin FFmpeg 9.1 static builds with SHA-256 verification in `.github/actions/parity-server/action.yml` instead of unpinned `brew`/`choco` installs (mo-pr6jzo, 17.10981).
