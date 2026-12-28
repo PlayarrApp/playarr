@@ -13,6 +13,7 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fixed the phone player quality button overflowing its 44 px box at narrow portrait widths (360 dp) on both web and Android by sizing the pill to its label with `min-width: 0`, single-line ellipsis truncation, and bounded layout (mo-8zgk4o, 0.10980).
 - Aligned static parity password precedence across `scripts/parity/static-password.mjs`, `scripts/parity/dpad-account.mjs`, and `scripts/parity/static/build-db.mjs` so `PLAYARR_PARITY_STATIC_PASSWORD` in the environment takes precedence over `~/.secrets`, falling back when unset or empty.
 - Stripped leading `export ` prefixes when reading `~/.secrets` in `readSecrets` (`scripts/parity/dpad-account.mjs`) and detecting static mode in `scripts/parity/parity-config.mjs` so exported secret lines work with `signin.sh` and `seed-playlist.sh`.
 - Disabled touch mode in `@Before` for the TV D-pad instrumentation suites (`PlayarrTvNavigationUiTest`, `PlayarrCalendarTvNavUiTest`, `PlayarrScrubberFocusUiTest`) so programmatic focus requests succeed when run on phone emulators.
