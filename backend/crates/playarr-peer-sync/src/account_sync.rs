@@ -11,6 +11,13 @@
 //! `device_allow`/`access_schedule`) behind an `origin_peer_id` match -- see
 //! [`resolve_policy`]'s doc comment.
 //!
+//! **Deletion authority (origin-only)**: only a row's origin peer (where the
+//! authenticated sender matches both `incoming.origin_peer_id` and any local
+//! `origin_peer_id`) may set or clear `deleted_at` for a `user` or `policy`
+//! across the group. Non-origin updates preserve `local_meta.deleted_at` on
+//! existing rows and insert relayed unknown policies with `deleted_at: None`
+//! (and all privileged fields stripped), logging the attempt for admin review.
+//!
 //! **`user_invites`/`user_invite_requests` are not plain LWW** (§2.5,
 //! Phase 4) -- `sync_invites` below applies `UserInviteRepo::upsert`/
 //! `UserInviteRequestRepo::upsert`, neither of which compares `updated_at`
@@ -573,7 +580,9 @@ pub async fn apply_accounts_response(
                         SyncMetadata {
                             updated_at: row.updated_at,
                             origin_peer_id: None,
-                            deleted_at: row.deleted_at,
+                            // Origin-only delete authority: a non-origin relay
+                            // must not pre-tombstone an unknown policy.
+                            deleted_at: None,
                         },
                     )
                     .await;
@@ -633,9 +642,9 @@ pub async fn apply_accounts_response(
                         SyncMetadata {
                             updated_at: row.updated_at,
                             // Privileged fields didn't move -- the local
-                            // origin claim is unchanged.
+                            // origin claim and deletion state are unchanged.
                             origin_peer_id: local_meta.origin_peer_id,
-                            deleted_at: row.deleted_at,
+                            deleted_at: local_meta.deleted_at,
                         },
                     )
                     .await;
@@ -775,9 +784,9 @@ pub async fn apply_accounts_response(
                         SyncMetadata {
                             updated_at: row.updated_at,
                             // Privileged fields didn't move -- the local
-                            // origin claim is unchanged.
+                            // origin claim and deletion state are unchanged.
                             origin_peer_id: local_meta.origin_peer_id,
-                            deleted_at: row.deleted_at,
+                            deleted_at: local_meta.deleted_at,
                         },
                     )
                     .await;
@@ -2324,8 +2333,38 @@ mod tests {
             .unwrap();
 
         let deleted_at = start + Duration::minutes(4);
+        // Deletion originates from the row's origin peer (`peer_a`).
+        apply_accounts_response(
+            AccountsResponse {
+                policies: vec![],
+                users: vec![UserSyncRow {
+                    user: user.clone(),
+                    updated_at: deleted_at,
+                    origin_peer_id: Some(peer_a),
+                    deleted_at: Some(deleted_at),
+                }],
+                server_time: "cursor".to_string(),
+            },
+            peer_a,
+            Uuid::new_v4(),
+            &harness.user_repo,
+            &harness.policy_repo,
+            &harness.sync_state_repo,
+            &harness.conflict_log_repo,
+        )
+        .await
+        .unwrap();
+        assert!(harness
+            .user_repo
+            .get_sync_metadata(user.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some());
+
+        // A relayed copy from a non-origin peer, older or newer, must not undo it.
         for (updated_at, deleted_at) in [
-            (deleted_at, Some(deleted_at)),
             (start + Duration::minutes(2), None),
             (start + Duration::minutes(6), None),
         ] {
@@ -2504,5 +2543,239 @@ mod tests {
 
         // All 4 rows logged conflicts requiring admin review.
         assert_eq!(outcome.conflicts_logged, 4);
+    }
+
+    #[tokio::test]
+    async fn non_origin_peer_cannot_delete_user_or_policy_or_pre_tombstone_relayed_policy() {
+        let harness = harness().await;
+        let origin_peer = Uuid::new_v4();
+        let other_peer = Uuid::new_v4();
+        let self_peer_id = origin_peer;
+        let now = Utc::now();
+
+        let local_policy = sample_policy(Uuid::new_v4());
+        harness
+            .policy_repo
+            .apply_synced(
+                &local_policy,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let local_user = sample_user(Uuid::new_v4(), local_policy.id);
+        harness
+            .user_repo
+            .apply_synced(
+                &local_user,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let relayed_policy = sample_policy(Uuid::new_v4());
+        let delete_time = now - Duration::minutes(1);
+
+        let mut policy_delete_attempt = local_policy.clone();
+        policy_delete_attempt.name = "Updated Policy Name".to_string();
+        let mut user_delete_attempt = local_user.clone();
+        user_delete_attempt.display_name = "Updated User Display".to_string();
+
+        let outcome = apply_accounts_response(
+            AccountsResponse {
+                policies: vec![
+                    PolicySyncRow {
+                        policy: policy_delete_attempt,
+                        updated_at: delete_time,
+                        origin_peer_id: Some(origin_peer),
+                        deleted_at: Some(delete_time),
+                    },
+                    PolicySyncRow {
+                        policy: relayed_policy.clone(),
+                        updated_at: delete_time,
+                        origin_peer_id: Some(origin_peer),
+                        deleted_at: Some(delete_time),
+                    },
+                ],
+                users: vec![UserSyncRow {
+                    user: user_delete_attempt,
+                    updated_at: delete_time,
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: Some(delete_time),
+                }],
+                server_time: "cursor-non-origin-delete".to_string(),
+            },
+            other_peer,
+            self_peer_id,
+            &harness.user_repo,
+            &harness.policy_repo,
+            &harness.sync_state_repo,
+            &harness.conflict_log_repo,
+        )
+        .await
+        .expect("non-origin delete attempts should not abort sync");
+
+        // Existing policy and user remain active (not deleted).
+        assert_eq!(
+            harness
+                .policy_repo
+                .find_by_id(local_policy.id)
+                .await
+                .unwrap()
+                .expect("policy must remain active after non-origin delete")
+                .name,
+            "Updated Policy Name"
+        );
+        assert!(harness
+            .policy_repo
+            .get_sync_metadata(local_policy.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none());
+
+        assert_eq!(
+            harness
+                .user_repo
+                .find_by_id(local_user.id)
+                .await
+                .unwrap()
+                .expect("user must remain active after non-origin delete")
+                .display_name,
+            "Updated User Display"
+        );
+        assert!(harness
+            .user_repo
+            .get_sync_metadata(local_user.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none());
+
+        // Unknown relayed policy is inserted stripped and not pre-tombstoned.
+        let stored_relayed = harness
+            .policy_repo
+            .find_by_id(relayed_policy.id)
+            .await
+            .unwrap()
+            .expect("relayed policy must not be pre-tombstoned");
+        assert!(!stored_relayed.is_admin);
+        assert!(harness
+            .policy_repo
+            .get_sync_metadata(relayed_policy.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_none());
+
+        assert_eq!(outcome.conflicts_logged, 3);
+    }
+
+    #[tokio::test]
+    async fn origin_peer_can_propagate_user_and_policy_deletions() {
+        let harness = harness().await;
+        let origin_peer = Uuid::new_v4();
+        let self_peer_id = Uuid::new_v4();
+        let now = Utc::now();
+
+        let local_policy = sample_policy(Uuid::new_v4());
+        harness
+            .policy_repo
+            .apply_synced(
+                &local_policy,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let local_user = sample_user(Uuid::new_v4(), local_policy.id);
+        harness
+            .user_repo
+            .apply_synced(
+                &local_user,
+                SyncMetadata {
+                    updated_at: now - Duration::minutes(10),
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: None,
+                },
+            )
+            .await
+            .unwrap();
+
+        let delete_time = now - Duration::minutes(1);
+        let outcome = apply_accounts_response(
+            AccountsResponse {
+                policies: vec![PolicySyncRow {
+                    policy: local_policy.clone(),
+                    updated_at: delete_time,
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: Some(delete_time),
+                }],
+                users: vec![UserSyncRow {
+                    user: local_user.clone(),
+                    updated_at: delete_time,
+                    origin_peer_id: Some(origin_peer),
+                    deleted_at: Some(delete_time),
+                }],
+                server_time: "cursor-origin-delete".to_string(),
+            },
+            origin_peer,
+            self_peer_id,
+            &harness.user_repo,
+            &harness.policy_repo,
+            &harness.sync_state_repo,
+            &harness.conflict_log_repo,
+        )
+        .await
+        .expect("origin delete propagation succeeds");
+
+        assert_eq!(outcome.policies_applied, 1);
+        assert_eq!(outcome.users_applied, 1);
+        assert_eq!(outcome.conflicts_logged, 0);
+
+        assert!(harness
+            .policy_repo
+            .find_by_id(local_policy.id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(harness
+            .policy_repo
+            .get_sync_metadata(local_policy.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some());
+
+        assert!(harness
+            .user_repo
+            .find_by_id(local_user.id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(harness
+            .user_repo
+            .get_sync_metadata(local_user.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .deleted_at
+            .is_some());
     }
 }

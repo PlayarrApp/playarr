@@ -1,0 +1,2 @@
+- Fixed `account_sync` user and policy deletion propagation so local soft-deletes advance `updated_at` alongside `deleted_at` (matching `source_instances`), allowing tombstones to propagate across pull and push sync cursors (`mo-o61y4a`).
+- Enforced origin-only delete authority on `users` and `policies` in `account_sync` so non-origin peers preserve `local_meta.deleted_at` on updates and cannot pre-tombstone relayed policies on insert, with regression and end-to-end tests (`mo-o61y4a`).

@@ -300,9 +300,11 @@ impl UserRepo for SqlxUserRepo {
         // `AND deleted_at IS NULL` makes a double-delete behave exactly
         // like the hard delete this replaced (`NotFound` the second time),
         // rather than silently re-stamping `deleted_at` with a later time.
-        let sql = "UPDATE users SET deleted_at = ?, username = username || ? WHERE id = ? AND deleted_at IS NULL";
+        let sql = "UPDATE users SET updated_at = ?, deleted_at = ?, username = username || ? WHERE id = ? AND deleted_at IS NULL";
+        let deleted_at = format_datetime(chrono::Utc::now());
         let result = sqlx::query(sql)
-            .bind(format_datetime(chrono::Utc::now()))
+            .bind(&deleted_at)
+            .bind(&deleted_at)
             .bind(tombstone_suffix(id))
             .bind(id.to_string())
             .execute(&self.pool)
@@ -1163,6 +1165,33 @@ mod tests {
         let rows = repo.list_updated_since(None).await.unwrap();
         let position = |id: Uuid| rows.iter().position(|(user, _)| user.id == id).unwrap();
         assert!(position(older.id) < position(newer.id));
+    }
+
+    #[tokio::test]
+    async fn delete_advances_updated_at_so_tombstone_propagates_since_cursor() {
+        let pool = test_sqlite_pool().await;
+        let policy_id = sample_policy_id(&pool).await;
+        let repo = SqlxUserRepo::new(pool);
+        let user = sample_user(policy_id, "cursor-delete-user");
+        let before_delete = Utc::now().trunc_subsecs(3) - Duration::minutes(5);
+        repo.apply_synced(
+            &user,
+            SyncMetadata {
+                updated_at: before_delete,
+                origin_peer_id: None,
+                deleted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        repo.delete(user.id).await.unwrap();
+
+        let rows = repo.list_updated_since(Some(before_delete)).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.id, user.id);
+        assert!(rows[0].1.deleted_at.is_some());
+        assert!(rows[0].1.updated_at > before_delete);
     }
 
     #[tokio::test]

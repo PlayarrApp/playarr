@@ -239,9 +239,11 @@ impl PolicyRepo for SqlxPolicyRepo {
         // see `SqlxUserRepo::delete`'s doc comment for the full rationale,
         // including why `AND deleted_at IS NULL` keeps a double-delete
         // returning `NotFound` exactly like the hard delete this replaced.
-        let sql = "UPDATE policies SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL";
+        let sql = "UPDATE policies SET updated_at = ?, deleted_at = ? WHERE id = ? AND deleted_at IS NULL";
+        let deleted_at = format_datetime(chrono::Utc::now());
         let result = sqlx::query(sql)
-            .bind(format_datetime(chrono::Utc::now()))
+            .bind(&deleted_at)
+            .bind(&deleted_at)
             .bind(id.to_string())
             .execute(&self.pool)
             .await?;
@@ -843,5 +845,31 @@ mod tests {
         let rows = repo.list_updated_since(None).await.unwrap();
         let position = |id: Uuid| rows.iter().position(|(policy, _)| policy.id == id).unwrap();
         assert!(position(older.id) < position(newer.id));
+    }
+
+    #[tokio::test]
+    async fn delete_advances_updated_at_so_tombstone_propagates_since_cursor() {
+        let pool = test_sqlite_pool().await;
+        let repo = SqlxPolicyRepo::new(pool);
+        let policy = sample_policy("Cursor Delete Policy");
+        let before_delete = Utc::now().trunc_subsecs(3) - chrono::Duration::minutes(5);
+        repo.apply_synced(
+            &policy,
+            SyncMetadata {
+                updated_at: before_delete,
+                origin_peer_id: None,
+                deleted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        repo.delete(policy.id).await.unwrap();
+
+        let rows = repo.list_updated_since(Some(before_delete)).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].0.id, policy.id);
+        assert!(rows[0].1.deleted_at.is_some());
+        assert!(rows[0].1.updated_at > before_delete);
     }
 }
