@@ -128,14 +128,14 @@ final class WorkDetailViewModelTests: XCTestCase {
         XCTAssertEqual(absentSynopsis.actionsTopMargin, 12, accuracy: 0.001)
     }
 
-    func testTabletEpisodeAirDateUsesCurrentLocaleAndUTC() throws {
+    func testTabletEpisodeAirDateUsesResolvedLocaleAndUTC() throws {
         let input = "2026-01-02"
         let parser = ISO8601DateFormatter()
         parser.formatOptions = [.withFullDate]
         parser.timeZone = TimeZone(secondsFromGMT: 0)!
         let date = try XCTUnwrap(parser.date(from: input))
         let expected = DateFormatter()
-        expected.locale = Locale.current
+        expected.locale = PlayarrLanguagePreference.load(from: .standard).resolve().locale
         expected.timeZone = TimeZone(secondsFromGMT: 0)!
         expected.setLocalizedDateFormatFromTemplate("dMMMy")
 
