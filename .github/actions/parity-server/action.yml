@@ -19,11 +19,41 @@ runs:
         path: ${{ runner.temp }}/parity-server/bin
 
     # The server draws the chapter thumbnails of the title pages with ffmpeg.
+    # Pin FFmpeg 9.1 static builds with verified SHA-256 checksums instead of unpinned brew/choco installs.
     - name: Install ffmpeg
       shell: bash
       run: |
+        set -euo pipefail
         command -v ffmpeg >/dev/null && exit 0
-        if [[ "$RUNNER_OS" == Windows ]]; then choco install ffmpeg -y --no-progress; else HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet ffmpeg; fi
+        dir="$RUNNER_TEMP/parity-ffmpeg"
+        mkdir -p "$dir/bin"
+        if [[ "$RUNNER_OS" == Windows ]]; then
+          url="https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+          sha256="b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+        elif [[ "$RUNNER_ARCH" == ARM64 ]]; then
+          url="https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1/ffmpeg.zip"
+          sha256="1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1"
+        else
+          url="https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1/ffmpeg.zip"
+          sha256="35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e"
+        fi
+        archive="$dir/ffmpeg.zip"
+        curl -fL --retry 3 -o "$archive" "$url"
+        if command -v sha256sum >/dev/null 2>&1; then
+          echo "$sha256  $archive" | sha256sum -c -
+        else
+          echo "$sha256  $archive" | shasum -a 256 -c -
+        fi
+        unzip -oq "$archive" -d "$dir/extract"
+        ffmpeg_bin="$(find "$dir/extract" -type f \( -name ffmpeg -o -name ffmpeg.exe \) | head -n 1)"
+        if [[ -z "$ffmpeg_bin" ]]; then
+          echo "::error::ffmpeg binary not found in archive"
+          exit 1
+        fi
+        chmod +x "$ffmpeg_bin"
+        cp "$ffmpeg_bin" "$dir/bin/"
+        rm -rf "$archive" "$dir/extract"
+        echo "$dir/bin" >> "$GITHUB_PATH"
 
     - name: Start the server on loopback
       shell: bash
