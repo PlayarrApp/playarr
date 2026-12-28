@@ -6,7 +6,7 @@
 import React, {useState} from 'react';
 import {Pressable, View} from 'react-native';
 import type {ApiClient, HouseholdStatus} from '@playarr-tv/api-client';
-import {useLanguage} from '../i18n/LanguageProvider';
+import {localeTagFor, useLanguage} from '../i18n/LanguageProvider';
 import {approvalSubjectFor, householdBlockFromStatus, remainingMinutes} from '../lib/householdState';
 import {mix} from '../theme/color';
 import {useTheme} from '../theme/ThemeProvider';
@@ -17,7 +17,7 @@ import {Stage} from '../tv/Stage';
 function formatUntil(iso: string | null, language: string): string | null {
   if (!iso) return null;
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : date.toLocaleString(language === 'en' ? 'en-GB' : language);
+  return Number.isNaN(date.getTime()) ? null : date.toLocaleString(localeTagFor(language));
 }
 
 function Pill({label, onPress, disabled, hasTVPreferredFocus, w}: {label: string; onPress: () => void; disabled?: boolean; hasTVPreferredFocus?: boolean; w: number}): React.ReactElement {

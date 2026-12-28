@@ -235,8 +235,8 @@ describe('<App>', () => {
     const json = tree?.toJSON();
     expect(json).not.toBeNull();
     const asText = JSON.stringify(json);
-    expect(asText).toContain('PAIR THIS DEVICE');
-    expect(asText).toContain('Getting your Playarr code');
+    expect(asText).toContain('Sign in on another device');
+    expect(asText).toContain('Creating a secure sign-in code');
 
     // `<PlayerScreen>` is mounted (its hooks all ran without throwing, the
     // whole point of this test) but hidden -- `show()` was never called, so

@@ -30,6 +30,7 @@ import {colour} from '../theme/tokens';
 import {text as textStyle} from '../theme/styles';
 import {sw} from '../theme/scale';
 import type {WorkKind} from '@playarr-tv/api-client';
+import {useLanguage} from '../i18n/LanguageProvider';
 import type {RouteName} from '../navigation/routes';
 import {NAV_GROUPS, visibleNavGroups, type NavIconName, type NavItem} from './navGroups';
 
@@ -116,7 +117,7 @@ export interface NavRailProps {
   groups?: typeof NAV_GROUPS;
 }
 
-const EXPANDED_LABEL_WIDTH = 74;
+const EXPANDED_LABEL_WIDTH = 96;
 
 function NavLink({
   item,
@@ -127,9 +128,11 @@ function NavLink({
   isActive: boolean;
   onNavigate: (route: RouteName) => void;
 }) {
+  const {t} = useLanguage();
   const [focused, setFocused] = useState(false);
   const expanded = focused || isActive;
   const labelWidth = useState(() => new Animated.Value(isActive ? EXPANDED_LABEL_WIDTH : 0))[0];
+  const label = t(item.labelKey);
 
   const handleFocus = () => {
     setFocused(true);
@@ -153,7 +156,7 @@ function NavLink({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={item.label}
+      accessibilityLabel={label}
       accessibilityState={{selected: isActive}}
       onFocus={handleFocus}
       onBlur={handleBlur}
@@ -163,9 +166,9 @@ function NavLink({
       <View style={styles.icon}>
         <NavIcon name={item.icon} colourValue={iconColour} />
       </View>
-      <Animated.View style={{width: labelWidth, overflow: 'hidden'}}>
-        <Text style={[styles.label, {color: iconColour}]} numberOfLines={1}>
-          {item.label}
+      <Animated.View style={{width: labelWidth, overflow: 'hidden', flexShrink: 1}}>
+        <Text style={[styles.label, {color: iconColour}]} numberOfLines={1} ellipsizeMode="tail">
+          {label}
         </Text>
       </Animated.View>
     </Pressable>
@@ -193,7 +196,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     minWidth: sw(44),
-    height: sw(44),
+    minHeight: sw(44),
+    paddingVertical: sw(6),
     paddingHorizontal: sw(12),
     borderRadius: 999,
   },
@@ -210,6 +214,7 @@ const styles = StyleSheet.create({
   },
   label: {
     ...textStyle.caption,
+    lineHeight: Math.round((textStyle.caption.fontSize ?? 12) * 1.4),
     marginLeft: sw(8),
     textTransform: 'uppercase',
     letterSpacing: 1,
@@ -223,12 +228,13 @@ const styles = StyleSheet.create({
  * app's own `availableWorkKinds !== null` guard.
  */
 export function NavRail(props: NavRailProps): React.ReactElement | null {
+  const {t} = useLanguage();
   const {availableWorkKinds, activeRoute, onNavigate, groups = NAV_GROUPS} = props;
   const visible = visibleNavGroups(availableWorkKinds, groups);
   if (visible.length === 0) return null;
 
   return (
-    <View style={styles.root} accessibilityRole="tablist">
+    <View style={styles.root} accessibilityRole="tablist" accessibilityLabel={t('shell.nav.ariaLabel')}>
       {visible.map((group) => (
         <View key={group.id} style={styles.group}>
           {group.items.map((item) => (

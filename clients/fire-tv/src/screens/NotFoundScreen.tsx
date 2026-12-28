@@ -18,13 +18,7 @@
  * note in the class doc above) and dropping it costs nothing functional, so
  * this screen renders text only until that component exists to swap in.
  *
- * Strings are hard-coded from `clients/tv-web/web/src/lib/i18n/translations/
- * en.ts`'s `pages.notFound.*` keys rather than routed through a
- * `useLanguage()` call, because `src/i18n/LanguageProvider.tsx` (design doc
- * §2's directory layout, build-order step 8) does not exist yet in this
- * worktree -- wiring this screen to real translations is a mechanical
- * follow-up once that provider lands, not a rewrite of this screen's
- * structure.
+ * Strings are sourced from `pages.notFound.*` via `useLanguage()`.
  */
 // `React` itself must be a real value import, not just `useState` -- this
 // project's babel.config.js forces the CLASSIC JSX runtime project-wide
@@ -40,6 +34,7 @@
 // render test like this screen's own `.test.tsx` exists to catch.
 import React, {useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
+import {useLanguage} from '../i18n/LanguageProvider';
 import {colour} from '../theme/tokens';
 import {layout, text} from '../theme/styles';
 import {sh, sw} from '../theme/scale';
@@ -58,6 +53,7 @@ export interface NotFoundScreenProps {
 }
 
 export function NotFoundScreen({navigation}: NotFoundScreenProps): JSX.Element {
+  const {t} = useLanguage();
   // RN 0.72's `Pressable` render-prop state is typed `{pressed: boolean}`
   // only (no `focused`) -- design doc §4.4's own policy is that anything
   // other than a bare `<Button>`/`<TouchableOpacity>` renders its own focus
@@ -65,19 +61,48 @@ export function NotFoundScreen({navigation}: NotFoundScreenProps): JSX.Element {
   // does, rather than reaching for a `focused` render-prop field this RN
   // version's own `.d.ts` doesn't define.
   const [focused, setFocused] = useState(false);
+  const actionLabel = navigation.canGoBack ? t('components.mediaContextMenu.back') : t('pages.library.backToHome');
 
   return (
     <View style={layout.appScreen}>
       <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', gap: sh(16)}}>
-        <Text style={[text.caption, {color: colour.stageKicker, textTransform: 'uppercase', letterSpacing: sw(2)}]}>
-          Lost in the library
+        <Text
+          style={[
+            text.caption,
+            {
+              color: colour.stageKicker,
+              textTransform: 'uppercase',
+              letterSpacing: sw(2),
+              lineHeight: Math.round((text.caption.fontSize ?? 12) * 1.4),
+            },
+          ]}
+        >
+          {t('pages.notFound.kicker')}
         </Text>
-        <Text style={[text.display, {color: colour.ink}]}>Page not found</Text>
-        <Text style={[text.body, {color: colour.inkSoft, textAlign: 'center', maxWidth: sw(720)}]}>
-          The address may be incorrect, or the page may have moved somewhere else.
+        <Text
+          style={[
+            text.display,
+            {color: colour.ink, lineHeight: Math.round((text.display.fontSize ?? 32) * 1.35)},
+          ]}
+        >
+          {t('pages.notFound.heading')}
+        </Text>
+        <Text
+          style={[
+            text.body,
+            {
+              color: colour.inkSoft,
+              textAlign: 'center',
+              maxWidth: sw(720),
+              lineHeight: Math.round((text.body.fontSize ?? 16) * 1.4),
+            },
+          ]}
+        >
+          {t('pages.notFound.description')}
         </Text>
         <Pressable
           accessibilityRole="button"
+          accessibilityLabel={actionLabel}
           hasTVPreferredFocus
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
@@ -90,8 +115,16 @@ export function NotFoundScreen({navigation}: NotFoundScreenProps): JSX.Element {
             backgroundColor: focused ? colour.accent : colour.surfaceStrong,
           }}
         >
-          <Text style={[text.bodyEmphasis, {color: focused ? colour.onAccent : colour.ink}]}>
-            {navigation.canGoBack ? 'Go back' : 'Back to Home'}
+          <Text
+            style={[
+              text.bodyEmphasis,
+              {
+                color: focused ? colour.onAccent : colour.ink,
+                lineHeight: Math.round((text.bodyEmphasis.fontSize ?? 16) * 1.4),
+              },
+            ]}
+          >
+            {actionLabel}
           </Text>
         </Pressable>
       </View>

@@ -52,13 +52,14 @@ import {I18nManager} from 'react-native';
 import {
   isLanguagePreference,
   LANGUAGE_NAMES,
+  localeTagFor,
   SUPPORTED_LANGUAGES,
   type LanguagePreference,
   type ResolvedLanguage,
 } from '../../../tv-web/web/src/lib/i18n/languages';
 import {translations, type TranslationKey} from '../../../tv-web/web/src/lib/i18n/translations';
 
-export {LANGUAGE_NAMES, SUPPORTED_LANGUAGES};
+export {LANGUAGE_NAMES, localeTagFor, SUPPORTED_LANGUAGES};
 export type {LanguagePreference, ResolvedLanguage, TranslationKey};
 
 /**

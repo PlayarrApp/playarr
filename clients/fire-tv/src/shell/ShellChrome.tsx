@@ -9,6 +9,7 @@ import type {WorkKind} from '@playarr-tv/api-client';
 import {reportFocus} from '../debug/parityControl';
 import {lf, lx} from '../debug/layoutMarks';
 import {ProfileAvatar} from '../components/ProfileAvatar';
+import {localeTagFor, useLanguage, type TranslationKey} from '../i18n/LanguageProvider';
 import {mix} from '../theme/color';
 import {textRun} from '../theme/fonts';
 import {sw} from '../theme/scale';
@@ -22,6 +23,7 @@ export type RailTarget = 'downloads' | 'search' | 'home' | 'series' | 'movies' |
 
 interface RailItem {
   target: RailTarget;
+  labelKey: TranslationKey;
   label: string;
   icon: IconName;
   /** Shown only when the server has this kind of work (the web filters its rail the same way). */
@@ -37,27 +39,27 @@ const RAIL_GROUPS: readonly RailGroup[] = [
   {
     id: 'search',
     items: [
-      {target: 'downloads', label: 'Downloads', icon: 'downloads'},
-      {target: 'search', label: 'Search', icon: 'search'},
+      {target: 'downloads', labelKey: 'shell.nav.downloads', label: 'Downloads', icon: 'downloads'},
+      {target: 'search', labelKey: 'shell.nav.search', label: 'Search', icon: 'search'},
     ],
   },
   {
     id: 'library',
     items: [
-      {target: 'home', label: 'Home', icon: 'home'},
-      {target: 'series', label: 'Series', icon: 'series', workKind: 'series'},
-      {target: 'movies', label: 'Movies', icon: 'movies', workKind: 'movie'},
-      {target: 'sites', label: 'Sites', icon: 'sites', workKind: 'site'},
-      {target: 'music', label: 'Music', icon: 'music', workKind: 'artist'},
+      {target: 'home', labelKey: 'shell.nav.home', label: 'Home', icon: 'home'},
+      {target: 'series', labelKey: 'shell.nav.series', label: 'Series', icon: 'series', workKind: 'series'},
+      {target: 'movies', labelKey: 'shell.nav.movies', label: 'Movies', icon: 'movies', workKind: 'movie'},
+      {target: 'sites', labelKey: 'shell.nav.sites', label: 'Sites', icon: 'sites', workKind: 'site'},
+      {target: 'music', labelKey: 'shell.nav.music', label: 'Music', icon: 'music', workKind: 'artist'},
     ],
   },
   {
     id: 'playlists',
     items: [
-      {target: 'playlists', label: 'Playlists', icon: 'playlists'},
-      {target: 'watchlist', label: 'Watchlist', icon: 'watchlist'},
-      {target: 'requests', label: 'Requests', icon: 'requests'},
-      {target: 'calendar', label: 'Calendar', icon: 'calendar'},
+      {target: 'playlists', labelKey: 'shell.nav.playlists', label: 'Playlists', icon: 'playlists'},
+      {target: 'watchlist', labelKey: 'shell.nav.watchlist', label: 'Watchlist', icon: 'watchlist'},
+      {target: 'requests', labelKey: 'shell.nav.requests', label: 'Requests', icon: 'requests'},
+      {target: 'calendar', labelKey: 'shell.nav.calendar', label: 'Calendar', icon: 'calendar'},
     ],
   },
 ];
@@ -113,8 +115,10 @@ function RailLink({
   down?: number;
 }): React.ReactElement {
   const {colour} = useTheme();
+  const {t} = useLanguage();
   const [focused, setFocused] = useState(false);
   const lit = active || focused;
+  const label = t(item.labelKey);
   // A stable callback: an inline ref function is detached and re-attached on every commit, and its setState then
   // re-rendered the rail without end (the JS thread froze and the remote went dead).
   const activeRefCallback = useCallback(
@@ -129,9 +133,9 @@ function RailLink({
     <Pressable
       ref={activeRefCallback}
       accessibilityRole="button"
-      accessibilityLabel={item.label}
+      accessibilityLabel={label}
       accessibilityState={{selected: active}}
-      {...lx('link', item.label)}
+      {...lx('link', label)}
       {...({nextFocusUp: up, nextFocusDown: down} as object)}
       onFocus={(event) => {
         reportFocus(item.label, {rail: 'nav', index}, undefined, event.nativeEvent.target);
@@ -141,7 +145,8 @@ function RailLink({
       onPress={() => onSelect(item.target)}
       style={{
         width: sw(ITEM),
-        height: sw(ITEM),
+        minHeight: sw(ITEM),
+        paddingVertical: sw(4),
         borderRadius: sw(16),
         alignItems: 'center',
         justifyContent: 'center',
@@ -150,9 +155,9 @@ function RailLink({
       }}
     >
       <Icon name={item.icon} size={sw(20)} color={ink} />
-      <View style={{marginTop: sw(4.8)}}>
-        <T size={8.832} weight={680} ls={0.309} lh={8.832} color={ink} lines={1}>
-          {item.label}
+      <View style={{marginTop: sw(3), maxWidth: sw(ITEM - 4), flexShrink: 1}}>
+        <T size={8.832} weight={680} ls={0.309} lh={12.5} color={ink} lines={1}>
+          {label}
         </T>
       </View>
     </Pressable>
@@ -243,6 +248,7 @@ function Rail({
 /** The clock; `x` is its right edge in CSS px (the web right-aligns it to a fixed column). */
 export function ShellClock({right}: {right: number}): React.ReactElement {
   const {colour} = useTheme();
+  const {language} = useLanguage();
   const [now, setNow] = useState(appNow);
   useEffect(() => {
     const timer = setInterval(() => setNow(appNow()), 15000);
@@ -252,17 +258,18 @@ export function ShellClock({right}: {right: number}): React.ReactElement {
       unsubscribe();
     };
   }, []);
+  const locale = localeTagFor(language);
   return (
     <View style={{position: 'absolute', top: sw(60.2), right: sw(1920 - right), height: sw(42), flexDirection: 'row', alignItems: 'center'}}>
       <Text {...lf()} style={[textRun(17.28, 760, {letterSpacing: -0.5184}), {color: colour.ink, fontSize: sw(17.28)}]}>{formatClockTime(now)}</Text>
       <Text
         {...lf()}
         style={[
-          textRun(11.136, 640, {letterSpacing: 0.4454}),
+          textRun(11.136, 640, {letterSpacing: 0.4454, lineHeight: sw(15.5)}),
           {color: colour.ink, marginLeft: sw(11.2), textTransform: 'uppercase', fontSize: sw(11.136)},
         ]}
       >
-        {formatClockDate(now)}
+        {formatClockDate(now, undefined, locale)}
       </Text>
     </View>
   );
@@ -330,8 +337,8 @@ function ProfileChip({profileId, name, version, onPress, onNode, up, navCount = 
           <View {...lx('container', '', 50)} style={{width: sw(20), height: sw(20)}}>
             {profileId ? <ProfileAvatar profileId={profileId} size={sw(20)} /> : null}
           </View>
-          <View style={{marginTop: sw(4.8), maxWidth: sw(58)}}>
-            <T size={8.832} weight={680} ls={0.309} lh={8.832} color={ink} lines={1}>
+          <View style={{marginTop: sw(3), maxWidth: sw(58), flexShrink: 1}}>
+            <T size={8.832} weight={680} ls={0.309} lh={12.5} color={ink} lines={1}>
               {shortName}
             </T>
           </View>

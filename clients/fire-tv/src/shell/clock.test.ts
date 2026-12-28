@@ -13,6 +13,12 @@ describe('shell/clock', () => {
     expect(formatClockDate(new Date('2026-01-02T03:04:00Z'), true)).toBe('Fri 2 January');
   });
 
+  it('formats the clock date for Thai when th-TH is requested', () => {
+    const formatted = formatClockDate(instant, true, 'th-TH');
+    expect(formatted.length).toBeGreaterThan(0);
+    expect(formatted).not.toBe('Wed 7 October');
+  });
+
   it('freezes at run time, notifies the screen, rejects a bad instant and releases', () => {
     const changed = jest.fn();
     const unsubscribe = onParityClockChange(changed);

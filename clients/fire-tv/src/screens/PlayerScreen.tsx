@@ -66,6 +66,7 @@ import {TokenStore} from '@playarr-tv/device-auth';
 import type {PlaybackEngineState} from '@playarr-tv/player-core';
 import {useApiClient} from '../api/ApiClientProvider';
 import {ensureFireTvAccessToken} from '../auth/session';
+import {useLanguage} from '../i18n/LanguageProvider';
 import {useAppForeground, useRemoteKey} from '../platform';
 import {TvFocusScope, focusNode} from '../platform/focus';
 import {reportQuery} from '../debug/parityControl';
@@ -151,6 +152,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
   ref
 ): JSX.Element | null {
   const client = useApiClient();
+  const {t} = useLanguage();
   // One VegaPlaybackEngine for the app's whole lifetime (design doc §6.3's
   // single-decoder discipline) -- see getSharedVegaPlaybackEngine's own
   // comment. `new TokenStore()` here matches the established precedent
@@ -757,20 +759,20 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
 
       {negotiationFailed || hasFatalError ? (
         <View style={styles.centeredOverlay}>
-          <Text style={styles.errorTitle}>This title cannot be played as it is</Text>
+          <Text style={styles.errorTitle}>{t('pages.player.couldNotStart')}</Text>
           <Text style={styles.errorMessage}>
             {negotiationFailed
               ? negotiationErrorText(negotiation.status === 'error' ? negotiation.message : '')
-              : 'This device cannot decode it (often its audio format). Choose a quality below to have the server convert it.'}
+              : t('components.player.surface.errorCodec')}
           </Text>
           <View style={{flexDirection: 'row'}}>
             {qualityOptions.length > 1 ? (
               <Pressable accessibilityRole="button" style={[styles.backButton, {marginRight: sw(16)}]} onPress={() => setMenu('quality')} hasTVPreferredFocus>
-                <Text style={styles.backButtonLabel}>Choose quality</Text>
+                <Text style={styles.backButtonLabel}>{t('components.player.controls.qualityHeading')}</Text>
               </Pressable>
             ) : null}
             <Pressable accessibilityRole="button" style={styles.backButton} onPress={() => void stop().then(() => onClose?.())} hasTVPreferredFocus={qualityOptions.length <= 1}>
-              <Text style={styles.backButtonLabel}>Close</Text>
+              <Text style={styles.backButtonLabel}>{t('pages.player.close')}</Text>
             </Pressable>
           </View>
         </View>
@@ -824,9 +826,9 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
 
       {menu === 'quality' ? <QualityMenu options={qualityOptions} selectedId={selectedQualityId} onSelect={selectQuality} onClose={closeMenu} /> : null}
       {menu === 'subtitles' ? (
-        <Sheet title="Subtitles" onClose={closeMenu}>
+        <Sheet title={t('components.player.controls.subtitlesHeading')} onClose={closeMenu}>
           <SheetOption
-            label="Off"
+            label={t('components.player.controls.off')}
             selected={engineState.selectedSubtitleTrackId === null}
             hasTVPreferredFocus={engineState.selectedSubtitleTrackId === null}
             onPress={() => {
@@ -850,7 +852,7 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
         </Sheet>
       ) : null}
       {menu === 'audio' ? (
-        <Sheet title="Audio" onClose={closeMenu}>
+        <Sheet title={t('components.player.controls.audioHeading')} onClose={closeMenu}>
           {audioTracks.map((track) => (
             <SheetOption
               key={track.id}
@@ -867,8 +869,8 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
         </Sheet>
       ) : null}
       {menu === 'playlist' ? (
-        <Sheet title="Playlist" onClose={closeMenu}>
-          {(queue.length > 0 ? queue : [{mediaFileId: mediaFileId ?? '', title: launchOptions.title ?? 'Now playing'}]).map((entry, index) => (
+        <Sheet title={t('components.player.surface.playlistAriaLabel')} onClose={closeMenu}>
+          {(queue.length > 0 ? queue : [{mediaFileId: mediaFileId ?? '', title: launchOptions.title ?? t('pages.player.nowPlaying')}]).map((entry, index) => (
             <SheetOption
               key={`${entry.mediaFileId}-${index}`}
               label={entry.title}
@@ -887,13 +889,13 @@ export const PlayerScreen = forwardRef<PlayerScreenHandle, PlayerScreenProps>(fu
           <SheetOption label={`State: ${engineState.state}`} onPress={closeMenu} hasTVPreferredFocus />
           <SheetOption label={`Position: ${formatClock(engineState.currentTimeSeconds)} of ${formatClock(engineState.durationSeconds)}`} onPress={closeMenu} />
           <SheetOption label={`Buffered to: ${formatClock(engineState.bufferedSeconds)}`} onPress={closeMenu} />
-          <SheetOption label={`Quality: ${qualityLabel}`} onPress={closeMenu} />
-          <SheetOption label={`Volume: ${engineState.muted ? 'muted' : `${Math.round(engineState.volume * 100)}%`}`} onPress={closeMenu} />
+          <SheetOption label={t('components.player.controls.qualityButtonLabel', {label: qualityLabel})} onPress={closeMenu} />
+          <SheetOption label={`${t('components.player.controls.volume')}: ${engineState.muted ? t('components.player.controls.mute') : `${Math.round(engineState.volume * 100)}%`}`} onPress={closeMenu} />
         </Sheet>
       ) : null}
       {menu === 'cast' ? (
-        <Sheet title="Play on another device" onClose={closeMenu}>
-          <SheetOption label="Casting is not available on this TV" onPress={closeMenu} hasTVPreferredFocus />
+        <Sheet title={t('components.player.cast.button')} onClose={closeMenu}>
+          <SheetOption label={t('components.player.cast.unavailableBrowser')} onPress={closeMenu} hasTVPreferredFocus />
         </Sheet>
       ) : null}
     </View>
@@ -918,12 +920,14 @@ const styles = StyleSheet.create({
   errorTitle: {
     color: colour.ink,
     fontSize: sh(28),
+    lineHeight: Math.round(sh(28) * 1.35),
     fontWeight: '700',
     marginBottom: sh(8),
   },
   errorMessage: {
     color: colour.inkSoft,
     fontSize: sh(18),
+    lineHeight: Math.round(sh(18) * 1.4),
     textAlign: 'center',
     marginBottom: sh(24),
   },
@@ -935,6 +939,7 @@ const styles = StyleSheet.create({
   },
   backButtonLabel: {
     color: colour.ink,
+    lineHeight: Math.round(sh(16) * 1.4),
   },
   transportBarHidden: {
     opacity: 0,

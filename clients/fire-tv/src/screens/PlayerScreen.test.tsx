@@ -82,6 +82,7 @@ jest.mock('../navigation/backPolicy', () => ({
   },
 }));
 
+import {LanguageProvider} from '../i18n/LanguageProvider';
 import {PlayerScreen, type PlayerScreenHandle} from './PlayerScreen';
 
 interface Save {
@@ -124,8 +125,8 @@ describe('PlayerScreen watch progress', () => {
   const ref = React.createRef<PlayerScreenHandle>();
   const render = async (): Promise<void> => {
     await act(async () => {
-      if (renderer) renderer.update(<PlayerScreen ref={ref} />);
-      else renderer = create(<PlayerScreen ref={ref} />);
+      if (renderer) renderer.update(<LanguageProvider><PlayerScreen ref={ref} /></LanguageProvider>);
+      else renderer = create(<LanguageProvider><PlayerScreen ref={ref} /></LanguageProvider>);
       await settle();
     });
   };
@@ -379,7 +380,7 @@ describe('PlayerScreen watch progress', () => {
     // The concurrent root draws both updates in one render; the default test root would draw them one by one.
     await act(async () => {
       renderer!.unmount();
-      renderer = create(<PlayerScreen ref={ref} />, {unstable_isConcurrent: true} as never);
+      renderer = create(<LanguageProvider><PlayerScreen ref={ref} /></LanguageProvider>, {unstable_isConcurrent: true} as never);
     });
     await run(() => ref.current!.show('file-b'));
     await act(async () => {

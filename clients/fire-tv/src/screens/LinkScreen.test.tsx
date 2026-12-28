@@ -75,6 +75,7 @@ import * as React from 'react';
 
 import renderer, {act} from 'react-test-renderer';
 import {ApiClientProvider} from '../api/ApiClientProvider';
+import {LanguageProvider} from '../i18n/LanguageProvider';
 import {
   hydrateLocalStorage,
   resetLocalStorageShimForTests,
@@ -181,7 +182,9 @@ describe('<LinkScreen>', () => {
     await act(async () => {
       tree = renderer.create(
         <ApiClientProvider>
-          <LinkScreen />
+          <LanguageProvider>
+            <LinkScreen />
+          </LanguageProvider>
         </ApiClientProvider>
       );
       await flush();
@@ -216,7 +219,9 @@ describe('<LinkScreen>', () => {
     await act(async () => {
       tree = renderer.create(
         <ApiClientProvider>
-          <LinkScreen />
+          <LanguageProvider>
+            <LinkScreen />
+          </LanguageProvider>
         </ApiClientProvider>
       );
       await flush();
@@ -267,7 +272,9 @@ describe('<LinkScreen>', () => {
       await act(async () => {
         tree = renderer.create(
           <ApiClientProvider>
-            <LinkScreen />
+            <LanguageProvider>
+              <LinkScreen />
+            </LanguageProvider>
           </ApiClientProvider>
         );
         await flush();
@@ -329,7 +336,9 @@ describe('<LinkScreen>', () => {
     await act(async () => {
       tree = renderer.create(
         <ApiClientProvider>
-          <LinkScreen />
+          <LanguageProvider>
+            <LinkScreen />
+          </LanguageProvider>
         </ApiClientProvider>
       );
       await flush();
@@ -340,6 +349,43 @@ describe('<LinkScreen>', () => {
 
     expect(codeRequests).toBeGreaterThanOrEqual(2);
     expect(tree.root.findAllByProps({accessibilityRole: 'button'})).toHaveLength(0);
+    await act(async () => {
+      tree.unmount();
+    });
+  });
+
+  it('renders Thai copy when playarr.language is set to th', async () => {
+    localStorage.setItem('playarr.language', 'th');
+    const fetch = jest.fn(async () =>
+      new Response(
+        JSON.stringify({
+          device_code: 'hosted-secret',
+          user_code: 'ABCD-2345',
+          verification_uri: 'https://playarr.app/link',
+          verification_uri_complete: 'https://playarr.app/link?user_code=ABCD-2345',
+          expires_in: 600,
+          interval: 60,
+        }),
+        {status: 200}
+      )
+    );
+    globalThis.fetch = fetch as unknown as typeof originalFetch;
+
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <ApiClientProvider>
+          <LanguageProvider>
+            <LinkScreen />
+          </LanguageProvider>
+        </ApiClientProvider>
+      );
+      await flush();
+    });
+
+    const json = JSON.stringify(tree.toJSON());
+    expect(json).toContain('เข้าสู่ระบบบนอุปกรณ์อื่น');
+    expect(json).toContain('กำลังรอการอนุมัติ');
     await act(async () => {
       tree.unmount();
     });

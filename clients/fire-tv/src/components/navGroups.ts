@@ -19,6 +19,7 @@
  * that group member.
  */
 import type {WorkKind} from '@playarr-tv/api-client';
+import type {TranslationKey} from '../../../tv-web/web/src/lib/i18n/translations';
 import {ROUTES, type RouteName} from '../navigation/routes';
 
 /** Names one of `NavRail.tsx`'s own SVG glyphs -- kept as a closed string union here (rather than a component reference) precisely so this module stays free of any `react-native-svg` import; `NavRail.tsx` is the only file that maps these names to actual `<Path>` markup. */
@@ -26,14 +27,9 @@ export type NavIconName = 'home' | 'series' | 'movies' | 'sites' | 'music' | 'se
 
 export interface NavItem {
   route: RouteName;
-  /**
-   * English copy only -- this build-order pass has no `i18n/LanguageProvider`
-   * yet (design doc §10 step 8, a later, separate step). Wiring these
-   * through `useLanguage()`'s `t()` instead is that step's job, once it
-   * exists; hard-coding English now is an honest reflection of what is
-   * actually available today, not a permanent decision about how this
-   * label should be sourced.
-   */
+  /** Translation key resolved through `useLanguage()`'s `t()` in `NavRail.tsx`. */
+  labelKey: TranslationKey;
+  /** Canonical English label kept for tests and non-rendered callers. */
   label: string;
   icon: NavIconName;
   /** Present only for the `library` group's items -- gates visibility on `availableWorkKinds`, exactly mirroring `NAV_GROUPS`' own `workKind` field in `App.tsx`. */
@@ -49,21 +45,21 @@ export interface NavGroup {
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
     id: 'search',
-    items: [{route: ROUTES.search, label: 'Search', icon: 'search'}],
+    items: [{route: ROUTES.search, labelKey: 'shell.nav.search', label: 'Search', icon: 'search'}],
   },
   {
     id: 'library',
     items: [
-      {route: ROUTES.home, label: 'Home', icon: 'home'},
-      {route: ROUTES.series, label: 'Series', icon: 'series', workKind: 'series'},
-      {route: ROUTES.movies, label: 'Movies', icon: 'movies', workKind: 'movie'},
-      {route: ROUTES.sites, label: 'Sites', icon: 'sites', workKind: 'site'},
-      {route: ROUTES.music, label: 'Music', icon: 'music', workKind: 'artist'},
+      {route: ROUTES.home, labelKey: 'shell.nav.home', label: 'Home', icon: 'home'},
+      {route: ROUTES.series, labelKey: 'shell.nav.series', label: 'Series', icon: 'series', workKind: 'series'},
+      {route: ROUTES.movies, labelKey: 'shell.nav.movies', label: 'Movies', icon: 'movies', workKind: 'movie'},
+      {route: ROUTES.sites, labelKey: 'shell.nav.sites', label: 'Sites', icon: 'sites', workKind: 'site'},
+      {route: ROUTES.music, labelKey: 'shell.nav.music', label: 'Music', icon: 'music', workKind: 'artist'},
     ],
   },
   {
     id: 'playlists',
-    items: [{route: ROUTES.playlists, label: 'Playlists', icon: 'playlists'}],
+    items: [{route: ROUTES.playlists, labelKey: 'shell.nav.playlists', label: 'Playlists', icon: 'playlists'}],
   },
 ] as const;
 
