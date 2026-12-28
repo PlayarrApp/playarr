@@ -241,7 +241,9 @@ struct TVWorkDetailView: View {
         var parts: [(String, Bool)] = [(work.kind.rawValue.capitalized, true)]
         if let runtime = TVWebFormat.runtime(ms: detail.runtimeMs) { parts.append((runtime, false)) }
         if let year = TVWebFormat.year(work.releaseDate) { parts.append((year, false)) }
-        if let date = TVWebFormat.date(work.releaseDate) { parts.append(("Released  \(date)", false)) }
+        if let date = TVWebFormat.date(work.releaseDate, locale: displayPreferences.locale) {
+            parts.append(("\(displayPreferences.t("pages.workDetail.dateReleased", fallback: "Released"))  \(date)", false))
+        }
         parts += work.genres.map { ($0, false) }
         let synopsis = work.overview ?? ""
         let synopsisLines = synopsis.isEmpty ? 0 : min(5, max(1, TVTextWrap.lines(synopsis, weight: 400, size: TVWeb.synopsisSize, kern: 0, width: 336).count))
@@ -290,8 +292,11 @@ struct TVWorkDetailView: View {
         let airDate = episode?.episode.airDate ?? work.releaseDate
         // Web (static refs): the year is the series' own, the date below is the episode's.
         if let year = TVWebFormat.year(work.releaseDate ?? airDate) { parts.append((year, false)) }
-        if let date = TVWebFormat.date(airDate) {
-            parts.append(("\(episode?.episode.airDate != nil ? "Aired" : "Premiered")  \(date)", false))
+        if let date = TVWebFormat.date(airDate, locale: displayPreferences.locale) {
+            let label = episode?.episode.airDate != nil
+                ? displayPreferences.t("pages.workDetail.dateAired", fallback: "Aired")
+                : displayPreferences.t("pages.workDetail.datePremiered", fallback: "Premiered")
+            parts.append(("\(label)  \(date)", false))
         }
         if let genre = work.genres.first { parts.append((genre, false)) }
         let synopsis = episode?.episode.overview ?? work.overview ?? ""

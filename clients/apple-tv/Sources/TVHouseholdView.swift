@@ -34,7 +34,7 @@ struct TVHouseholdBlockedView: View {
     }
 
     private var descriptionText: String {
-        let formattedUntil = HouseholdFormat.instant(block.until)
+        let formattedUntil = HouseholdFormat.instant(block.until, locale: displayPreferences.locale)
         switch block {
         case .budgetExhausted:
             if let formattedUntil {

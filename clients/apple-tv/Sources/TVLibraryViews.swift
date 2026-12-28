@@ -2597,7 +2597,7 @@ struct TVActionsDrawer: View {
     var body: some View {
         TVDrawer(
             kicker: playlists == nil
-                ? displayPreferences.t("components.mediaContextMenu.dialogAriaLabelActions", fallback: "Title actions")
+                ? displayPreferences.tf("components.mediaContextMenu.dialogAriaLabelActions", ["title": work.title], fallback: "\(work.title) actions")
                 : displayPreferences.t("components.mediaContextMenu.addToPlaylist", fallback: "Add to Playlist"),
             title: work.title,
             onClose: onClose,

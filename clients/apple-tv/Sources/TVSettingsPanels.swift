@@ -307,13 +307,13 @@ struct TVSettingsPanel: View {
             }
             Group {
             text(displayPreferences.t("settings.playerPreferences.advancedTitle", fallback: "Advanced"), x: left, y: 1110, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
-            text(displayPreferences.t("settings.playerPreferences.advancedDescription", fallback: "Send the original video or audio even when the server could convert it. Off by default."), x: left, y: 1155.2, w: 995, h: displayPreferences.isThai ? 42 : 20.3, size: 13.12, css: 400, color: muted, lines: 2)
-            advancedToggle(displayPreferences.t("settings.playerPreferences.forceDirectVideoTitle", fallback: "Force direct video"), isOn: $forceDirectVideo, y: 1195)
-            advancedToggle(displayPreferences.t("settings.playerPreferences.forceDirectAudioTitle", fallback: "Force direct audio"), isOn: $forceDirectAudio, y: 1270)
+            text(displayPreferences.t("settings.playerPreferences.advancedDescription", fallback: "Send the original video or audio even when the server could convert it. Off by default."), x: left, y: 1155.2, w: 995, h: displayPreferences.isThai ? 62 : 54, size: 13.12, css: 400, color: muted, lines: 3, lineHeight: displayPreferences.isThai ? 21 : 18)
+            advancedToggle(displayPreferences.t("settings.playerPreferences.forceDirectVideoTitle", fallback: "Force direct video"), isOn: $forceDirectVideo, y: 1216)
+            advancedToggle(displayPreferences.t("settings.playerPreferences.forceDirectAudioTitle", fallback: "Force direct audio"), isOn: $forceDirectAudio, y: 1290)
             }
             Group {
-                text(displayPreferences.t("settings.playerPreferences.resumeAnswersTitle", fallback: "Resume prompts"), x: left, y: 1365, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
-                text(displayPreferences.t("settings.playerPreferences.resumeAnswersDescription", fallback: "Forget every recorded Start/Resume answer across all series so Playarr asks again when needed."), x: left, y: 1410, w: 995, h: displayPreferences.isThai ? 28 : 20.3, size: 13.12, css: 400, color: muted)
+                text(displayPreferences.t("settings.playerPreferences.resumeAnswersTitle", fallback: "Resume prompts"), x: left, y: 1378, w: 995, h: displayPreferences.isThai ? 48 : 39.6, size: 26.4, css: 560, color: ink, tracking: -0.8)
+                text(displayPreferences.t("settings.playerPreferences.resumeAnswersDescription", fallback: "Forget every recorded Start/Resume answer across all series so Playarr asks again when needed."), x: left, y: 1426, w: 995, h: displayPreferences.isThai ? 28 : 20.3, size: 13.12, css: 400, color: muted)
                 Button {
                     guard !resumeResetBusy else { return }
                     resumeResetBusy = true
@@ -339,9 +339,9 @@ struct TVSettingsPanel: View {
                 }
                 .buttonStyle(TVFocusableCardButtonStyle())
                 .disabled(resumeResetBusy)
-                .pinned(x: left, y: 1448, w: 380, h: 62) // not an offset: focus scrolls to the layout position
+                .pinned(x: left, y: 1464, w: 380, h: 62) // not an offset: focus scrolls to the layout position
                 if let message = resumeResetMessage {
-                    text(message, x: left, y: 1524, w: 995, h: displayPreferences.isThai ? 28 : 22, size: 13.12, css: 400, color: soft)
+                    text(message, x: left, y: 1540, w: 995, h: displayPreferences.isThai ? 28 : 22, size: 13.12, css: 400, color: soft)
                 }
             }
         }

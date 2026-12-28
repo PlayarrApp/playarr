@@ -32,12 +32,15 @@ struct TVCalendarView: View {
         .onChange(of: viewModel?.mode) { _, mode in TVParityState.setCalendarView(mode?.rawValue) }
         .onChange(of: panel) { _, p in TVParityState.setPanel(p == .filters ? "filters" : nil) }
         #endif
-        .task(id: environment.serverURL) {
+        .task(id: "\(environment.serverURL?.absoluteString ?? "")-\(displayPreferences.resolvedLanguage.rawValue)") {
             // Parity captures freeze the clock and the zone (the web reference does the same); users get their own.
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.locale = displayPreferences.locale
+            let firstWeekday = TVParityLaunch.pinnedClock ? 2 : calendar.firstWeekday
             let model = CalendarViewModel(
                 transport: environment.apiClient,
                 zone: TVParityLaunch.pinnedClock ? (TimeZone(identifier: "UTC") ?? .current) : .current,
-                firstWeekday: 2,
+                firstWeekday: firstWeekday,
                 now: { TVParityLaunch.pinnedClock ? TVParityLaunch.frozenNow : Date() }
             )
             viewModel = model
@@ -294,7 +297,7 @@ struct TVCalendarView: View {
             ? (item.entries.count == 1 ? nil : "\(item.entries.count) episodes")
             : entry.flatMap { Self.episodeCode($0) }
         let subtitle = [code, item.entries.count > 1 ? nil : entry?.subtitle].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        let cardName = [Self.title(of: item), subtitle, entry?.releaseAt.map { Self.format($0, "HH:mm", locale: displayPreferences.locale) } ?? displayPreferences.t("pages.calendar.allDay", fallback: "All day"), entry.map { releaseLabel($0) } ?? "", entry.map { kindLabel($0) } ?? "", TVStatusPill.label(Self.tone(of: item, today: today))].filter { !$0.isEmpty }.joined(separator: " ")
+        let cardName = [Self.title(of: item), subtitle, entry?.releaseAt.map { Self.format($0, "HH:mm", locale: displayPreferences.locale) } ?? displayPreferences.t("pages.calendar.allDay", fallback: "All day"), entry.map { releaseLabel($0) } ?? "", entry.map { kindLabel($0) } ?? "", TVStatusPill.label(Self.tone(of: item, today: today), language: displayPreferences.resolvedLanguage)].filter { !$0.isEmpty }.joined(separator: " ")
         let available = item.entries.allSatisfy(\.hasFile)
         return HStack(alignment: .center, spacing: 14.4) {
             posterView(entry)
@@ -418,15 +421,16 @@ struct TVCalendarView: View {
         let cellH = (961.3 - 204.8) / CGFloat(rows)
         let byDay = Dictionary(uniqueKeysWithValues: model.dayGroups.map { ($0.day, $0.items) })
         let month = String(model.anchor.prefix(7))
+        let weekdays = Self.weekdayHeaders(locale: displayPreferences.locale, pinnedMonday: TVParityLaunch.pinnedClock)
         return ZStack(alignment: .topLeading) {
-            ForEach(Array(["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].enumerated()), id: \.offset) { index, name in
+            ForEach(Array(weekdays.enumerated()), id: \.offset) { index, name in
                 Text(name.uppercased())
                     .font(TVTheme.font(size: 12, css: 400))
                     .tracking(0.96)
                     .foregroundStyle(DesignTokens.Color.textDisabled)
                     .parityLayout(text: name.uppercased(), size: 12, weight: Int(400), color: DesignTokens.Color.textDisabled, tracking: 0.96)
-                    .frame(width: 237.6, height: 30.8)
-                    .placed(x: 153.6 + 237.6 * CGFloat(index), y: 174, w: 237.6, h: 30.8)
+                    .frame(width: 237.6, height: displayPreferences.isThai ? 34 : 30.8)
+                    .placed(x: 153.6 + 237.6 * CGFloat(index), y: 174, w: 237.6, h: displayPreferences.isThai ? 34 : 30.8)
             }
             ForEach(Array(days.enumerated()), id: \.element) { index, day in
                 monthCell(day: day, items: byDay[day] ?? [], outside: !day.hasPrefix(month), height: cellH, model: model)
@@ -619,7 +623,7 @@ struct TVCalendarView: View {
         let metaY = 307.5 + TVWeb.titleLine * CGFloat(lines) + 27
         let code = item.entries.count > 1 ? "\(item.entries.count) episodes" : Self.episodeCode(entry)
         let codeLine = [code, item.entries.count > 1 ? nil : (entry.subtitle ?? "TBA")].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        let when = entry.releaseAt.map { Self.format($0, "EEEE, d MMMM yyyy 'at' HH:mm", locale: displayPreferences.locale) }
+        let when = entry.releaseAt.map { Self.formatFullDateTime($0, locale: displayPreferences.locale) }
             ?? CalendarDays.displayDate(entry.date).map { Self.format($0, "EEEE, d MMMM yyyy", locale: displayPreferences.locale) } ?? entry.date
         let soft = DesignTokens.Stage.detailsSoft
         return ZStack(alignment: .topLeading) {
@@ -793,6 +797,27 @@ struct TVCalendarView: View {
         f.timeZone = TVParityLaunch.isLive ? TimeZone(identifier: "UTC") : .current
         f.dateFormat = pattern
         return f.string(from: date)
+    }
+
+    static func formatFullDateTime(_ date: Date, locale: Locale) -> String {
+        let f = DateFormatter()
+        f.locale = locale
+        f.timeZone = TVParityLaunch.isLive ? TimeZone(identifier: "UTC") : .current
+        f.dateStyle = .full
+        f.timeStyle = .short
+        return f.string(from: date)
+    }
+
+    static func weekdayHeaders(locale: Locale, pinnedMonday: Bool) -> [String] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = locale
+        let firstWeekday = pinnedMonday ? 2 : calendar.firstWeekday
+        let f = DateFormatter()
+        f.locale = locale
+        let symbols = f.shortStandaloneWeekdaySymbols ?? f.shortWeekdaySymbols ?? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        guard symbols.count == 7 else { return symbols }
+        let startIndex = (firstWeekday - 1 + 7) % 7
+        return Array(symbols[startIndex...] + symbols[..<startIndex])
     }
 
     @ViewBuilder

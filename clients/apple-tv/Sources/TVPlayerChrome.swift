@@ -356,7 +356,7 @@ struct TVPlayerChrome: View {
         return ZStack(alignment: .topLeading) {
             iconMenu("speaker.wave.2.fill", x: 1245.9 + shift, name: state.audioLabel, control: .audio) {
                 if state.audioTracks.isEmpty {
-                    Text(displayPreferences.t("components.player.controls.noSubtitles", fallback: "No audio tracks to choose from"))
+                    Text(displayPreferences.t("components.player.controls.unavailable", fallback: "Unavailable"))
                 }
                 ForEach(state.audioTracks) { track in
                     Button((track.id == state.selectedAudioID ? "\u{2713} " : "") + track.displayName) { onSelectAudio(track.id) }
