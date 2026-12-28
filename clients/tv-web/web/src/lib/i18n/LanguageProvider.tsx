@@ -9,10 +9,12 @@ import {
 import {
   detectBrowserLanguage,
   isLanguagePreference,
+  localeTagFor,
   type LanguagePreference,
   type ResolvedLanguage,
 } from "./languages";
 import { translations, type TranslationKey } from "./translations";
+import "./thaiTypography.css";
 
 const LANGUAGE_STORAGE_KEY = "playarr-language";
 
@@ -58,7 +60,7 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    document.documentElement.lang = language;
+    document.documentElement.lang = localeTagFor(language);
   }, [language]);
 
   function setPreference(nextPreference: LanguagePreference) {

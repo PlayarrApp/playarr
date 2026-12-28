@@ -1,0 +1,35 @@
+/*
+ * Thai typography and wrapping tolerance scoped strictly to html[lang^="th"].
+ * Lives in lib/i18n/ so non-Thai locales keep their exact baseline metrics.
+ * Stacked Thai tone marks and above/below vowels need extra leading to prevent clipping.
+ */
+html[lang^="th"],
+html[lang^="th"] body {
+  line-height: 1.55;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+html[lang^="th"] h1,
+html[lang^="th"] h2,
+html[lang^="th"] h3,
+html[lang^="th"] h4,
+html[lang^="th"] h5,
+html[lang^="th"] h6,
+html[lang^="th"] p,
+html[lang^="th"] span,
+html[lang^="th"] a,
+html[lang^="th"] button,
+html[lang^="th"] label,
+html[lang^="th"] li {
+  line-height: max(1.45, 1em);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+html[lang^="th"] button,
+html[lang^="th"] input,
+html[lang^="th"] select,
+html[lang^="th"] textarea {
+  line-height: max(1.45, 1em);
+}
