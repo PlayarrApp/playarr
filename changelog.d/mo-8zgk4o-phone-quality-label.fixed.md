@@ -1,0 +1,1 @@
+- Fixed the phone player quality button overflowing its 44 px box at narrow portrait widths (360 dp) on both web and Android by sizing the pill to its label with `min-width: 0`, single-line ellipsis truncation, and bounded layout (mo-8zgk4o, 0.10980).
