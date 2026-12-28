@@ -79,7 +79,9 @@ struct TVWorkDetailView: View {
                         }
                     }
                 }
-                Button(displayPreferences.t("pages.workDetail.cancel", fallback: "Cancel"), role: .cancel) {}
+                Button(role: .cancel) {} label: {
+                    Text(displayPreferences.t("pages.workDetail.cancel", fallback: "Cancel"))
+                }
             } message: {
                 Text("Where would you like to continue?")
             }

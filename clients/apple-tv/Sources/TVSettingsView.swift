@@ -282,17 +282,23 @@ struct TVSettingsView: View {
                 Text(pending.userCode)
                     .font(.system(size: 42, weight: .bold, design: .monospaced))
                     .foregroundStyle(DesignTokens.Color.textPrimary)
-                Button(displayPreferences.t("components.downloadQualityDrawer.cancel", fallback: "Cancel"), role: .cancel) {
+                Button(role: .cancel) {
                     pairingTask?.cancel()
                     pairingTask = nil
                     environment.signOut()
+                } label: {
+                    Text(displayPreferences.t("components.downloadQualityDrawer.cancel", fallback: "Cancel"))
                 }
                 .foregroundStyle(DesignTokens.Color.textSecondary)
             }
         case .signedIn:
             Label(displayPreferences.t("settings.server.serverConnectedToast", fallback: "Server connected."), systemImage: "checkmark.circle.fill")
                 .foregroundStyle(DesignTokens.Color.stateSuccess)
-            Button(displayPreferences.t("settings.account.signOut", fallback: "Sign out"), role: .destructive) { environment.signOut() }
+            Button(role: .destructive) {
+                environment.signOut()
+            } label: {
+                Text(displayPreferences.t("settings.account.signOut", fallback: "Sign out"))
+            }
                 .foregroundStyle(DesignTokens.Color.stateError)
         case .failed(let message):
             Text(message).foregroundStyle(DesignTokens.Color.stateError)
