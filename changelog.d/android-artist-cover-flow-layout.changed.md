@@ -1,0 +1,1 @@
+- Match the Android phone and TV artist page layout to Playarr Web with a circular perspective album cover flow, details placed below the art on phone and beside it on TV, an inline transport band with playback controls and scrubbing, theme-aware dark and light colours, and initial D-pad focus on the selected album (0.10979, mo-tj24e4).
