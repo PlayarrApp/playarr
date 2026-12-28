@@ -58,7 +58,7 @@ on:
         default: false
 
 concurrency:
-  group: parity-apple-ios-${{ github.ref }}-${{ inputs.ref }}-${{ inputs.devices }}-${{ inputs.parts }}-${{ inputs.screens }}-${{ inputs.design }}-${{ inputs.design_only }}-${{ inputs.design_screens }}
+  group: parity-apple-ios-${{ github.ref }}-${{ inputs.ref }}-${{ inputs.devices }}-${{ inputs.parts }}-${{ inputs.screens }}-${{ inputs.focus }}-${{ inputs.motion }}-${{ inputs.poster }}-${{ inputs.fixed_now }}-${{ inputs.design }}-${{ inputs.design_only }}-${{ inputs.design_screens }}
   cancel-in-progress: true
 
 permissions:
