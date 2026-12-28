@@ -22,7 +22,7 @@ describe("header button parity across clients", () => {
     const calendar = repo(
       "clients/ios/Sources/PlayarrApp/Views/CalendarView.swift",
     );
-    m(calendar, /PlayarrHeaderPill\(label: "Calendar link"/);
+    m(calendar, /PlayarrHeaderPill\(label: (?:localization\.t\("pages\.calendar\.subscription\.title", fallback: )?"Calendar link"/);
     m(repo("clients/ios/Sources/PlayarrApp/Views/LibraryView.swift"), /PlayarrHeaderPill\(label: "Filters"/);
     nm(
       calendar,
