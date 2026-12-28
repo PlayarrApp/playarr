@@ -32,7 +32,7 @@ struct TVCalendarView: View {
         .onChange(of: viewModel?.mode) { _, mode in TVParityState.setCalendarView(mode?.rawValue) }
         .onChange(of: panel) { _, p in TVParityState.setPanel(p == .filters ? "filters" : nil) }
         #endif
-        .task(id: "\(environment.serverURL?.absoluteString ?? "")-\(displayPreferences.resolvedLanguage.rawValue)") {
+        .task(id: "\(environment.serverURL.absoluteString)-\(displayPreferences.resolvedLanguage.rawValue)") {
             // Parity captures freeze the clock and the zone (the web reference does the same); users get their own.
             var calendar = Calendar(identifier: .gregorian)
             calendar.locale = displayPreferences.locale
