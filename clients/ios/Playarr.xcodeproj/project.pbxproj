@@ -24,6 +24,7 @@
 		7D38B0B9BD1CD10B88BC6E5B /* DownloadOptionsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A889016081377235E8B23233 /* DownloadOptionsSheet.swift */; };
 		7D6955EB4D0415F147C31600 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89F1509B39B1998BDD5D9378 /* AppDelegate.swift */; };
 		7FD1A0143CC3F416E989ED08 /* AppEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 350D67A8517F32D1F1E146CE /* AppEnvironment.swift */; };
+		4CBAAE1F817826E09C17CA18 /* LocalizationHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C84F279647CBD447F8BC65D9 /* LocalizationHelpers.swift */; };
 		84B3D28EC80CEF35F73B994D /* SettingsViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14D3D68B86AD7CBFDC9B6CD0 /* SettingsViewModel.swift */; };
 		9109CB34833A61572E4D9198 /* PlayarrComponents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0DE220C6ECB3C9B272667EDE /* PlayarrComponents.swift */; };
 		A49664A4D13847A223A8E1D8 /* WorkDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29A9D57FC10AED2B09ABD965 /* WorkDetailView.swift */; };
@@ -73,6 +74,7 @@
 		2A73338120C9A2894BEBC4E8 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
 		2B48D116EE8D11FAE6A0A000 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		350D67A8517F32D1F1E146CE /* AppEnvironment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppEnvironment.swift; sourceTree = "<group>"; };
+		C84F279647CBD447F8BC65D9 /* LocalizationHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalizationHelpers.swift; sourceTree = "<group>"; };
 		35AF6777DC968621F0FE12E7 /* DownloadsViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsViewModel.swift; sourceTree = "<group>"; };
 		36C3F8082AE9F92CD9A7EE43 /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
 		3D1A5D5A4D38A5841E26E836 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -158,6 +160,7 @@
 				E69E796E082CEDAAF64DE76A /* App.swift */,
 				89F1509B39B1998BDD5D9378 /* AppDelegate.swift */,
 				350D67A8517F32D1F1E146CE /* AppEnvironment.swift */,
+				C84F279647CBD447F8BC65D9 /* LocalizationHelpers.swift */,
 				19C0C6071B91E0F8D40D6B86 /* InstalledAppVersion.swift */,
 				55BE188FEDD01B033F5E6267 /* LoginServerURL.swift */,
 				FA66C57D4FF6A01B89E42B00 /* ViewModels */,
@@ -364,6 +367,7 @@
 				BC66426D0844DC10FBFFBDA2 /* App.swift in Sources */,
 				7D6955EB4D0415F147C31600 /* AppDelegate.swift in Sources */,
 				7FD1A0143CC3F416E989ED08 /* AppEnvironment.swift in Sources */,
+				4CBAAE1F817826E09C17CA18 /* LocalizationHelpers.swift in Sources */,
 				7D38B0B9BD1CD10B88BC6E5B /* DownloadOptionsSheet.swift in Sources */,
 				BDF8BDF21B4FCDC9E18F7738 /* DownloadsView.swift in Sources */,
 				DD318ADEA8BFDA815A74313C /* DownloadsViewModel.swift in Sources */,

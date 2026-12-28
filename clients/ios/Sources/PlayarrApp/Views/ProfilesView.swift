@@ -48,11 +48,11 @@ private final class ProfilesViewModel {
 }
 
 struct ProfilesView: View {
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var viewModel: ProfilesViewModel
     @State private var pinProfile: AvailableProfile?
     @State private var pin = ""
     @AppStorage("com.playarr.ios.appearance") private var appearance = "system"
-    @AppStorage("com.playarr.ios.language") private var language = "system"
     let onOpenSettings: () -> Void
     let onHome: () -> Void
 
@@ -66,9 +66,9 @@ struct ProfilesView: View {
         Group {
             switch viewModel.state {
             case .idle, .loading:
-                PlayarrLoadingView(title: "Loading profiles…")
+                PlayarrLoadingView(title: localization.t("pages.profiles.loading", fallback: "Loading profiles…"))
             case .failed(let message):
-                PlayarrFailureView(title: "Couldn’t load profiles", message: message) {
+                PlayarrFailureView(title: localization.t("pages.profiles.heading", fallback: "Couldn’t load profiles"), message: message) {
                     Task { await viewModel.load() }
                 }
             case .loaded:
@@ -79,14 +79,14 @@ struct ProfilesView: View {
             if case .idle = viewModel.state { await viewModel.load() }
         }
         .parityScreenLoad(parityLoadState)
-        .alert("Enter profile PIN", isPresented: Binding(
+        .alert(localization.t("pages.profiles.enterPin", fallback: "Enter profile PIN"), isPresented: Binding(
             get: { pinProfile != nil },
             set: { if !$0 { pinProfile = nil; pin = "" } }
         )) {
-            SecureField("4-digit PIN", text: $pin)
+            SecureField(localization.t("pages.profiles.enterPin", fallback: "4-digit PIN"), text: $pin)
                 .keyboardType(.numberPad)
-            Button("Cancel", role: .cancel) { pinProfile = nil; pin = "" }
-            Button("Continue") {
+            Button(localization.t("components.player.endScreen.cancel", fallback: "Cancel"), role: .cancel) { pinProfile = nil; pin = "" }
+            Button(localization.t("pages.profiles.continue", fallback: "Continue")) {
                 guard let profile = pinProfile else { return }
                 Task {
                     if await viewModel.switchTo(profile, pin: pin) { onHome() }

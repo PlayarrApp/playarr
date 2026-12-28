@@ -14,7 +14,7 @@ private final class HomeCustomiseModel {
 
     init(apiClient: PlayarrAPIClient) {
         client = HomeRailPreferencesClient(transport: apiClient)
-        language = HomeRailsClient.railLanguage(forLocaleIdentifier: Locale.preferredLanguages.first ?? "en")
+        language = PlayarrLanguagePreference.load(from: .standard).resolve().rawValue
     }
 
     func load() async {

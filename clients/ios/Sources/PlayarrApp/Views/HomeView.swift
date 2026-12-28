@@ -35,6 +35,7 @@ enum HomeLayout {
 }
 
 struct HomeView: View {
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     let viewModel: HomeViewModel
     let apiClient: PlayarrAPIClient
     let downloadRepository: DownloadRepository
@@ -53,9 +54,9 @@ struct HomeView: View {
         Group {
             switch viewModel.loadState {
             case .idle, .loading:
-                PlayarrLoadingView(title: "Preparing your home…")
+                PlayarrLoadingView(title: localization.t("pages.home.preparingHome", fallback: "Preparing your home…"))
             case .failed(let message):
-                PlayarrFailureView(title: "Home isn’t available", message: message) {
+                PlayarrFailureView(title: localization.t("pages.home.error.title", fallback: "Home isn’t available"), message: message) {
                     Task { await viewModel.load() }
                 }
             case .loaded:

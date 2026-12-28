@@ -23,6 +23,22 @@ struct SettingsView: View {
             case .home: "Customise Home"
             }
         }
+        @MainActor
+        func localizedTitle(_ localization: PlayarrLocalizationStore) -> String {
+            switch self {
+            case .appearance: localization.t("settings.index.appearance.title", fallback: "Appearance")
+            case .avatar: localization.t("settings.index.profileAvatar.title", fallback: "Profile avatar")
+            case .language: localization.t("settings.index.language.title", fallback: "Language")
+            case .player: localization.t("settings.index.player.title", fallback: "Player")
+            case .remote: localization.t("settings.index.remote.title", fallback: "Phone remote")
+            case .server: localization.t("settings.index.server.title", fallback: "Server connection")
+            case .lock: localization.t("settings.index.profileLock.title", fallback: "Profile lock")
+            case .invite: localization.t("settings.index.invite.title", fallback: "Invite a friend")
+            case .requestLatency: localization.t("settings.index.requestLatency.title", fallback: "Request latency")
+            case .data: localization.t("settings.index.yourData.title", fallback: "Your data")
+            case .home: localization.t("pages.home.customise.title", fallback: "Customise Home")
+            }
+        }
         var description: String {
             switch self {
             case .appearance: "Choose this device's theme and home screen artwork."
@@ -36,6 +52,22 @@ struct SettingsView: View {
             case .requestLatency: "Per-route HTTP request latency for admins."
             case .data: "Export your watch progress, playlists and preferences, or import them from another Playarr Server."
             case .home: "Show, hide and reorder the rails on Home."
+            }
+        }
+        @MainActor
+        func localizedDescription(_ localization: PlayarrLocalizationStore) -> String {
+            switch self {
+            case .appearance: localization.t("settings.index.appearance.description", fallback: description)
+            case .avatar: localization.t("settings.index.profileAvatar.description", fallback: description)
+            case .language: localization.t("settings.language.description", fallback: description)
+            case .player: localization.t("settings.playerPreferences.description", fallback: description)
+            case .remote: localization.t("settings.index.remote.description", fallback: description)
+            case .server: localization.t("settings.index.server.description", fallback: description)
+            case .lock: localization.t("settings.index.profileLock.description", fallback: description)
+            case .invite: localization.t("settings.index.invite.description", fallback: description)
+            case .requestLatency: localization.t("settings.index.requestLatency.description", fallback: description)
+            case .data: localization.t("settings.index.yourData.description", fallback: description)
+            case .home: localization.t("pages.home.customise.hint", fallback: description)
             }
         }
         var icon: String {
@@ -62,12 +94,12 @@ struct SettingsView: View {
     }
 
     let environment: AppEnvironment
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @AppStorage("com.playarr.ios.appearance") private var appearance = "system"
     /// Hardware-keyboard focus on the Preferences index rows; the first row shows it until a key moves it.
     @FocusState private var focusedSection: Section?
     @AppStorage(WMArtwork.homeViewKey) private var homeView = "thumbnail"
     @AppStorage(WMArtwork.sizeKey) private var artworkSize = "medium"
-    @AppStorage("com.playarr.ios.language") private var language = "system"
     @AppStorage(NativePlayerDefaults.qualityKey) private var qualityID = "original"
     @AppStorage(NativePlayerDefaults.subtitleModeKey) private var subtitleMode = "off"
     @AppStorage(NativePlayerDefaults.subtitleLanguageKey) private var subtitleLanguage = "en"
@@ -139,26 +171,28 @@ struct SettingsView: View {
         ZStack(alignment: .topLeading) {
             PlayarrBackButton(action: goHome)
                 .offset(x: 16, y: WM.topInset + 2)
-            WMText("Preferences", 21.6, 580, lh: 32.4, ls: -0.972, role: "heading")
+            WMText(localization.t("settings.index.title", fallback: "Preferences"), 21.6, 580, lh: 32.4, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : -0.972, role: "heading")
                 .offset(x: 70, y: WM.topInset + 7.8)
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(Array(Section.allCases.filter { $0 != .requestLatency }.enumerated()), id: \.element.id) { index, section in
                         let rowFocused = focusedSection.map { $0 == section } ?? (index == 0)
+                        let rowTitle = section.localizedTitle(localization)
+                        let rowDescription = section.localizedDescription(localization)
                         Button { selected = section } label: {
                             ZStack(alignment: .topLeading) {
                                 if rowFocused { WM.artFill }
                                 WMText(section.number, 8.96, 760, color: WM.inkSoft, lh: 13.44).offset(x: 12, y: 15.4)
-                                WMText(section.title, 16, 480, lh: 18.4, ls: -0.56)
+                                WMText(rowTitle, 16, 480, lh: localization.resolvedLanguage.needsTallLineHeight ? 24 : 18.4, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : -0.56)
                                     .frame(width: 257, alignment: .leading)
                                     .offset(x: 56, y: 24.4)
-                                Text(section.description)
-                                    .wm(10.88, color: WM.inkSoft, text: section.description)
+                                Text(rowDescription)
+                                    .wm(10.88, color: WM.inkSoft, text: rowDescription)
                                     .foregroundStyle(WM.inkSoft)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
-                                    .frame(width: 275, height: 15.776, alignment: .leading)
-                                    .offset(x: 56, y: 46.4)
+                                    .frame(width: 275, alignment: .leading)
+                                    .offset(x: 56, y: 48.4)
                                 Text("→")
                                     .wm(18, color: WM.ink, text: "→")
                                     .foregroundStyle(WM.ink)
@@ -169,7 +203,7 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                         }
                         .parityButtonStyle(.plain)
-                        .accessibilityLabel("\(section.number) \(section.title) \(section.description)")
+                        .accessibilityLabel("\(section.number) \(rowTitle) \(rowDescription)")
                         .focusable()
                         .focused($focusedSection, equals: section)
                         .focusEffectDisabled()
@@ -209,9 +243,9 @@ struct SettingsView: View {
         let vScale = proxy.size.height / 1024
         let current = selected ?? .appearance
         return ZStack(alignment: .topLeading) {
-            PlayarrBackButton(label: "Settings", action: goHome).offset(x: 120.84 * scale, y: 53.23 * scale)
-            WMText("Preferences", 23.91 * scale, 580, lh: 32, ls: -1, role: "heading").offset(x: 181.23 * scale, y: 59.23 * scale)
-            WMText(current.title.uppercased(), 9.92 * scale, 680, color: WM.ink, lh: 14, ls: 1).offset(x: 181.23 * scale, y: 110.22 * scale)
+            PlayarrBackButton(label: localization.t("settings.index.documentTitle", fallback: "Settings"), action: goHome).offset(x: 120.84 * scale, y: 53.23 * scale)
+            WMText(localization.t("settings.index.title", fallback: "Preferences"), 23.91 * scale, 580, lh: 32, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : -1, role: "heading").offset(x: 181.23 * scale, y: 59.23 * scale)
+            WMText(localization.resolvedLanguage.needsTallLineHeight ? current.localizedTitle(localization) : current.localizedTitle(localization).uppercased(), 9.92 * scale, 680, color: WM.ink, lh: 14, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : 1).offset(x: 181.23 * scale, y: 110.22 * scale)
             ScrollView {
                 VStack(spacing: 0) {
                     // The web hides Request latency from non-admins; the numbering keeps its gap.
@@ -219,7 +253,11 @@ struct SettingsView: View {
                         Button { selected = section } label: {
                             ZStack(alignment: .topLeading) {
                                 WMText(section.number, 9.92, 760, lh: 14).offset(x: 27.32, y: 26.04)
-                                WMText(section.title, 21.86, 480, lh: 30, ls: -0.5).offset(x: 81.16, y: 28.61)
+                                WMText(section.localizedTitle(localization), 21.86, 480, lh: localization.resolvedLanguage.needsTallLineHeight ? 34 : 30, ls: localization.resolvedLanguage.needsTallLineHeight ? 0 : -0.5)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                    .frame(width: 175, alignment: .leading)
+                                    .offset(x: 81.16, y: 28.61)
                                 WMText("\u{2192}", 20.8, 400, lh: 28).offset(x: 266.14, y: 29.41)
                             }
                             .frame(width: 309.25, height: 88, alignment: .topLeading)
@@ -412,10 +450,28 @@ struct SettingsView: View {
     }
 
     private var languageContent: some View {
-        settingsCard(title: "Language", description: "Used for Playarr labels and preferred metadata when available.") {
-            Picker("Language", selection: $language) { languageOptions }
-                .pickerStyle(.menu)
-                .tint(PlayarrStyle.ink)
+        let detectedLanguage = localization.locale.localizedString(
+            forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en"
+        ) ?? PlayarrResolvedLanguage.en.nativeDisplayName
+        return settingsCard(
+            title: localization.t("settings.language.title", fallback: "Language"),
+            description: localization.t("settings.language.description", fallback: "Follow this device or keep a language fixed.")
+        ) {
+            Picker(localization.t("settings.language.title", fallback: "Language"), selection: $localization.preference) {
+                ForEach(PlayarrLanguagePreference.allCases) { option in
+                    Text(PlayarrLocalizedFormatting.languageOptionLabel(option, localization: localization))
+                        .tag(option)
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(PlayarrStyle.ink)
+            .accessibilityIdentifier("settings.languagePicker")
+
+            Text(localization.tf("settings.language.autoHint", ["language": detectedLanguage], fallback: "Playarr detected \(detectedLanguage) from this device. Choose a language above to override it."))
+                .font(.caption)
+                .foregroundStyle(PlayarrStyle.muted)
+                .playarrThaiLineSpacing(localization)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -795,34 +851,48 @@ extension SettingsView {
     // Language
 
     private func languagePanel(_ section: Section) -> some View {
-        let detected = Locale(identifier: "en").localizedString(
+        let detected = localization.locale.localizedString(
             forLanguageCode: Locale.current.language.languageCode?.identifier ?? "en"
-        ) ?? "English"
-        let names: [(String, String)] = [
-            ("en", "English"), ("es", "Spanish"), ("fr", "French"), ("de", "German"), ("it", "Italian"),
-            ("pt", "Portuguese"), ("ja", "Japanese"), ("ko", "Korean"), ("zh", "Chinese"), ("hi", "Hindi"),
-            ("ar", "Arabic"), ("th", "Thai"),
-        ]
-        let label = language == "system" ? "Auto" : (names.first { $0.0 == language }?.1 ?? "Auto")
-        return WMPanelPage(kicker: section.title, subtitle: section.description, height: 844, onBack: { selected = nil }) {
+        ) ?? PlayarrResolvedLanguage.en.nativeDisplayName
+        let label = PlayarrLocalizedFormatting.languageOptionLabel(localization.preference, localization: localization)
+        return WMPanelPage(
+            kicker: section.localizedTitle(localization),
+            subtitle: section.localizedDescription(localization),
+            height: 844,
+            onBack: { selected = nil }
+        ) {
             Menu {
-                Button("Auto") { language = "system" }
-                ForEach(names, id: \.0) { code, name in Button(name) { language = code } }
+                ForEach(PlayarrLanguagePreference.allCases) { option in
+                    Button {
+                        localization.preference = option
+                    } label: {
+                        HStack {
+                            Text(PlayarrLocalizedFormatting.languageOptionLabel(option, localization: localization))
+                            if localization.preference == option {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
             } label: {
                 ZStack(alignment: .topLeading) {
                     Rectangle().fill(WM.shell)
                     Image(systemName: "globe").font(.system(size: 14)).foregroundStyle(WM.inkSoft).offset(x: 19, y: 15)
-                    WMText(label, 11.52, 720, lh: 17).frame(width: 232, alignment: .leading).offset(x: 45, y: 15)
+                    WMText(label, 11.52, 720, lh: localization.resolvedLanguage.needsTallLineHeight ? 21 : 17)
+                        .lineLimit(1)
+                        .frame(width: 232, alignment: .leading)
+                        .offset(x: 45, y: localization.resolvedLanguage.needsTallLineHeight ? 13 : 15)
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(WM.muted)
                         .offset(x: 288, y: 18)
                 }
                 .frame(width: 318, height: 48, alignment: .topLeading)
                 .overlay(Rectangle().stroke(WM.line.opacity(0.28), lineWidth: 1))
             }
+            .accessibilityIdentifier("settings.phoneLanguagePicker")
             .offset(x: 36, y: 108)
             WMPara(
-                text: "Playarr detected \(detected) from this device. Choose a language above to override it.",
-                size: 12.48, weight: 400, lh: 18.5, width: 318, height: 37
+                text: localization.tf("settings.language.autoHint", ["language": detected], fallback: "Playarr detected \(detected) from this device. Choose a language above to override it."),
+                size: 12.48, weight: 400, lh: localization.resolvedLanguage.needsTallLineHeight ? 22 : 18.5, width: 318, height: 52
             )
             .offset(x: 36, y: 176)
         }

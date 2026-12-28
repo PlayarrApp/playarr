@@ -118,9 +118,7 @@ public final class HomeViewModel {
     /// server has none (older server, error or no content) so `load()` falls back
     /// to the client-built rails.
     private func loadServerRails() async -> Bool {
-        let language = HomeRailsClient.railLanguage(
-            forLocaleIdentifier: Locale.preferredLanguages.first ?? "en"
-        )
+        let language = PlayarrLanguagePreference.load(from: .standard).resolve().rawValue
         let result = await HomeRailsClient(transport: apiClient).fetchRails(language: language)
         guard case .success(let optionalRails) = result,
               let serverRails = optionalRails,

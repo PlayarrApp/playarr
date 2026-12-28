@@ -6,6 +6,7 @@ import SwiftUI
 /// Android calendar; all logic is in `PlayarrKit` and `CalendarViewModel`.
 struct CalendarView: View {
     @Environment(\.playarrGoHome) private var goHome
+    @EnvironmentObject private var localization: PlayarrLocalizationStore
     @State private var viewModel: CalendarViewModel
     let apiClient: PlayarrAPIClient
     let downloadRepository: DownloadRepository
@@ -23,7 +24,7 @@ struct CalendarView: View {
         let model = CalendarViewModel(
             transport: apiClient,
             firstWeekday: PlayarrKit.calendarFirstWeekday(
-                language: UserDefaults.standard.string(forKey: "com.playarr.ios.language") ?? "system",
+                language: PlayarrLanguagePreference.load(from: .standard).rawValue,
                 systemLanguage: Locale.current.language.languageCode?.identifier
             ),
             now: { frozen ?? Date() }
@@ -34,7 +35,7 @@ struct CalendarView: View {
         _viewModel = State(initialValue: CalendarViewModel(
             transport: apiClient,
             firstWeekday: PlayarrKit.calendarFirstWeekday(
-                language: UserDefaults.standard.string(forKey: "com.playarr.ios.language") ?? "system",
+                language: PlayarrLanguagePreference.load(from: .standard).rawValue,
                 systemLanguage: Locale.current.language.languageCode?.identifier
             )
         ))
@@ -42,8 +43,7 @@ struct CalendarView: View {
     }
 
     private var calendarLocale: Locale {
-        let language = UserDefaults.standard.string(forKey: "com.playarr.ios.language") ?? "system"
-        return Locale(identifier: PlayarrKit.calendarLocaleIdentifier(language: language, systemLanguage: Locale.current.language.languageCode?.identifier))
+        localization.locale
     }
 
     var body: some View {
