@@ -37,6 +37,7 @@ class PlayarrTrackLabelsTest {
     @Test
     fun theServersComposedLabelOfAnUntitledTrackIsNotRepeated() {
         assertEquals("English · AAC · Mono", playarrAudioTrackLabel(audio("eng · AAC 1.0", "eng", "aac", 1, codecLabel = "AAC"), en))
+        assertEquals("English · AAC · Stereo", playarrAudioTrackLabel(audio("eng · AAC 2.0", "eng", "aac", 2, codecLabel = "AAC"), en))
         assertEquals("French · DTS-HD MA · 7.1", playarrAudioTrackLabel(audio("fra · DTS-HD MA 7.1", "fra", "dts", 8, codecLabel = "DTS-HD MA"), en))
         assertEquals("AAC · Mono", playarrAudioTrackLabel(audio("AAC 1.0", null, "aac", 1, codecLabel = "AAC"), en))
         assertEquals("English · eng · Commentary · AAC · Stereo", playarrAudioTrackLabel(audio("eng · Commentary", "eng", "aac", 2), en))
@@ -99,8 +100,10 @@ class PlayarrTrackLabelsTest {
     @Test
     fun subtitleLabelsCarryLanguageTitleAndForcedFlag() {
         val sdh = PlaybackSubtitleTrackOption("s1", 3, "SDH", "eng", "subrip", forced = false, url = "u")
+        val prefixedSdh = PlaybackSubtitleTrackOption("s3", 5, "eng · SDH", "eng", "subrip", forced = false, url = "u")
         val forced = PlaybackSubtitleTrackOption("s2", 4, "eng", "eng", "subrip", forced = true, url = "u")
         assertEquals("English · SDH", playarrSubtitleTrackLabel(sdh, en))
+        assertEquals("English · eng · SDH", playarrSubtitleTrackLabel(prefixedSdh, en))
         assertEquals("English · Forced", playarrSubtitleTrackLabel(forced, en))
     }
 }

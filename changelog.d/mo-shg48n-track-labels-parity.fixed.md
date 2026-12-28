@@ -1,0 +1,2 @@
+- Align untitled audio track label deduplication across web, Android, HarmonyOS, and Fire TV by matching the composed codec+layout shape for audio tracks only, preserving real titles such as `eng · Commentary` and subtitle titles such as `eng · SDH`, and deduplicating no-language labels such as `AAC 1.0` (`mo-shg48n` / `17.10978`).
+- Gate `body.innerText` capture in the web parity driver (`scripts/parity/drivers/web.mjs`) behind `PARITY_DEBUG` (`mo-shg48n` / `17.10978`).

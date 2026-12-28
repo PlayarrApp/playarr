@@ -36,9 +36,12 @@ describe("track labels (shared with Android)", () => {
     expect(trackTitle("eng", "eng", "English")).toBeUndefined();
   });
 
-  it("does not repeat the server's composed label of an untitled track", () => {
+  it("does not repeat the server's composed label of an untitled audio track", () => {
     expect(audioTrackLabel({ label: "eng · AAC 1.0", language: "eng", codec: "AAC", channelsCount: 1 }, "en", words)).toBe("English · AAC · Mono");
+    expect(audioTrackLabel({ label: "eng · AAC 2.0", language: "eng", codec: "AAC", channelsCount: 2 }, "en", words)).toBe("English · AAC · Stereo");
     expect(audioTrackLabel({ label: "fra · DTS-HD MA 7.1", language: "fra", codec: "DTS-HD MA", channelsCount: 8 }, "en", words)).toBe("French · DTS-HD MA · 7.1");
+    expect(audioTrackLabel({ label: "AAC 1.0", codec: "AAC", channelsCount: 1 }, "en", words)).toBe("AAC · Mono");
+    expect(audioTrackLabel({ label: "eng · Commentary", language: "eng", codec: "AAC", channelsCount: 2 }, "en", words)).toBe("English · eng · Commentary · AAC · Stereo");
     expect(audioTrackLabel({ label: "Engineer commentary", language: "eng", codec: "AAC", channelsCount: 2 }, "en", words)).toBe("English · Engineer commentary · AAC · Stereo");
   });
 
@@ -77,6 +80,7 @@ describe("track labels (shared with Android)", () => {
 
   it("labels subtitles with language, title and the forced flag", () => {
     expect(subtitleTrackLabel({ label: "SDH", language: "eng" }, "en", words)).toBe("English · SDH");
+    expect(subtitleTrackLabel({ label: "eng · SDH", language: "eng" }, "en", words)).toBe("English · eng · SDH");
     expect(subtitleTrackLabel({ label: "eng", language: "eng", forced: true }, "en", words)).toBe("English · Forced");
   });
 });
