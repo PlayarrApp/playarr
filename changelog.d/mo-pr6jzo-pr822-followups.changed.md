@@ -1,0 +1,5 @@
+- Kill the spawned download ffmpeg process and return `TranscodeError::NoCapacity` when suspension fails after preemption (for example on Windows) instead of letting it run without a permit (mo-pr6jzo, 17.10981).
+- Extend the parity workflow secret guard to reject `secrets[...]` lookups other than the VNC password form, with unit test coverage (mo-pr6jzo, 17.10981).
+- Pin FFmpeg 9.1 static builds with SHA-256 verification in `.github/actions/parity-server/action.yml` instead of unpinned `brew`/`choco` installs (mo-pr6jzo, 17.10981).
+- Add `persist-credentials: false` on parity checkouts in `parity-harmony.yml` and `parity-xbox.yml`, expand the `parity-xbox.yml` concurrency group with `checks`, `screens`, `playback` and `design`, and add a concurrency group to `parity-apple-ios.yml` (mo-pr6jzo, 17.10981).
+- Remove the unused `HARMONY_PLAYER_FIXTURE_ID` read in `scripts/harmony-wall/capture.py` and update the stale `PARITY_TESTING.md` static-server note (mo-pr6jzo, 17.10981).
