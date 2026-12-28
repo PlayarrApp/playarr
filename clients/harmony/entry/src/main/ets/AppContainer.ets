@@ -93,6 +93,7 @@ let playarrClientInstance: PlayarrClient | null = null;
 let deviceAuthServiceInstance: DeviceAuthService | null = null;
 let liveEventsServiceInstance: LiveEventsService | null = null;
 let liveEventsGate: LiveEventsGate | null = null;
+const sessionChangeListeners: (() => void)[] = [];
 
 /**
  * The `clientPlatform` wire name to boot with: the `DeviceProfile`
@@ -134,6 +135,9 @@ export async function bootstrapAppContainer(context: common.Context, windowStage
   liveEventsGate = gate;
   session.setSessionChangeListener((): void => {
     gate.sessionChanged(session.getAccessToken() !== null);
+    for (const listener of sessionChangeListeners) {
+      listener();
+    }
   });
 
   await directory.initialize();
@@ -181,6 +185,11 @@ export function setLiveEventsActive(active: boolean): void {
   if (liveEventsGate !== null) {
     liveEventsGate.setForeground(active);
   }
+}
+
+/** Registers a listener invoked after a session is established, switched, signed out or definitively rejected. */
+export function onSessionChange(listener: () => void): void {
+  sessionChangeListeners.push(listener);
 }
 
 /** Settings > Appearance > Colour theme, kept for the next start (web keeps it in storage). Pages may not
