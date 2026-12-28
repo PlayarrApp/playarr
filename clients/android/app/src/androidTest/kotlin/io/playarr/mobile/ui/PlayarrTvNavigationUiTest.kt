@@ -47,10 +47,12 @@ import io.playarr.shared.data.model.SeasonDetail
 import io.playarr.shared.data.model.WorkCreditsResponse
 import io.playarr.shared.data.model.Work
 import io.playarr.shared.data.model.WorkKind
+import androidx.test.platform.app.InstrumentationRegistry
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -63,6 +65,12 @@ import org.junit.Test
 class PlayarrTvNavigationUiTest {
     @get:Rule
     val compose = createComposeRule()
+
+    // Phone emulators start in touch mode, where Compose rejects programmatic requestFocus() on focusable() nodes.
+    @Before
+    fun enterDpadMode() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    }
 
     private var focused by mutableStateOf("")
     private var navFocused by mutableStateOf(false)

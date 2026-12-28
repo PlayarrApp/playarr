@@ -28,7 +28,7 @@ export function lanAddress() {
 /** Static mode is for machines set up for it: the parity password is in the environment or ~/.secrets (so CI and other checkouts are untouched). */
 function staticPasswordPresent(env) {
   if (env.PLAYARR_PARITY_STATIC_PASSWORD) return true;
-  try { return /^PLAYARR_PARITY_STATIC_PASSWORD=./m.test(readFileSync(`${homedir()}/.secrets`, "utf8")); } catch { return false; }
+  try { return /^\s*(?:export\s+)?PLAYARR_PARITY_STATIC_PASSWORD=./m.test(readFileSync(`${homedir()}/.secrets`, "utf8")); } catch { return false; }
 }
 
 export function deriveConfig(file, deck = MOVIES[ON_DECK[0].movie]) {

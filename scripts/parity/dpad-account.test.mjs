@@ -156,3 +156,54 @@ test("without ~/.secrets the static server account comes from the environment, a
     assert.equal(read({ PLAYARR_PARITY_STATIC_PASSWORD: "fixture-pass", PARITY_LIVE: "1" }).stdout.trim(), "ENOENT");
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
+
+test("readSecrets strips export prefixes and ignores commented exports", () => {
+  const { file } = fixtureFile();
+  fs.writeFileSync(
+    file,
+    [
+      "# export COMMENTED=nope",
+      "export SIMPLE=one",
+      "  export   SPACED=\"two\"",
+      "export QUOTED='three'",
+      "PLAIN=four",
+      "",
+    ].join("\n"),
+    { mode: 0o600 },
+  );
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { readSecrets } from ${JSON.stringify(new URL("./dpad-account.mjs", import.meta.url).href)}; console.log(JSON.stringify(readSecrets(${JSON.stringify(file)})));`,
+    ],
+    { encoding: "utf8", env: { PATH: process.env.PATH } },
+  );
+  assert.equal(child.status, 0, child.stderr);
+  assert.deepEqual(JSON.parse(child.stdout), { SIMPLE: "one", SPACED: "two", QUOTED: "three", PLAIN: "four" });
+});
+
+test("readSecrets static overlay prefers environment password over ~/.secrets", () => {
+  const home = fixtureFile().directory;
+  fs.writeFileSync(path.join(home, ".secrets"), "export PLAYARR_PARITY_STATIC_PASSWORD=file-pass\n", { mode: 0o600 });
+  const run = (env) => spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { readSecrets, parityCredentials } from ${JSON.stringify(new URL("./dpad-account.mjs", import.meta.url).href)};
+       const s = readSecrets();
+       console.log(JSON.stringify([s.PLAYARR_PARITY_STATIC_PASSWORD, s.PLAYARR_DEVICE_TEST_PASSWORD, parityCredentials()]));`,
+    ],
+    { encoding: "utf8", env: { PATH: process.env.PATH, HOME: home, PARITY_SERVER_HOST: "192.0.2.10", ...env } },
+  );
+  try {
+    const overridden = run({ PLAYARR_PARITY_STATIC_PASSWORD: "env-pass" });
+    assert.equal(overridden.status, 0, overridden.stderr);
+    assert.deepEqual(JSON.parse(overridden.stdout), ["env-pass", "env-pass", { username: "parity", password: "env-pass" }]);
+    const fallback = run({ PLAYARR_PARITY_STATIC_PASSWORD: "" });
+    assert.equal(fallback.status, 0, fallback.stderr);
+    assert.deepEqual(JSON.parse(fallback.stdout), ["file-pass", "file-pass", { username: "parity", password: "file-pass" }]);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});

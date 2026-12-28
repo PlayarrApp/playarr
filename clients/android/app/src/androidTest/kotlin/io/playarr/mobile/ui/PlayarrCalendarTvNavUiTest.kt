@@ -32,8 +32,10 @@ import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 
@@ -41,6 +43,12 @@ import org.junit.Test
 class PlayarrCalendarTvNavUiTest {
     @get:Rule
     val compose = createComposeRule()
+
+    // Phone emulators start in touch mode, where Compose rejects programmatic requestFocus() on focusable() nodes.
+    @Before
+    fun enterDpadMode() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+    }
 
     private val monday = LocalDate.parse("2026-10-05")
     private val zone = ZoneOffset.UTC
