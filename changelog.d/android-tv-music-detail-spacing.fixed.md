@@ -1,0 +1,1 @@
+- Fixed Android TV artist detail spacing and typography so the album title never overlaps vertically and the inline transport band and track list remain visible on 1920x1080 screens (mo-tj24e4, 0.10979).
