@@ -8790,7 +8790,7 @@ internal fun ExperienceMusicDetailContent(
             Box(Modifier.fillMaxSize().heroScrim(isTelevision))
         }
 
-        val headerClear = if (isTelevision) 72.dp else webPhoneInsets().asPaddingValues().calculateTopPadding() + 46.dp
+        val headerClear = if (isTelevision) 138.dp else webPhoneInsets().asPaddingValues().calculateTopPadding() + 46.dp
         val density = LocalDensity.current
 
         if (albums.isEmpty()) {
@@ -8832,7 +8832,7 @@ internal fun ExperienceMusicDetailContent(
                         start = playarrPageMetrics(true).start,
                         end = 48.dp,
                         top = headerClear,
-                        bottom = 16.dp,
+                        bottom = 24.dp,
                     ),
                 horizontalArrangement = Arrangement.spacedBy(28.dp),
             ) {
@@ -8841,7 +8841,7 @@ internal fun ExperienceMusicDetailContent(
                         .weight(0.32f)
                         .widthIn(max = 440.dp)
                         .fillMaxHeight()
-                        .padding(top = 20.dp),
+                        .padding(top = 54.dp),
                 ) {
                     MusicAlbumDetailsCopy(
                         detail = detail,
@@ -8855,7 +8855,7 @@ internal fun ExperienceMusicDetailContent(
                 }
                 Column(
                     modifier = Modifier.weight(0.68f).fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     MusicAlbumCoverFlow(
                         albums = albums,
@@ -8882,7 +8882,7 @@ internal fun ExperienceMusicDetailContent(
                                 runCatching { transportPlayFocus.requestFocus() }
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().height(252.dp),
+                        modifier = Modifier.fillMaxWidth().height(330.dp),
                     )
                     MusicInlineTransportBand(
                         selectedAlbum = selectedAlbum,
@@ -9111,8 +9111,8 @@ private fun MusicAlbumDetailsCopy(
         Text(
             selectedAlbum?.album?.title ?: detail.work.title,
             color = colors.ink,
-            fontSize = if (isTelevision) 30.sp else 28.sp,
-            lineHeight = if (isTelevision) 35.sp else 33.sp,
+            fontSize = if (isTelevision) 42.sp else 28.sp,
+            lineHeight = if (isTelevision) 49.sp else 33.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -9181,13 +9181,14 @@ private fun MusicAlbumCoverFlow(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val cardSize = if (isTelevision) 144.dp else 158.dp
+    val cardSize = if (isTelevision) 196.dp else 158.dp
     val cardSizePx = with(density) { cardSize.toPx() }
     var dragAccumulated by remember { mutableStateOf(0f) }
     val swipeThresholdPx = with(density) { 40.dp.toPx() }
 
     BoxWithConstraints(
         modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
             .pointerInput(albums.size, selectedIndex) {
                 if (albums.size <= 1) return@pointerInput
                 detectHorizontalDragGestures(
@@ -9386,10 +9387,8 @@ private fun MusicInlineTransportBand(
             .border(1.dp, colors.transportBorder, RoundedCornerShape(14.dp)),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = if (isTelevision) 6.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isTelevision) 2.dp else 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (active && transport != null) {
                 Row(
@@ -9422,7 +9421,6 @@ private fun MusicInlineTransportBand(
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .height(if (isTelevision) 26.dp else 36.dp)
                             .focusRequester(scrubberFocusRequester)
                             .onPreviewKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyUp) {
