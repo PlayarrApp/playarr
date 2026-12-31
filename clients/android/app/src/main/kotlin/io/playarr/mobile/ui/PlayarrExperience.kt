@@ -9112,6 +9112,7 @@ private fun MusicAlbumDetailsCopy(
             selectedAlbum?.album?.title ?: detail.work.title,
             color = colors.ink,
             fontSize = if (isTelevision) 42.sp else 28.sp,
+            lineHeight = if (isTelevision) 49.sp else 33.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
